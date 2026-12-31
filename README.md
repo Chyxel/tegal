@@ -12,7 +12,7 @@
   </picture>
 </p>
 
-# Tegal + Gresik
+---
 
 Native, memory-safe systems programming with familiar Java-inspired syntax—no VM, no GC, and zero runtime reference-counting overhead.
 
