@@ -17,3 +17,4 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 ## Index
 
 - [0001 — Rust workspace foundation](0001-rust-workspace-foundation.md)
+- [0002 — Initial grammar subset](0002-initial-grammar-subset.md)

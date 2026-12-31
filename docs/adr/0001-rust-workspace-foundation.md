@@ -13,13 +13,17 @@ generation.
 
 ## Decision
 
-Create a Cargo workspace with only crates that currently have real content:
+Create a Cargo workspace with only crates that currently have real content.
+The initial foundation contained:
 
 - `crates/tegalc` — compiler executable and command-line skeleton.
 - `crates/tegal-source` — typed source identities, byte spans, source files,
   and the source map.
 - `crates/tegal-diagnostics` — validated stable diagnostic codes, diagnostic
   data, and deterministic human-readable rendering.
+
+Phase 1 later added `crates/tegal-lexer`, `crates/tegal-ast`, and
+`crates/tegal-parser`; see ADR 0002.
 
 The workspace uses Rust edition 2024 with a minimum Rust version of 1.85. The
 toolchain file selects stable Rust with `rustfmt` and `clippy` components.

@@ -35,10 +35,13 @@ Example (illustrative):
 
 ## 3. CLI interface
 
-Proposed commands:
+Current partial status: `tegalc check <FILE>...` parses the initial language subset and
+prints human-readable lexical and syntax diagnostics. JSON output and the remaining
+commands below are planned.
 
 ```bash
 tegalc check --format=json
+tegalc check <FILE>...
 tegalc diagnostics --format=json
 tegalc symbols --format=json
 tegalc inspect com.example.User

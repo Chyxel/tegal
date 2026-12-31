@@ -629,9 +629,7 @@ impl<'a> Lexer<'a> {
             }
             let exponent_start = self.pos;
             self.consume_decimal_digits(&mut underline_error);
-            if self.pos == exponent_start {
-                malformed = true;
-            } else if underline_error {
+            if self.pos == exponent_start || underline_error {
                 malformed = true;
             }
             if self.pos == exponent_start {

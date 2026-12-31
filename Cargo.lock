@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "tegal-ast"
+version = "0.1.0"
+dependencies = [
+ "tegal-source",
+]
+
+[[package]]
 name = "tegal-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -18,9 +25,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tegal-parser"
+version = "0.1.0"
+dependencies = [
+ "tegal-ast",
+ "tegal-diagnostics",
+ "tegal-lexer",
+ "tegal-source",
+]
+
+[[package]]
 name = "tegal-source"
 version = "0.1.0"
 
 [[package]]
 name = "tegalc"
 version = "0.1.0"
+dependencies = [
+ "tegal-parser",
+ "tegal-source",
+]

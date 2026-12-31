@@ -49,12 +49,19 @@ tegal/
 Crates should be introduced when they have a real boundary; do not create empty crates merely
 to match this diagram.
 
-### 2.1 Current Phase 0 implementation
+### 2.1 Current implementation
 
-The initial workspace contains only crates with implemented content: `tegalc`,
-`tegal-source`, and `tegal-diagnostics`. See
-`docs/adr/0001-rust-workspace-foundation.md`. The remaining crates are introduced as later
-roadmap phases reach them.
+The workspace contains only crates with implemented content so far:
+
+- Phase 0: `tegalc`, `tegal-source`, `tegal-diagnostics` (ADR
+  `docs/adr/0001-rust-workspace-foundation.md`).
+- Phase 1 frontend subset: `tegal-lexer`, `tegal-ast`, `tegal-parser` (ADR
+  `docs/adr/0002-initial-grammar-subset.md`).
+
+The pipeline currently covers source loading, lexing, parsing, AST construction, and
+lexical/syntax diagnostics. Name resolution, HIR, type checking, ownership/borrow checking,
+MIR, IR, incremental compilation, code generation, runtime, and the linker are not yet
+implemented. The remaining crates are introduced as later roadmap phases reach them.
 
 ## 3. Pipeline
 

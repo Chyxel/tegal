@@ -64,4 +64,6 @@ validated by implementation and tests.
 - YAML schema and configuration precedence finalization.
 - Package registry protocol and trust/security model.
 - Supported platforms and linker policy.
+- Whether a leading UTF-8 byte order mark in `.tgl` source is accepted or rejected (it is
+  currently rejected as `TGL-E0001`).
 - Whether LLVM is mandatory or an optional backend in initial releases.

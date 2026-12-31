@@ -1,11 +1,12 @@
 # Tegal and Gresik Roadmap
 
-**Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is in progress.
+**Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
+in progress and the initial Phase 1 frontend subset is implemented.
 
 ## Phase 0 — Design and repository foundation
 
 - [x] Approve language identity and file extensions.
-- [ ] Freeze initial grammar subset.
+- [x] Freeze initial grammar subset (ADR 0002; the full language grammar remains open).
 - [x] Define source spans, diagnostics, and stable IDs.
 - [x] Create Rust workspace and CI.
 - [x] Add architecture decision records.
@@ -15,10 +16,13 @@
 
 ## Phase 1 — Frontend
 
-- [ ] Lexer for `.tgl`.
-- [ ] Parser for packages, imports, declarations, expressions, and statements.
-- [ ] AST with source spans.
-- [ ] Error recovery.
+Implemented for the initial grammar subset in ADR 0002:
+
+- [x] Lexer for `.tgl` (initial lexical subset).
+- [x] Parser for packages, imports, declarations, expressions, and statements (initial
+  subset).
+- [x] AST with source spans.
+- [x] Error recovery.
 - [ ] Pretty-printer/formatter baseline.
 - [ ] Golden parser tests.
 
