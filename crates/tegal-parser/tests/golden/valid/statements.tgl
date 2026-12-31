@@ -1,0 +1,23 @@
+class Flow {
+    int run(int n) {
+        int total = 0;
+        final var limit = n * 2;
+        ;
+        {
+            total = total + 1;
+        }
+        while (total < limit) {
+            total += 1;
+            if (total == 5) {
+                continue;
+            } else if (total > 8) {
+                break;
+            } else {
+                return total;
+            }
+        }
+        if (n > 0)
+            return n;
+        return -1;
+    }
+}

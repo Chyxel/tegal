@@ -1,0 +1,15 @@
+[package]
+name = "tegal-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Deterministic micro-benchmark harness for the Tegal frontend"
+
+[dependencies]
+tegal-lexer.workspace = true
+tegal-parser.workspace = true
+tegal-source.workspace = true
+
+[lints]
+workspace = true

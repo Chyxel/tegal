@@ -53,15 +53,18 @@ to match this diagram.
 
 The workspace contains only crates with implemented content so far:
 
-- Phase 0: `tegalc`, `tegal-source`, `tegal-diagnostics` (ADR
-  `docs/adr/0001-rust-workspace-foundation.md`).
-- Phase 1 frontend subset: `tegal-lexer`, `tegal-ast`, `tegal-parser` (ADR
-  `docs/adr/0002-initial-grammar-subset.md`).
+- Phase 0: `tegalc`, `tegal-source`, `tegal-diagnostics`, `tegal-bench` (ADR
+  `docs/adr/0001-rust-workspace-foundation.md`, ADR
+  `docs/adr/0003-formatter-goldens-and-benchmarks.md`).
+- Phase 1 frontend subset: `tegal-lexer`, `tegal-ast`, `tegal-parser`, `tegal-fmt` (ADR
+  `docs/adr/0002-initial-grammar-subset.md`, ADR
+  `docs/adr/0003-formatter-goldens-and-benchmarks.md`).
 
-The pipeline currently covers source loading, lexing, parsing, AST construction, and
-lexical/syntax diagnostics. Name resolution, HIR, type checking, ownership/borrow checking,
-MIR, IR, incremental compilation, code generation, runtime, and the linker are not yet
-implemented. The remaining crates are introduced as later roadmap phases reach them.
+The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
+formatting, structural AST dumping, and lexical/syntax diagnostics. Name resolution, HIR,
+type checking, ownership/borrow checking, MIR, IR, incremental compilation, code generation,
+runtime, and the linker are not yet implemented. The remaining crates are introduced as
+later roadmap phases reach them.
 
 ## 3. Pipeline
 
@@ -182,7 +185,8 @@ before promising binary compatibility.
 
 ## 10. Testing
 
-- Lexer/parser golden tests.
+- Lexer/parser golden tests (`crates/tegal-parser/tests/golden/`; `UPDATE_GOLDEN=1`
+  regenerates expectations for intentional changes).
 - Type-check pass/fail tests.
 - Ownership and borrow-check pass/fail tests.
 - MIR verification tests.

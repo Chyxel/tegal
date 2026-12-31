@@ -7,6 +7,8 @@
 
 use tegal_source::SourceSpan;
 
+pub mod dump;
+
 /// A parsed Tegal source file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CompilationUnit {

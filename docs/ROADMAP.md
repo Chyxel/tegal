@@ -1,7 +1,7 @@
 # Tegal and Gresik Roadmap
 
 **Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
-in progress and the initial Phase 1 frontend subset is implemented.
+complete and Phase 1 is implemented for the initial grammar subset.
 
 ## Phase 0 — Design and repository foundation
 
@@ -10,7 +10,7 @@ in progress and the initial Phase 1 frontend subset is implemented.
 - [x] Define source spans, diagnostics, and stable IDs.
 - [x] Create Rust workspace and CI.
 - [x] Add architecture decision records.
-- [ ] Establish benchmark harness.
+- [x] Establish benchmark harness (ADR 0003, results in `docs/BENCHMARKS.md`).
 
 **Exit gate:** repository builds, tests, formats, and publishes a documented compiler skeleton.
 
@@ -23,8 +23,9 @@ Implemented for the initial grammar subset in ADR 0002:
   subset).
 - [x] AST with source spans.
 - [x] Error recovery.
-- [ ] Pretty-printer/formatter baseline.
-- [ ] Golden parser tests.
+- [x] Pretty-printer/formatter baseline (`tegalc fmt`, ADR 0003; comments are not preserved
+  and line wrapping is not implemented).
+- [x] Golden parser tests (`crates/tegal-parser/tests/golden/`, ADR 0003).
 
 **Exit gate:** valid source parses; invalid source produces stable diagnostics.
 

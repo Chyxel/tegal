@@ -1,0 +1,2 @@
+error[TGL-E0006] 2:13: malformed binary literal
+error[TGL-E1000] 2:18: expected expression, found ';'

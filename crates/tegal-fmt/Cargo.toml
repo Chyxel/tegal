@@ -1,0 +1,16 @@
+[package]
+name = "tegal-fmt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Canonical pretty-printer for the initial Tegal grammar subset"
+
+[dependencies]
+tegal-ast.workspace = true
+tegal-diagnostics.workspace = true
+tegal-parser.workspace = true
+tegal-source.workspace = true
+
+[lints]
+workspace = true

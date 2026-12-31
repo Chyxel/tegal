@@ -3,10 +3,14 @@ resolver = "3"
 members = [
     "crates/tegalc",
     "crates/tegal-ast",
+    "crates/tegal-bench",
     "crates/tegal-diagnostics",
+    "crates/tegal-fmt",
+    "crates/tegal-hir",
     "crates/tegal-lexer",
     "crates/tegal-parser",
     "crates/tegal-source",
+    "crates/tegal-typeck",
 ]
 
 [workspace.package]
@@ -17,9 +21,12 @@ rust-version = "1.85"
 [workspace.dependencies]
 tegal-ast = { path = "crates/tegal-ast" }
 tegal-diagnostics = { path = "crates/tegal-diagnostics" }
+tegal-fmt = { path = "crates/tegal-fmt" }
+tegal-hir = { path = "crates/tegal-hir" }
 tegal-lexer = { path = "crates/tegal-lexer" }
 tegal-parser = { path = "crates/tegal-parser" }
 tegal-source = { path = "crates/tegal-source" }
+tegal-typeck = { path = "crates/tegal-typeck" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

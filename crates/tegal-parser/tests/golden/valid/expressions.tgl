@@ -1,0 +1,21 @@
+class Expr {
+    int calc(int a, int b) {
+        int c = a + b * 2 - (a - b) / 3;
+        boolean ok = !(a < b) && a == b || a != 0;
+        c = c % 7;
+        c += (a + b) * -c;
+        c -= 1;
+        c *= 2;
+        c /= 3;
+        c %= 4;
+        c &= 5;
+        c |= 6;
+        c ^= 7;
+        User u = new User("Alex", 2);
+        u.name = "x";
+        var moved = move u;
+        char ch = '\n';
+        String s = "tab\there \"quoted\" \u0041";
+        return - -c + +1 + ~0;
+    }
+}

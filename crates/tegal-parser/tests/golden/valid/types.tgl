@@ -1,0 +1,10 @@
+class Types {
+    int[] numbers;
+    String? name;
+    Other?[] items;
+    java.util.List<String> names;
+    java.util.Map<String, int[]> table;
+
+    Types() {
+    }
+}

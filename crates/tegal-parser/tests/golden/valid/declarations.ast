@@ -1,0 +1,19 @@
+unit
+  package app.models
+  import com.example.Base
+  import std.io
+  class Shape annotations=[@NoHeap] mods=[public, abstract] type-params=[T] extends=[Base] implements=[Drawable, Comparable<Shape<T>>]
+    field radius: double mods=[private, final] = float(1.0)
+    field count: int mods=[protected, static]
+    constructor Shape(double radius) mods=[public]
+      block
+        expr-stmt assign(=, field(this, radius), ident(radius))
+    method area(): double annotations=[@Override] mods=[public, abstract]
+      no-body
+    method compareTo(Shape<T> other): int mods=[public]
+      block
+        return int(0)
+  interface Drawable
+    method draw(): void
+      no-body
+  class Empty mods=[final]

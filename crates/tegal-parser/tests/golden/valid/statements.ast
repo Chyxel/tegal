@@ -1,0 +1,25 @@
+unit
+  class Flow
+    method run(int n): int
+      block
+        local-var int total = int(0)
+        local-var final var limit = binary(*, ident(n), int(2))
+        empty
+        block
+          expr-stmt assign(=, ident(total), binary(+, ident(total), int(1)))
+        while binary(<, ident(total), ident(limit))
+          block
+            expr-stmt assign(+=, ident(total), int(1))
+            if binary(==, ident(total), int(5))
+              block
+                continue
+            else
+              if binary(>, ident(total), int(8))
+                block
+                  break
+              else
+                block
+                  return ident(total)
+        if binary(>, ident(n), int(0))
+          return ident(n)
+        return unary(-, int(1))

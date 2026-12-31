@@ -1,0 +1,2 @@
+error[TGL-E0003] 2:16: unterminated string literal
+error[TGL-E1000] 3:1: expected ';' after field declaration, found '}'

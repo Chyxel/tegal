@@ -1,0 +1,21 @@
+unit
+  class Expr
+    method calc(int a, int b): int
+      block
+        local-var int c = binary(-, binary(+, ident(a), binary(*, ident(b), int(2))), binary(/, paren(binary(-, ident(a), ident(b))), int(3)))
+        local-var boolean ok = binary(||, binary(&&, unary(!, paren(binary(<, ident(a), ident(b)))), binary(==, ident(a), ident(b))), binary(!=, ident(a), int(0)))
+        expr-stmt assign(=, ident(c), binary(%, ident(c), int(7)))
+        expr-stmt assign(+=, ident(c), binary(*, paren(binary(+, ident(a), ident(b))), unary(-, ident(c))))
+        expr-stmt assign(-=, ident(c), int(1))
+        expr-stmt assign(*=, ident(c), int(2))
+        expr-stmt assign(/=, ident(c), int(3))
+        expr-stmt assign(%=, ident(c), int(4))
+        expr-stmt assign(&=, ident(c), int(5))
+        expr-stmt assign(|=, ident(c), int(6))
+        expr-stmt assign(^=, ident(c), int(7))
+        local-var User u = new(User, [string("Alex"), int(2)])
+        expr-stmt assign(=, field(ident(u), name), string("x"))
+        local-var var moved = move(ident(u))
+        local-var char ch = char('\n')
+        local-var String s = string("tab\there \"quoted\" A")
+        return binary(+, binary(+, unary(-, unary(-, ident(c))), unary(+, int(1))), unary(~, int(0)))

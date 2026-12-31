@@ -1,0 +1,4 @@
+error[TGL-E1000] 3:9: expected expression, found keyword 'for'
+error[TGL-E1000] 3:33: expected ';' after expression, found '++'
+error[TGL-E1000] 3:33: expected expression, found '++'
+error[TGL-E1000] 6:1: expected type declaration, found '}'

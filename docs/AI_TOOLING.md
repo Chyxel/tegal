@@ -35,9 +35,10 @@ Example (illustrative):
 
 ## 3. CLI interface
 
-Current partial status: `tegalc check <FILE>...` parses the initial language subset and
-prints human-readable lexical and syntax diagnostics. JSON output and the remaining
-commands below are planned.
+Current partial status: `tegalc check <FILE>...` lexes and parses the initial language subset
+and prints human-readable lexical and syntax diagnostics. `tegalc fmt [--check | --write]
+<FILE>...` prints, checks, or rewrites canonical formatting; it does not preserve comments.
+JSON output and the remaining commands below are planned.
 
 ```bash
 tegalc check --format=json

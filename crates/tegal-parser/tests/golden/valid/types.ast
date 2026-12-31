@@ -1,0 +1,9 @@
+unit
+  class Types
+    field numbers: int[]
+    field name: String?
+    field items: Other?[]
+    field names: java.util.List<String>
+    field table: java.util.Map<String, int[]>
+    constructor Types()
+      block

@@ -66,4 +66,7 @@ validated by implementation and tests.
 - Supported platforms and linker policy.
 - Whether a leading UTF-8 byte order mark in `.tgl` source is accepted or rejected (it is
   currently rejected as `TGL-E0001`).
+- How the formatter preserves comments, doc comments, and original line breaks once those
+  are represented in the syntax tree (the current baseline drops comments and refuses
+  in-place rewrites of commented files).
 - Whether LLVM is mandatory or an optional backend in initial releases.

@@ -1,0 +1,28 @@
+package app.models;
+
+import com.example.Base;
+import std.io;
+
+@NoHeap
+public abstract class Shape<T> extends Base implements Drawable, Comparable<Shape<T>> {
+    private final double radius = 1.0;
+    protected static int count;
+
+    public Shape(double radius) {
+        this.radius = radius;
+    }
+
+    @Override
+    public abstract double area();
+
+    public int compareTo(Shape<T> other) {
+        return 0;
+    }
+}
+
+interface Drawable {
+    void draw();
+}
+
+final class Empty {
+}

@@ -1,0 +1,4 @@
+class A {
+    int value = 1
+    int other = 2;
+}

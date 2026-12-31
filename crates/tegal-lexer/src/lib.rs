@@ -373,6 +373,7 @@ impl Token {
 pub struct LexResult {
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
+    comments: Vec<SourceSpan>,
 }
 
 impl LexResult {
@@ -380,6 +381,16 @@ impl LexResult {
     #[must_use]
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
+    }
+
+    /// Returns the source spans of comments discarded as trivia.
+    ///
+    /// Spans appear in source order and cover the full comment text,
+    /// including the `//` or `/* ... */` delimiters. An unterminated block
+    /// comment spans from its opening delimiter to the end of the file.
+    #[must_use]
+    pub fn comments(&self) -> &[SourceSpan] {
+        &self.comments
     }
 
     /// Consumes the result and returns its tokens.
@@ -419,6 +430,7 @@ pub fn lex(file: FileId, text: &str) -> LexResult {
     LexResult {
         tokens: lexer.tokens,
         diagnostics: lexer.diagnostics,
+        comments: lexer.comments,
     }
 }
 
@@ -428,6 +440,7 @@ struct Lexer<'a> {
     pos: usize,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
+    comments: Vec<SourceSpan>,
 }
 
 impl<'a> Lexer<'a> {
@@ -438,6 +451,7 @@ impl<'a> Lexer<'a> {
             pos: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
@@ -483,12 +497,15 @@ impl<'a> Lexer<'a> {
             if self.starts_with("//") {
                 // Consume up to, but not including, the newline; the next
                 // trivia iteration consumes the newline as whitespace.
+                let start = self.pos;
                 while let Some(current) = self.peek() {
                     if current == '\n' {
                         break;
                     }
                     self.advance();
                 }
+                let end = self.pos;
+                self.comments.push(self.span_u32(start, end));
                 continue;
             }
 
@@ -498,8 +515,10 @@ impl<'a> Lexer<'a> {
                 self.advance();
                 if let Some(end) = self.find_block_comment_end(start) {
                     self.pos = end;
+                    self.comments.push(self.span_u32(start, end));
                 } else {
                     self.pos = self.text.len();
+                    self.comments.push(self.span_u32(start, self.text.len()));
                     self.diagnostic(
                         "TGL-E0002",
                         "unterminated block comment",
@@ -1352,5 +1371,30 @@ mod tests {
         assert_eq!(span.file(), file);
         assert_eq!(span.start(), 0);
         assert_eq!(span.end(), 10);
+    }
+
+    #[test]
+    fn comment_spans_cover_line_and_block_comments() {
+        let source = "// first\nclass A { /* second */ }\n/** third */";
+        let result = lex(FileId::new(0), source);
+        assert!(result.diagnostics().is_empty());
+        let comments: Vec<_> = result
+            .comments()
+            .iter()
+            .map(|span| &source[span.start() as usize..span.end() as usize])
+            .collect();
+        assert_eq!(comments, ["// first", "/* second */", "/** third */"]);
+    }
+
+    #[test]
+    fn unterminated_block_comment_records_its_span() {
+        let source = "class A {} /* missing";
+        let result = lex(FileId::new(0), source);
+        assert_eq!(result.comments().len(), 1);
+        let span = result.comments()[0];
+        assert_eq!(span.start(), 11);
+        assert_eq!(span.end(), source.len() as u32);
+        assert_eq!(result.diagnostics().len(), 1);
+        assert_eq!(result.diagnostics()[0].code().as_str(), "TGL-E0002");
     }
 }

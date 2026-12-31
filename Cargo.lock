@@ -10,9 +10,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tegal-bench"
+version = "0.1.0"
+dependencies = [
+ "tegal-lexer",
+ "tegal-parser",
+ "tegal-source",
+]
+
+[[package]]
 name = "tegal-diagnostics"
 version = "0.1.0"
 dependencies = [
+ "tegal-source",
+]
+
+[[package]]
+name = "tegal-fmt"
+version = "0.1.0"
+dependencies = [
+ "tegal-ast",
+ "tegal-diagnostics",
+ "tegal-parser",
  "tegal-source",
 ]
 
@@ -42,6 +61,8 @@ version = "0.1.0"
 name = "tegalc"
 version = "0.1.0"
 dependencies = [
+ "tegal-fmt",
+ "tegal-lexer",
  "tegal-parser",
  "tegal-source",
 ]
