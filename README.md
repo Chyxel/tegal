@@ -10,14 +10,24 @@ This repository houses the specifications, architectural decisions, engineering 
 ## Current status
 
 The repository defines a **design baseline** and an initial Rust workspace: Phase 0
-foundation is complete and Phase 1 frontend crates implement the initial Tegal subset (see
-`docs/adr/0002-initial-grammar-subset.md` and `docs/adr/0003-formatter-goldens-and-benchmarks.md`).
-`tegalc` lexes and parses the subset, reports lexical and syntax diagnostics through
-`tegalc check <FILE>...`, and canonically formats source through `tegalc fmt` (comments are
-not preserved yet). A benchmark harness (`tegal-bench`) and golden parser tests are in
-place. Type checking, name resolution, code generation, and Gresik are not implemented
-yet. Tegal self-hosting is a later milestone and must not be claimed until the Tegal
-compiler can build a reproducible compiler release from Tegal source.
+foundation and Phase 1 frontend are complete, Phase 2 implements name resolution, type
+checking, and typed HIR for an initial typed subset, and Phase 3 provides partial
+single-file native compilation (see `docs/adr/0002-initial-grammar-subset.md`,
+`docs/adr/0003-formatter-goldens-and-benchmarks.md`,
+`docs/adr/0004-typed-language-core.md`, and
+`docs/adr/0005-mir-cranelift-codegen-and-linker.md`). `tegalc` lexes, parses, and type
+checks the subset, reports lexical, syntax, and semantic diagnostics through `tegalc check
+<FILE>...`, prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral
+MIR through `tegalc mir <FILE>...`, builds a single-file native executable through `tegalc
+build <FILE> [-o <PATH>]` (Cranelift object emission plus a system C compiler driver
+linking a minimal C runtime), and canonically formats source through `tegalc fmt` (comments
+are not preserved yet). A benchmark harness (`tegal-bench`) and golden parser tests are in
+place. Code generation covers an initial subset only (static methods, primitives, control
+flow, calls, printing); instance members, objects, and arrays are rejected with
+diagnostics. Debug symbols, multi-file builds, ownership checking, memory-safety claims,
+and Gresik are not implemented yet. Tegal self-hosting is a later milestone and must not
+be claimed until the Tegal compiler can build a reproducible compiler release from Tegal
+source.
 
 ## Identity
 
@@ -43,12 +53,18 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 
 - `PRD.md` — top-level product requirements.
 - `AGENTS.md` — instructions for AI coding agents and contributors.
-- `crates/tegalc/` — compiler executable with `check`, `fmt`, `--help`, and `--version`.
+- `crates/tegalc/` — compiler executable with `check`, `hir`, `mir`, `build`, `fmt`, `--help`, and `--version`.
 - `crates/tegal-source/` — typed file/module/definition IDs, source spans, and source map.
 - `crates/tegal-diagnostics/` — stable diagnostic codes and diagnostic rendering.
 - `crates/tegal-lexer/` — tokenizer for the initial `.tgl` lexical subset.
 - `crates/tegal-ast/` — spanned abstract syntax tree and deterministic structural dump.
 - `crates/tegal-parser/` — recursive-descent parser with error recovery and golden tests.
+- `crates/tegal-hir/` — typed HIR with typed IDs and a deterministic structural dump.
+- `crates/tegal-typeck/` — name resolution, type checking, and HIR lowering for the typed subset.
+- `crates/tegal-mir/` — backend-neutral MIR and deterministic MIR lowering/dump.
+- `crates/tegal-backend-cranelift/` — Cranelift native object-file backend for MIR.
+- `crates/tegal-linker/` — native linker driver for emitted objects and the embedded runtime.
+- `runtime/tegal_runtime.c` — minimal C runtime for print builtins and runtime initialization.
 - `crates/tegal-fmt/` — canonical formatter baseline (AST-based, drops comments).
 - `crates/tegal-bench/` — deterministic frontend benchmark harness.
 - `docs/adr/` — architecture decision records, including the initial grammar subset.
@@ -68,18 +84,25 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 
 ## Development commands (available now)
 
-These commands run the implemented Phase 0/1 workspace:
+These commands run the implemented Phase 0–3 workspace:
 
 ```bash
 cargo build --workspace
 cargo test --workspace --all-targets
 cargo run -p tegalc -- --version
 cargo run -p tegalc -- check src/main/tegal/com/example/Main.tgl
+cargo run -p tegalc -- hir src/main/tegal/com/example/Main.tgl
+cargo run -p tegalc -- mir src/main/tegal/com/example/Main.tgl
+cargo run -p tegalc -- build src/main/tegal/com/example/Main.tgl -o build/Main
 cargo run -p tegalc -- fmt --check src/main/tegal/com/example/Main.tgl
 cargo run --release -p tegal-bench -- --classes 20 --iterations 200
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+`tegalc build` requires a system C compiler driver (`clang`, `cc`, or `gcc`, or the `CC`
+environment variable) on `PATH`. Without `-o`, the executable is written to
+`build/<stem>[.exe]` in the current working directory.
 
 Regenerate parser golden expectations after an intentional change:
 

@@ -1,0 +1,1214 @@
+//! Integration tests for name resolution, type checking, and HIR lowering.
+
+use tegal_ast::PrimitiveType;
+use tegal_diagnostics::Diagnostic;
+use tegal_hir::{BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, Type, TypeKind};
+use tegal_parser::parse;
+use tegal_source::FileId;
+use tegal_typeck::check;
+
+fn check_source(source: &str) -> (HirUnit, Vec<Diagnostic>) {
+    let (ast, parse_diagnostics) = parse(FileId::new(0), source).into_parts();
+    assert!(
+        parse_diagnostics.is_empty(),
+        "unexpected parse diagnostics: {:?}",
+        parse_diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+    check(&ast).into_parts()
+}
+
+fn check_ok(source: &str) -> HirUnit {
+    let (unit, diagnostics) = check_source(source);
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected semantic diagnostics: {:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+    unit
+}
+
+fn diagnostic_codes(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code().as_str().to_owned())
+        .collect()
+}
+
+fn error_codes(source: &str) -> Vec<String> {
+    let (_, diagnostics) = check_source(source);
+    diagnostic_codes(&diagnostics)
+}
+
+fn assert_has_code(source: &str, expected: &str) {
+    let codes = error_codes(source);
+    assert!(
+        codes.iter().any(|code| code == expected),
+        "expected {expected} in {codes:?}"
+    );
+}
+
+fn method<'a>(unit: &'a HirUnit, type_index: usize, name: &str) -> &'a tegal_hir::HirFunction {
+    let type_decl = &unit.types[type_index];
+    type_decl
+        .functions
+        .iter()
+        .filter_map(|id| unit.function(*id))
+        .find(|function| function.name == name)
+        .unwrap_or_else(|| panic!("missing method {name}"))
+}
+
+#[test]
+fn hello_world_type_checks_and_lowers_builtin_call() {
+    let unit = check_ok(
+        r#"package com.example;
+
+public class Main {
+    public static void main(String[] args) {
+        System.out.println("Hello, Tegal!");
+    }
+}
+"#,
+    );
+
+    assert_eq!(unit.package.as_deref(), Some("com.example"));
+    assert_eq!(unit.types.len(), 1);
+    assert_eq!(unit.types[0].name, "Main");
+
+    let main = method(&unit, 0, "main");
+    assert!(main.is_static);
+    assert_eq!(main.parameters.len(), 1);
+    assert_eq!(main.parameters[0].ty.to_string(), "String[]");
+    assert_eq!(main.return_type, Type::primitive(PrimitiveType::Void));
+
+    let body = main.body.as_ref().expect("main body");
+    let HirStatement::Expression { expression, .. } = &body.statements[0] else {
+        panic!("expected expression statement");
+    };
+    let HirExprKind::Call {
+        target,
+        arguments,
+        receiver,
+    } = &expression.kind
+    else {
+        panic!("expected call");
+    };
+    assert_eq!(*target, CallTarget::Builtin(BuiltinFunction::Println));
+    assert!(receiver.is_none());
+    assert_eq!(arguments.len(), 1);
+    assert_eq!(arguments[0].ty, Type::external("String"));
+}
+
+#[test]
+fn local_variable_type_inference_and_usage() {
+    let unit = check_ok(
+        r#"class A {
+    int run() {
+        var a = 1;
+        var b = 2.5;
+        var c = "text";
+        var d = true;
+        long e = a;
+        double f = b;
+        final var g = a + e;
+        return a;
+    }
+}
+"#,
+    );
+
+    let run = method(&unit, 0, "run");
+    let body = run.body.as_ref().unwrap();
+    let declared: Vec<(String, Type)> = body
+        .statements
+        .iter()
+        .filter_map(|statement| match statement {
+            HirStatement::Local { local, .. } => Some((local.name.clone(), local.ty.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        declared,
+        vec![
+            ("a".to_owned(), Type::primitive(PrimitiveType::Int)),
+            ("b".to_owned(), Type::primitive(PrimitiveType::Double)),
+            ("c".to_owned(), Type::external("String")),
+            ("d".to_owned(), Type::primitive(PrimitiveType::Boolean)),
+            ("e".to_owned(), Type::primitive(PrimitiveType::Long)),
+            ("f".to_owned(), Type::primitive(PrimitiveType::Double)),
+            ("g".to_owned(), Type::primitive(PrimitiveType::Long)),
+        ]
+    );
+}
+
+#[test]
+fn arithmetic_promotion_and_comparisons() {
+    let unit = check_ok(
+        r#"class A {
+    int calc(int a, long b, float c, double d) {
+        long sum = a + b;
+        float mixed = a + c;
+        double wide = a + d;
+        int bit = (a & 1) | (a ^ 2);
+        boolean less = a < b;
+        boolean equal = a == b;
+        boolean logic = less && equal || !less;
+        a += 1;
+        a *= 2;
+        a &= 3;
+        return a;
+    }
+}
+"#,
+    );
+
+    let calc = method(&unit, 0, "calc");
+    assert_eq!(calc.return_type, Type::primitive(PrimitiveType::Int));
+    assert!(calc.body.is_some());
+}
+
+#[test]
+fn classes_fields_constructors_and_method_calls() {
+    let unit = check_ok(
+        r#"class User {
+    private String name;
+    private int age;
+    static int count;
+
+    User(String name, int age) {
+        this.name = name;
+        this.age = age;
+    }
+
+    String getName() {
+        return name;
+    }
+
+    void rename(String next) {
+        this.name = next;
+    }
+
+    static int count() {
+        return count;
+    }
+}
+
+class App {
+    void run() {
+        User u = new User("Alex", 2);
+        String n = u.getName();
+        u.rename(n);
+        int c = User.count();
+        u.age = 3;
+    }
+}
+"#,
+    );
+
+    assert_eq!(unit.types.len(), 2);
+    let user = &unit.types[0];
+    assert_eq!(user.fields.len(), 3);
+    assert_eq!(user.fields[0].ty, Type::external("String"));
+    assert_eq!(user.fields[2].ty, Type::primitive(PrimitiveType::Int));
+
+    let run = method(&unit, 1, "run");
+    let body = run.body.as_ref().unwrap();
+    assert_eq!(body.statements.len(), 5);
+    let HirStatement::Local { initializer, .. } = &body.statements[0] else {
+        panic!("expected local");
+    };
+    let new = initializer.as_ref().expect("initializer");
+    assert!(matches!(new.kind, HirExprKind::New { .. }));
+    let HirStatement::Local { initializer, .. } = &body.statements[1] else {
+        panic!("expected local");
+    };
+    assert!(matches!(
+        initializer.as_ref().expect("init").kind,
+        HirExprKind::Call {
+            receiver: Some(_),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn interfaces_and_abstract_classes_are_accepted() {
+    let unit = check_ok(
+        r#"interface Printable {
+    void print();
+}
+
+abstract class Shape {
+    abstract double area();
+
+    public abstract void print();
+}
+"#,
+    );
+
+    assert_eq!(unit.types.len(), 2);
+    assert!(unit.types[1].is_abstract);
+    let area = method(&unit, 1, "area");
+    assert!(area.is_abstract);
+    assert!(area.body.is_none());
+    let print = method(&unit, 1, "print");
+    assert!(print.is_abstract);
+    assert!(unit.types[0].functions.iter().all(|id| {
+        unit.function(*id)
+            .is_some_and(|function| function.is_abstract)
+    }));
+}
+
+#[test]
+fn control_flow_is_checked() {
+    let unit = check_ok(
+        r#"class Flow {
+    int run(int n) {
+        int total = 0;
+        while (total < n) {
+            total += 1;
+            if (total == 5) {
+                continue;
+            } else if (total > 8) {
+                break;
+            }
+        }
+        if (n > 0) {
+            return total;
+        } else {
+            return -1;
+        }
+    }
+}
+"#,
+    );
+
+    let run = method(&unit, 0, "run");
+    let body = run.body.as_ref().unwrap();
+    assert!(matches!(body.statements[1], HirStatement::While { .. }));
+    assert!(matches!(body.statements[2], HirStatement::If { .. }));
+}
+
+#[test]
+fn nullable_types_only_accept_null_when_marked() {
+    let unit = check_ok(
+        r#"class A {
+    String? maybe;
+    String name;
+
+    void f() {
+        String? local = null;
+        String? text = "x";
+        text = null;
+    }
+
+    void g() {
+        String? x = null;
+        x = "s";
+        boolean eq = x == null;
+    }
+}
+"#,
+    );
+
+    let decl = &unit.types[0];
+    assert_eq!(decl.fields[0].ty.to_string(), "String?");
+    assert_eq!(decl.fields[1].ty.to_string(), "String");
+}
+
+#[test]
+fn nullable_does_not_accept_null_and_reports_e2012() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        String name = null;
+    }
+}
+"#,
+        "TGL-E2012",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        String name = "x";
+        name = null;
+    }
+}
+"#,
+        "TGL-E2012",
+    );
+}
+
+#[test]
+fn nullable_member_access_is_rejected() {
+    assert_has_code(
+        r#"class User {
+    int age;
+}
+
+class A {
+    void f(User? u) {
+        int x = u.age;
+    }
+}
+"#,
+        "TGL-E2012",
+    );
+}
+
+#[test]
+fn array_assignments_require_matching_element_types() {
+    let unit = check_ok(
+        r#"class A {
+    int[] numbers;
+
+    void f() {
+        int[] local = numbers;
+        numbers = local;
+        String?[] names = null;
+    }
+}
+"#,
+    );
+    assert_eq!(unit.types[0].fields[0].ty.to_string(), "int[]");
+
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int[] numbers = null;
+    }
+}
+"#,
+        "TGL-E2012",
+    );
+
+    assert_has_code(
+        r#"class A {
+    int[] a;
+    String[] b;
+
+    void f() {
+        a = b;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn literal_types_and_overflow_are_checked() {
+    let unit = check_ok(
+        r#"class A {
+    void f() {
+        var i = 2147483647;
+        var l = 2147483648;
+        var d = 1.5;
+        var c = 'a';
+        var b = false;
+    }
+}
+"#,
+    );
+    let body = method(&unit, 0, "f").body.as_ref().unwrap();
+    let types: Vec<Type> = body
+        .statements
+        .iter()
+        .filter_map(|statement| match statement {
+            HirStatement::Local { local, .. } => Some(local.ty.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        types,
+        vec![
+            Type::primitive(PrimitiveType::Int),
+            Type::primitive(PrimitiveType::Long),
+            Type::primitive(PrimitiveType::Double),
+            Type::primitive(PrimitiveType::Char),
+            Type::primitive(PrimitiveType::Boolean),
+        ]
+    );
+
+    assert_has_code(
+        r#"class A {
+    void f() {
+        var tooBig = 9223372036854775808;
+    }
+}
+"#,
+        "TGL-E2013",
+    );
+}
+
+#[test]
+fn operators_require_compatible_operands() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        boolean bad = 1 + true;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        boolean bad = !1;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int bad = ~1.5;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        boolean bad = 1 && 2;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        boolean bad = "a" == 1;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        var x = 1 / true;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn unresolved_names_and_members_are_reported() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = missing;
+    }
+}
+"#,
+        "TGL-E2007",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        missing();
+    }
+}
+"#,
+        "TGL-E2007",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = this.missing;
+    }
+}
+"#,
+        "TGL-E2007",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        this.missing();
+    }
+}
+"#,
+        "TGL-E2007",
+    );
+    assert_has_code(
+        r#"class A {
+    void f(A a) {
+        a.missing();
+    }
+}
+"#,
+        "TGL-E2007",
+    );
+}
+
+#[test]
+fn unresolved_types_are_reported() {
+    assert_has_code(
+        r#"class A {
+    Missing value;
+}
+"#,
+        "TGL-E2001",
+    );
+    assert_has_code(
+        r#"class A {
+    java.util.List<String> names;
+}
+"#,
+        "TGL-E2001",
+    );
+}
+
+#[test]
+fn call_arity_and_argument_types_are_checked() {
+    assert_has_code(
+        r#"class A {
+    int f(int a) {
+        return a;
+    }
+
+    void g() {
+        f();
+    }
+}
+"#,
+        "TGL-E2010",
+    );
+    assert_has_code(
+        r#"class A {
+    int f(int a) {
+        return a;
+    }
+
+    void g() {
+        f(1, 2);
+    }
+}
+"#,
+        "TGL-E2010",
+    );
+    assert_has_code(
+        r#"class A {
+    int f(int a) {
+        return a;
+    }
+
+    void g() {
+        f("text");
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void g() {
+        System.out.println(1, 2);
+    }
+}
+"#,
+        "TGL-E2010",
+    );
+    assert_has_code(
+        r#"class A {
+    void g(A a) {
+        System.out.println(a);
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn assignment_rules_are_checked() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        final int x = 1;
+        x = 2;
+    }
+}
+"#,
+        "TGL-E2008",
+    );
+    assert_has_code(
+        r#"class A {
+    final int x = 1;
+
+    A() {
+        x = 2;
+    }
+}
+"#,
+        "TGL-E2008",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        1 = 2;
+    }
+}
+"#,
+        "TGL-E2008",
+    );
+    assert_has_code(
+        r#"class A {
+    int x;
+
+    void f() {
+        var y = 1;
+        y = "text";
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = 1;
+        x = 2;
+    }
+
+    void g() {
+        int x = true;
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn invalid_declaration_shapes_are_reported() {
+    assert_has_code(
+        r#"class A {
+    abstract int x;
+}
+"#,
+        "TGL-E2004",
+    );
+    assert_has_code(
+        r#"class A {
+    A() {
+    }
+
+    A(int x) {
+    }
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class A {
+    static int f(int a) {
+        return a;
+    }
+
+    static long f(long a) {
+        return a;
+    }
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class A {
+    void f(int a, int a) {
+    }
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+    }
+
+    void f() {
+    }
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+    }
+}
+
+class A {
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class A {
+    int x;
+    int x;
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = 1;
+        int x = 2;
+    }
+}
+"#,
+        "TGL-E2003",
+    );
+}
+
+#[test]
+fn missing_return_and_invalid_returns_are_reported() {
+    assert_has_code(
+        r#"class A {
+    int f() {
+        int x = 1;
+    }
+}
+"#,
+        "TGL-E2011",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2011",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        return;
+    }
+}
+"#,
+        "TGL-E2011",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        return "text";
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn loop_control_outside_loops_is_reported() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        break;
+    }
+}
+"#,
+        "TGL-E2011",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        continue;
+    }
+}
+"#,
+        "TGL-E2011",
+    );
+}
+
+#[test]
+fn static_context_rules_are_enforced() {
+    assert_has_code(
+        r#"class A {
+    int x;
+
+    static void f() {
+        int y = x;
+    }
+}
+"#,
+        "TGL-E2015",
+    );
+    assert_has_code(
+        r#"class A {
+    static void f() {
+        int y = this.x;
+    }
+}
+"#,
+        "TGL-E2015",
+    );
+    assert_has_code(
+        r#"class A {
+    void instance() {
+    }
+
+    static void f() {
+        instance();
+    }
+}
+"#,
+        "TGL-E2015",
+    );
+    assert_has_code(
+        r#"class A {
+    int f(int a) {
+        return a;
+    }
+
+    static void g(int a) {
+        f(a);
+    }
+}
+"#,
+        "TGL-E2015",
+    );
+    assert_has_code(
+        r#"class A {
+    int x;
+
+    static void f() {
+        int y = A.x;
+    }
+}
+"#,
+        "TGL-E2015",
+    );
+}
+
+#[test]
+fn generic_inheritance_and_annotation_constructs_outside_subset_are_reported() {
+    assert_has_code("class Box<T> {}\n", "TGL-E2002");
+    assert_has_code("class A extends B {}\n", "TGL-E2002");
+    assert_has_code("class A implements B {}\n", "TGL-E2002");
+    assert_has_code(
+        r#"class A {
+    java.util.List<String> names;
+}
+"#,
+        "TGL-E2002",
+    );
+    assert_has_code(
+        r#"@NoHeap
+class A {
+}
+"#,
+        "TGL-E2002",
+    );
+    assert_has_code(
+        r#"interface A {
+    void f() {
+    }
+}
+"#,
+        "TGL-E2004",
+    );
+    assert_has_code(
+        r#"class A {
+    abstract void f() {
+    }
+}
+"#,
+        "TGL-E2004",
+    );
+    assert_has_code(
+        r#"class A {
+    abstract void f();
+}
+"#,
+        "TGL-E2004",
+    );
+}
+
+#[test]
+fn invalid_types_are_reported() {
+    assert_has_code(
+        r#"class A {
+    void x;
+}
+"#,
+        "TGL-E2005",
+    );
+    assert_has_code(
+        r#"class A {
+    void f(int? x) {
+    }
+}
+"#,
+        "TGL-E2005",
+    );
+    assert_has_code(
+        r#"class A {
+    void[] values;
+}
+"#,
+        "TGL-E2005",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        void x = 1;
+    }
+}
+"#,
+        "TGL-E2005",
+    );
+}
+
+#[test]
+fn instantiation_rules_are_checked() {
+    let unit = check_ok(
+        r#"class User {
+    int age;
+
+    User(int age) {
+        this.age = age;
+    }
+}
+
+class A {
+    void f() {
+        User u = new User(1);
+    }
+}
+"#,
+    );
+    assert_eq!(unit.types.len(), 2);
+
+    assert_has_code(
+        r#"interface I {
+    void f();
+}
+
+class A {
+    void g() {
+        I i = new I();
+    }
+}
+"#,
+        "TGL-E2009",
+    );
+    assert_has_code(
+        r#"abstract class B {
+    abstract void f();
+}
+
+class A {
+    void g() {
+        B b = new B();
+    }
+}
+"#,
+        "TGL-E2009",
+    );
+    assert_has_code(
+        r#"class User {
+    User(int age) {
+    }
+}
+
+class A {
+    void g() {
+        User u = new User();
+    }
+}
+"#,
+        "TGL-E2010",
+    );
+    assert_has_code(
+        r#"class A {
+    void g() {
+        var x = new Missing();
+    }
+}
+"#,
+        "TGL-E2001",
+    );
+}
+
+#[test]
+fn move_expression_preserves_type() {
+    let unit = check_ok(
+        r#"class A {
+    void f() {
+        String s = "x";
+        var moved = move s;
+    }
+}
+"#,
+    );
+    let body = method(&unit, 0, "f").body.as_ref().unwrap();
+    let HirStatement::Local { initializer, .. } = &body.statements[1] else {
+        panic!("expected local");
+    };
+    let init = initializer.as_ref().unwrap();
+    assert_eq!(init.ty, Type::external("String"));
+    assert!(matches!(init.kind, HirExprKind::Move(_)));
+}
+
+#[test]
+fn nullability_of_inferred_locals_and_void_expressions() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        var x = null;
+    }
+}
+"#,
+        "TGL-E2009",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        var x;
+    }
+}
+"#,
+        "TGL-E2009",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x;
+    }
+}
+"#,
+        "TGL-E2009",
+    );
+    assert_has_code(
+        r#"class A {
+    void g() {
+    }
+
+    void f() {
+        int x = g();
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn diagnostics_are_sorted_by_source_position() {
+    let (_, diagnostics) = check_source(
+        r#"class A {
+    Missing a;
+    int x;
+
+    void f() {
+        int y = nope;
+        boolean b = 1;
+    }
+}
+"#,
+    );
+    let starts: Vec<u32> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.primary_span().unwrap().start())
+        .collect();
+    let mut sorted = starts.clone();
+    sorted.sort_unstable();
+    assert_eq!(starts, sorted);
+    assert!(diagnostics.len() >= 3);
+}
+
+#[test]
+fn error_types_suppress_cascading_diagnostics() {
+    let (unit, diagnostics) = check_source(
+        r#"class A {
+    Missing value;
+
+    int f() {
+        return value;
+    }
+}
+"#,
+    );
+    assert_eq!(error_codes_for(&diagnostics), vec!["TGL-E2001"]);
+    assert_eq!(unit.types.len(), 1);
+}
+
+fn error_codes_for(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostic_codes(diagnostics)
+}
+
+#[test]
+fn hir_dump_is_deterministic_and_contains_resolved_types() {
+    let source = r#"package app;
+
+class User {
+    String name;
+
+    User(String name) {
+        this.name = name;
+    }
+
+    String getName() {
+        return name;
+    }
+}
+
+class App {
+    void run() {
+        User u = new User("Alex");
+        String n = u.getName();
+        System.out.println(n);
+        int total = 1 + 2;
+    }
+}
+"#;
+    let unit = check_ok(source);
+    let first = tegal_hir::dump::unit(&unit);
+    let second = tegal_hir::dump::unit(&check_ok(source));
+    assert_eq!(first, second);
+    assert!(first.contains("field #0 name: String"));
+    assert!(first.contains("function #0 User.User constructor(name local#0: String): void"));
+    assert!(first.contains("call(fn#1 getName receiver="));
+    assert!(first.contains("new(User #0, ["));
+    assert!(first.contains("builtin println"));
+    assert!(first.contains("binary(+, "));
+    assert!(first.contains(": int"));
+}
+
+#[test]
+fn type_display_formats_nullable_arrays_and_named_types() {
+    let unit = check_ok(
+        r#"class A {
+    String?[] names;
+    int[][] grid;
+}
+"#,
+    );
+    assert_eq!(unit.types[0].fields[0].ty.to_string(), "String?[]");
+    assert_eq!(unit.types[0].fields[1].ty.to_string(), "int[][]");
+    let named = Type::declared(tegal_hir::TypeDefId::new(0), "A");
+    assert_eq!(named.with_nullable(true).to_string(), "A?");
+    assert_eq!(Type::null().to_string(), "null");
+    assert_eq!(Type::error().to_string(), "{error}");
+    assert!(matches!(
+        Type::external("String").kind,
+        TypeKind::Named { .. }
+    ));
+}

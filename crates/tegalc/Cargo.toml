@@ -7,10 +7,15 @@ publish = false
 description = "The Tegal compiler executable"
 
 [dependencies]
+tegal-backend-cranelift.workspace = true
 tegal-fmt.workspace = true
+tegal-hir.workspace = true
 tegal-lexer.workspace = true
+tegal-linker.workspace = true
+tegal-mir.workspace = true
 tegal-parser.workspace = true
 tegal-source.workspace = true
+tegal-typeck.workspace = true
 
 [lints]
 workspace = true

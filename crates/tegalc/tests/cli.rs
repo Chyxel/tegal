@@ -19,6 +19,17 @@ fn temp_source(name: &str, contents: &str) -> PathBuf {
     path
 }
 
+fn temp_dir(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("tegalc-test-{}-{nanos}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 #[test]
 fn version_flag_exits_successfully() {
     let output = tegalc().arg("--version").output().unwrap();
@@ -37,6 +48,9 @@ fn help_lists_the_check_command() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("check <FILE>..."));
+    assert!(stdout.contains("hir <FILE>..."));
+    assert!(stdout.contains("mir <FILE>..."));
+    assert!(stdout.contains("build <FILE>"));
     assert!(stdout.contains("fmt [--check | --write] <FILE>..."));
 }
 
@@ -79,6 +93,39 @@ fn check_reports_syntax_diagnostics_with_exit_code_one() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("error[TGL-E1000]: expected member name"));
     assert!(stderr.contains("invalid.tgl:1:15"));
+}
+
+#[test]
+fn check_reports_semantic_diagnostics_with_exit_code_one() {
+    let path = temp_source(
+        "semantic-error.tgl",
+        "class A {\n    void f() {\n        int x = \"text\";\n    }\n}\n",
+    );
+
+    let output = tegalc().arg("check").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("error[TGL-E2006]"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("semantic-error.tgl:3:17"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn check_does_not_run_semantic_analysis_after_parse_errors() {
+    let path = temp_source("parse-error-only.tgl", "class A { int ; }");
+
+    let output = tegalc().arg("check").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("TGL-E1000"), "stderr: {stderr}");
+    assert!(!stderr.contains("TGL-E2"), "stderr: {stderr}");
 }
 
 #[test]
@@ -204,6 +251,74 @@ fn fmt_reports_syntax_diagnostics_with_exit_code_one() {
 }
 
 #[test]
+fn hir_prints_typed_hir_for_valid_source() {
+    let path = temp_source(
+        "hir-valid.tgl",
+        "class A {\n    int f() {\n        var x = 1;\n        return x;\n    }\n}\n",
+    );
+
+    let output = tegalc().arg("hir").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("hir\n"));
+    assert!(stdout.contains("class A #0"));
+    assert!(stdout.contains("function #0 A.f()"));
+    assert!(stdout.contains("local #0 x: int = int(1): int"));
+    assert!(stdout.contains("return local#0: int"));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn hir_reports_semantic_diagnostics_without_printing_a_dump() {
+    let path = temp_source(
+        "hir-invalid.tgl",
+        "class A {\n    void f() {\n        int x = missing;\n    }\n}\n",
+    );
+
+    let output = tegalc().arg("hir").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("TGL-E2007"), "stderr: {stderr}");
+}
+
+#[test]
+fn hir_reports_missing_files_with_exit_code_two() {
+    let mut path = std::env::temp_dir();
+    path.push("tegalc-hir-missing-source-file.tgl");
+    let _ = std::fs::remove_file(&path);
+
+    let output = tegalc().arg("hir").arg(&path).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("failed to read")
+    );
+}
+
+#[test]
+fn hir_without_files_reports_usage() {
+    let output = tegalc().arg("hir").output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("'hir' requires at least one source file")
+    );
+}
+
+#[test]
 fn fmt_reports_missing_files_with_exit_code_two() {
     let mut path = std::env::temp_dir();
     path.push("tegalc-fmt-missing-source-file.tgl");
@@ -228,5 +343,261 @@ fn fmt_without_files_reports_usage() {
         String::from_utf8(output.stderr)
             .unwrap()
             .contains("'fmt' requires at least one source file")
+    );
+}
+
+#[test]
+fn mir_prints_mir_for_valid_source() {
+    let path = temp_source(
+        "mir-valid.tgl",
+        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, Tegal!\");\n    }\n}\n",
+    );
+
+    let output = tegalc().arg("mir").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("mir\n"), "stdout: {stdout}");
+    assert!(stdout.contains("function #0 tegal_fn_0 Main.main(local#0: ref): void"));
+    assert!(stdout.contains("println local#"));
+    assert!(stdout.contains("function #1 main <entry wrapper>(): int exported"));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn mir_reports_lowering_diagnostics_with_exit_code_one() {
+    let path = temp_source(
+        "mir-no-main.tgl",
+        "class Helper {\n    static void helper() {}\n}\n",
+    );
+
+    let output = tegalc().arg("mir").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("error[TGL-E3002]"), "stderr: {stderr}");
+    assert!(stderr.contains("no 'main' function"), "stderr: {stderr}");
+}
+
+#[test]
+fn mir_reports_missing_files_with_exit_code_two() {
+    let mut path = std::env::temp_dir();
+    path.push("tegalc-mir-missing-source-file.tgl");
+    let _ = std::fs::remove_file(&path);
+
+    let output = tegalc().arg("mir").arg(&path).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("failed to read")
+    );
+}
+
+#[test]
+fn mir_without_files_reports_usage() {
+    let output = tegalc().arg("mir").output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("'mir' requires at least one source file")
+    );
+}
+
+const HELLO_PROGRAM: &str = "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, Tegal!\");\n    }\n}\n";
+
+const SUM_PROGRAM: &str = "class Main {\n    static int sum(int n) {\n        int total = 0;\n        int i = 1;\n        while (i <= n) {\n            total = total + i;\n            i = i + 1;\n        }\n        return total;\n    }\n\n    public static void main(String[] args) {\n        System.out.println(sum(10));\n    }\n}\n";
+
+fn exe_name(stem: &str) -> String {
+    format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+}
+
+#[test]
+fn build_compiles_and_runs_a_native_hello_world() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-hello");
+    let source = dir.join("Hello.tgl");
+    let executable = dir.join(exe_name("hello"));
+    std::fs::write(&source, HELLO_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"Hello, Tegal!\n");
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
+fn build_compiles_and_runs_a_program_with_helper_calls_and_loops() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-sum");
+    let source = dir.join("Sum.tgl");
+    let executable = dir.join(exe_name("sum"));
+    std::fs::write(&source, SUM_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"55\n");
+}
+
+#[test]
+fn build_defaults_to_the_build_directory() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-default");
+    let source = dir.join("App.tgl");
+    std::fs::write(
+        &source,
+        "class Main {\n    public static void main(String[] args) {\n        System.out.println(7);\n    }\n}\n",
+    )
+    .unwrap();
+
+    let output = tegalc()
+        .current_dir(&dir)
+        .arg("build")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let executable = dir.join("build").join(exe_name("App"));
+    assert!(
+        executable.is_file(),
+        "expected default output at {}",
+        executable.display()
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"7\n");
+}
+
+#[test]
+fn build_reports_codegen_diagnostics_without_writing_output() {
+    let dir = temp_dir("build-no-main");
+    let source = dir.join("NoMain.tgl");
+    let executable = dir.join(exe_name("no-main"));
+    std::fs::write(&source, "class A {\n    static void helper() {}\n}\n").unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    let executable_exists = executable.exists();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!executable_exists, "build must not write an executable");
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("error[TGL-E3002]"), "stderr: {stderr}");
+}
+
+#[test]
+fn build_reports_semantic_diagnostics_with_exit_code_one() {
+    let dir = temp_dir("build-semantic");
+    let source = dir.join("Bad.tgl");
+    let executable = dir.join(exe_name("bad"));
+    std::fs::write(
+        &source,
+        "class A {\n    void f() {\n        int x = \"text\";\n    }\n}\n",
+    )
+    .unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    let executable_exists = executable.exists();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!executable_exists);
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("TGL-E2006")
+    );
+}
+
+#[test]
+fn build_reports_missing_files_with_exit_code_two() {
+    let mut path = std::env::temp_dir();
+    path.push("tegalc-build-missing-source-file.tgl");
+    let _ = std::fs::remove_file(&path);
+
+    let output = tegalc().arg("build").arg(&path).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("failed to read")
+    );
+}
+
+#[test]
+fn build_without_source_reports_usage() {
+    let output = tegalc().arg("build").output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("'build' requires a source file")
     );
 }

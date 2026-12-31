@@ -1,9 +1,10 @@
 //! Deterministic micro-benchmark harness for the Tegal frontend.
 //!
-//! The harness measures two stages over a generated, deterministic workload:
-//! lexing alone through `tegal-lexer`, and the full frontend through
-//! `tegal-parser::parse` (which lexes and parses). Source generation happens
-//! once before timing so it is excluded from measurements.
+//! The harness measures three stages over a generated, deterministic workload:
+//! lexing alone through `tegal-lexer`, the parser through `tegal-parser::parse`
+//! (which lexes and parses), and the typed core through `tegal-typeck::check`
+//! over the parsed unit. Source generation happens once before timing so it is
+//! excluded from measurements.
 //!
 //! The numbers are smoke benchmarks for spotting gross regressions; they are
 //! not a substitute for release-profile measurements on dedicated hardware,
@@ -45,6 +46,8 @@ pub struct BenchOutcome {
     pub lex_total: Duration,
     /// Total duration of the full lex-plus-parse stage.
     pub parse_total: Duration,
+    /// Total duration of the parse-plus-type-check stage.
+    pub check_total: Duration,
 }
 
 impl BenchOutcome {
@@ -60,6 +63,12 @@ impl BenchOutcome {
         average(self.parse_total, self.iterations)
     }
 
+    /// Returns the average parse-plus-type-check duration per iteration.
+    #[must_use]
+    pub fn check_per_iteration(&self) -> Duration {
+        average(self.check_total, self.iterations)
+    }
+
     /// Returns lexing throughput in bytes per second, if time elapsed.
     #[must_use]
     pub fn lex_bytes_per_second(&self) -> Option<f64> {
@@ -70,6 +79,12 @@ impl BenchOutcome {
     #[must_use]
     pub fn parse_bytes_per_second(&self) -> Option<f64> {
         throughput(self.workload_bytes, self.iterations, self.parse_total)
+    }
+
+    /// Returns typed-core throughput in bytes per second, if time elapsed.
+    #[must_use]
+    pub fn check_bytes_per_second(&self) -> Option<f64> {
+        throughput(self.workload_bytes, self.iterations, self.check_total)
     }
 }
 
@@ -91,16 +106,18 @@ fn throughput(bytes: usize, iterations: usize, total: Duration) -> Option<f64> {
 
 /// Generates a deterministic Tegal source workload with `classes` classes.
 ///
-/// Each class declares fields, a constructor, and four methods that exercise
-/// declarations, operators, calls, and control flow. The output depends only
-/// on `classes`, so benchmark runs are comparable across invocations.
+/// Each class declares fields, a constructor, and a method that exercise
+/// declarations, operators, calls, and control flow. The generated source is
+/// accepted by the initial typed subset, so all three benchmark stages run on
+/// the same workload. The output depends only on `classes`, so benchmark runs
+/// are comparable across invocations.
 #[must_use]
 pub fn generate_source(classes: usize) -> String {
     let mut source = String::from("package bench.generated;\n\nimport bench.samples.Base;\n\n");
     for index in 0..classes {
         let _ = write!(
             source,
-            "public class Generated{index} extends Base {{
+            "public class Generated{index} {{
     private int value{index} = {index};
     private String label{index} = \"generated-{index}\";
 
@@ -147,7 +164,9 @@ pub fn run(config: &BenchConfig) -> BenchOutcome {
     // Warm-up so first-call page faults and lazy initialization do not skew
     // the first timed iteration.
     let warm = tegal_parser::parse(file, &source);
+    let warm_check = tegal_typeck::check(warm.unit());
     black_box(warm.unit().declarations.len());
+    black_box(warm_check.diagnostics().len());
 
     let mut lex_checksum = 0usize;
     let lex_total = measure(config.iterations, || {
@@ -167,11 +186,23 @@ pub fn run(config: &BenchConfig) -> BenchOutcome {
     });
     black_box(parse_checksum);
 
+    let mut check_checksum = 0usize;
+    let check_total = measure(config.iterations, || {
+        let parsed = tegal_parser::parse(file, &source);
+        let checked = tegal_typeck::check(parsed.unit());
+        check_checksum = check_checksum.wrapping_add(parsed.diagnostics().len());
+        check_checksum = check_checksum.wrapping_add(checked.diagnostics().len());
+        check_checksum = check_checksum.wrapping_add(checked.unit().types.len());
+        black_box(&checked);
+    });
+    black_box(check_checksum);
+
     BenchOutcome {
         workload_bytes,
         iterations: config.iterations,
         lex_total,
         parse_total,
+        check_total,
     }
 }
 
@@ -222,6 +253,13 @@ pub fn render_report(config: &BenchConfig, outcome: &BenchOutcome) -> String {
         ms(outcome.parse_per_iteration()),
         throughput_text(outcome.parse_bytes_per_second())
     );
+    let _ = writeln!(
+        report,
+        "check (lex+parse+typeck): total={:.3} ms avg={:.3} ms throughput={}",
+        ms(outcome.check_total),
+        ms(outcome.check_per_iteration()),
+        throughput_text(outcome.check_bytes_per_second())
+    );
     report
 }
 
@@ -245,17 +283,22 @@ pub fn render_json(config: &BenchConfig, outcome: &BenchOutcome) -> String {
     );
     let _ = write!(
         json,
-        ",\"lex_total_ns\":{},\"lex_avg_ns\":{},\"parse_total_ns\":{},\"parse_avg_ns\":{}",
+        ",\"lex_total_ns\":{},\"lex_avg_ns\":{},\"parse_total_ns\":{},\"parse_avg_ns\":{},\"check_total_ns\":{},\"check_avg_ns\":{}",
         outcome.lex_total.as_nanos(),
         outcome.lex_per_iteration().as_nanos(),
         outcome.parse_total.as_nanos(),
-        outcome.parse_per_iteration().as_nanos()
+        outcome.parse_per_iteration().as_nanos(),
+        outcome.check_total.as_nanos(),
+        outcome.check_per_iteration().as_nanos()
     );
     if let Some(value) = outcome.lex_bytes_per_second() {
         let _ = write!(json, ",\"lex_bytes_per_second\":{value:.3}");
     }
     if let Some(value) = outcome.parse_bytes_per_second() {
         let _ = write!(json, ",\"parse_bytes_per_second\":{value:.3}");
+    }
+    if let Some(value) = outcome.check_bytes_per_second() {
+        let _ = write!(json, ",\"check_bytes_per_second\":{value:.3}");
     }
     json.push('}');
     json
@@ -297,6 +340,21 @@ mod tests {
     }
 
     #[test]
+    fn generated_source_type_checks_without_diagnostics() {
+        for classes in [0, 1, 5] {
+            let source = generate_source(classes);
+            let parsed = tegal_parser::parse(FileId::new(0), &source);
+            let checked = tegal_typeck::check(parsed.unit());
+            assert!(
+                checked.diagnostics().is_empty(),
+                "unexpected semantic diagnostics for {classes} classes: {:?}",
+                checked.diagnostics()
+            );
+            assert_eq!(checked.unit().types.len(), classes);
+        }
+    }
+
+    #[test]
     fn run_respects_iteration_count_and_reports_workload_size() {
         let config = BenchConfig {
             classes: 2,
@@ -317,7 +375,9 @@ mod tests {
         let outcome = run(&config);
         assert_eq!(outcome.lex_total, Duration::ZERO);
         assert_eq!(outcome.parse_total, Duration::ZERO);
+        assert_eq!(outcome.check_total, Duration::ZERO);
         assert_eq!(outcome.lex_bytes_per_second(), None);
+        assert_eq!(outcome.check_bytes_per_second(), None);
     }
 
     #[test]
@@ -331,6 +391,7 @@ mod tests {
         assert!(report.contains("synthetic (1 classes)"));
         assert!(report.contains("iterations: 1"));
         assert!(report.contains("parse (lex+parse)"));
+        assert!(report.contains("check (lex+parse+typeck)"));
         let json = render_json(&config, &outcome);
         assert!(json.starts_with('{'));
         assert!(json.contains("\"classes\":1"));

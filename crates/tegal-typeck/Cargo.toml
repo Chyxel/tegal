@@ -1,0 +1,19 @@
+[package]
+name = "tegal-typeck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Name resolution, type checking, and typed HIR lowering for Tegal"
+
+[dependencies]
+tegal-ast.workspace = true
+tegal-diagnostics.workspace = true
+tegal-hir.workspace = true
+tegal-source.workspace = true
+
+[dev-dependencies]
+tegal-parser.workspace = true
+
+[lints]
+workspace = true

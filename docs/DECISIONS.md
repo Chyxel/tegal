@@ -49,6 +49,9 @@ validated by implementation and tests.
 6. **Native runtime is allowed.** No VM means no bytecode interpreter; small runtime support for
    allocation, ARC, platform calls, or concurrency may still exist.
 7. **Performance parity is a goal, not a guarantee.** Benchmark evidence is required.
+8. **The Phase 3 runtime boundary is not memory safety.** The initial code-generation subset
+   links a minimal C runtime and supports no heap allocation; it is not verified no-heap and
+   does not justify memory-safety claims until Phase 5.
 
 ## Open decisions
 
@@ -70,3 +73,13 @@ validated by implementation and tests.
   are represented in the syntax tree (the current baseline drops comments and refuses
   in-place rewrites of commented files).
 - Whether LLVM is mandatory or an optional backend in initial releases.
+- How the initial standard library exposes `String` and the `print`/`println` builtins
+  (they are currently resolved as external names and checker builtins respectively).
+- Final object layout, symbol mangling, and calling convention beyond the Phase 3 subset ABI
+  documented in `docs/adr/0005-mir-cranelift-codegen-and-linker.md`.
+- Debug information and source-mapping format for native builds.
+- Platform newline policy and standard library print formatting (the Phase 3 runtime
+  currently writes `\n` deterministically on every platform and uses C `%g` for floats).
+- Multi-file linking and module resolution policy (Phase 3 builds a single source file).
+- Runtime allocation/ownership interface and how the C runtime boundary evolves once
+  ownership and ARC exist.

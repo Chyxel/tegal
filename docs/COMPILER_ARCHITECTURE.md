@@ -59,12 +59,20 @@ The workspace contains only crates with implemented content so far:
 - Phase 1 frontend subset: `tegal-lexer`, `tegal-ast`, `tegal-parser`, `tegal-fmt` (ADR
   `docs/adr/0002-initial-grammar-subset.md`, ADR
   `docs/adr/0003-formatter-goldens-and-benchmarks.md`).
+- Phase 2 typed core subset: `tegal-hir`, `tegal-typeck` (ADR
+  `docs/adr/0004-typed-language-core.md`).
+- Phase 3 partial native backend subset: `tegal-mir`, `tegal-backend-cranelift`,
+  `tegal-linker`, and `runtime/tegal_runtime.c` (ADR
+  `docs/adr/0005-mir-cranelift-codegen-and-linker.md`).
 
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
-formatting, structural AST dumping, and lexical/syntax diagnostics. Name resolution, HIR,
-type checking, ownership/borrow checking, MIR, IR, incremental compilation, code generation,
-runtime, and the linker are not yet implemented. The remaining crates are introduced as
-later roadmap phases reach them.
+formatting, structural AST dumping, single-unit name resolution, type checking, lowering to
+typed HIR, lowering to backend-neutral MIR, Cranelift object-file code generation for an
+initial subset, native linking with a system C compiler driver and a minimal C runtime, and
+lexical/syntax/semantic/code-generation diagnostics. Ownership/borrow checking, the LLVM
+backend, optimization passes, incremental compilation, debug information, multi-file
+builds, and the standard library are not yet implemented. The remaining crates are
+introduced as later roadmap phases reach them.
 
 ## 3. Pipeline
 
@@ -122,6 +130,10 @@ pub trait CodegenBackend {
 ```
 
 The actual trait may evolve. Frontend crates must not depend on Cranelift or LLVM types.
+
+Phase 3 implements a concrete entry point, `tegal_backend_cranelift::emit_object(&MirUnit)`,
+rather than this trait. Introducing a backend-abstraction trait remains a target design and
+must keep Cranelift/LLVM types out of `tegal-mir` and earlier crates.
 
 ## 6. Development and release backends
 
@@ -183,15 +195,26 @@ when the program does not require them.
 Define object layout, calling convention, symbol mangling, exception/panic behavior, and FFI ABI
 before promising binary compatibility.
 
+Current Phase 3 status (`docs/adr/0005-mir-cranelift-codegen-and-linker.md`): a minimal C
+runtime at `runtime/tegal_runtime.c` provides the `tegal_print_*` helpers and
+`tegal_runtime_init`, embedded into `tegal-linker` and compiled by a system C compiler
+driver. The initial subset ABI maps primitives to fixed-width machine types, strings to
+NUL-terminated UTF-8 pointers, and exports a C-ABI `main` wrapper returning `0`. It is a
+runtime boundary, not a verified no-heap or memory-safe layer, and final object layout,
+symbol mangling, panic behavior, and FFI rules remain open.
+
 ## 10. Testing
 
 - Lexer/parser golden tests (`crates/tegal-parser/tests/golden/`; `UPDATE_GOLDEN=1`
   regenerates expectations for intentional changes).
 - Type-check pass/fail tests.
 - Ownership and borrow-check pass/fail tests.
-- MIR verification tests.
+- MIR lowering and dump tests (`crates/tegal-mir/tests/mir.rs`).
+- Backend validation and object symbol tests (`crates/tegal-backend-cranelift/tests/backend.rs`).
+- Linker driver tests (`crates/tegal-linker/tests/linker.rs`).
 - Backend differential tests.
-- End-to-end native execution tests.
+- End-to-end native execution tests (`crates/tegalc/tests/cli.rs`; link and execution
+  tests skip when no C compiler driver is available).
 - Incremental invalidation tests.
 - Reproducible build tests.
 - Fuzzing for parser and metadata readers.

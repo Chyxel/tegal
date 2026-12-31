@@ -35,9 +35,13 @@ Example (illustrative):
 
 ## 3. CLI interface
 
-Current partial status: `tegalc check <FILE>...` lexes and parses the initial language subset
-and prints human-readable lexical and syntax diagnostics. `tegalc fmt [--check | --write]
-<FILE>...` prints, checks, or rewrites canonical formatting; it does not preserve comments.
+Current partial status: `tegalc check <FILE>...` lexes, parses, and type checks the initial
+typed subset and prints human-readable lexical, syntax, and semantic diagnostics. `tegalc hir
+<FILE>...` prints the typed HIR for files that check cleanly. `tegalc mir <FILE>...` prints
+the MIR dump for files that check and lower cleanly. `tegalc build <FILE> [-o <PATH>]`
+compiles one source file through MIR and Cranelift and links a native executable against a
+minimal embedded C runtime. `tegalc fmt [--check | --write] <FILE>...` prints, checks, or
+rewrites canonical formatting; it does not preserve comments.
 JSON output and the remaining commands below are planned.
 
 ```bash

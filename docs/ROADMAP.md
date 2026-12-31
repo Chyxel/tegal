@@ -1,7 +1,9 @@
 # Tegal and Gresik Roadmap
 
 **Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
-complete and Phase 1 is implemented for the initial grammar subset.
+complete, Phase 1 is implemented for the initial grammar subset, Phase 2 is implemented
+for the initial typed subset (ADR 0004), and Phase 3 is partially implemented for
+single-file native builds (ADR 0005).
 
 ## Phase 0 — Design and repository foundation
 
@@ -29,28 +31,34 @@ Implemented for the initial grammar subset in ADR 0002:
 
 **Exit gate:** valid source parses; invalid source produces stable diagnostics.
 
-## Phase 2 — Typed language core
+## Phase 2 - Typed language core
 
-- [ ] Primitive types and literals.
-- [ ] Local variables and type inference.
-- [ ] Functions and calls.
-- [ ] Control flow.
-- [ ] Name and module resolution.
-- [ ] Type checker.
-- [ ] Basic enums/struct-like value types.
-- [ ] Typed HIR.
+Implemented for the initial typed subset in ADR 0004:
+
+- [x] Primitive types and literals.
+- [x] Local variables and type inference.
+- [x] Functions and calls (intra-unit methods, constructors, `print`/`println` builtins).
+- [x] Control flow (`if`/`else`, `while`, `return`, `break`, `continue`).
+- [ ] Name and module resolution (single-unit names only; cross-file modules are open).
+- [x] Type checker.
+- [ ] Basic enums/struct-like value types (not in the parser grammar yet).
+- [x] Typed HIR (`tegal-hir`, `tegalc hir`).
 
 **Exit gate:** compile-time type errors are detected without code generation.
 
 ## Phase 3 — First native executable
 
-- [ ] Define Tegal ABI and entry point.
-- [ ] Define backend-neutral MIR subset.
-- [ ] Cranelift backend.
-- [ ] Object file emission.
-- [ ] Native linker integration.
+Partially implemented for the initial code-generation subset in ADR 0005:
+
+- [x] Define Tegal ABI and entry point (initial subset; object layout and final ABI are
+  still open).
+- [x] Define backend-neutral MIR subset (`tegal-mir`, `tegalc mir`).
+- [x] Cranelift backend (`tegal-backend-cranelift`).
+- [x] Object file emission.
+- [x] Native linker integration (`tegal-linker`, system C compiler driver).
 - [ ] Debug symbols and source mapping.
-- [ ] Hello World and arithmetic integration tests.
+- [x] Hello World and arithmetic integration tests.
+- [ ] Multi-file builds (exit gate not met; `tegalc build` accepts one source file).
 
 **Exit gate:** a multi-file Tegal program builds and runs as a native executable with no VM or GC.
 

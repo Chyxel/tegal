@@ -1,0 +1,211 @@
+//! Deterministic textual descriptions of MIR.
+//!
+//! The dump is intended for tests and debugging. It includes typed IDs and
+//! types but omits source spans so output is stable across formatting-only
+//! changes.
+
+use std::fmt::Write as _;
+
+use crate::{MirBlock, MirCallee, MirConst, MirFunction, MirInstruction, MirTerminator, MirUnit};
+
+/// Returns a deterministic textual description of `unit`.
+#[must_use]
+pub fn unit(unit: &MirUnit) -> String {
+    let mut out = String::from("mir\n");
+    for function in &unit.functions {
+        write_function(&mut out, unit, function);
+    }
+    out
+}
+
+fn write_function(out: &mut String, unit: &MirUnit, function: &MirFunction) {
+    let parameters: Vec<String> = function
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let ty = function
+                .local(*parameter)
+                .map_or("?".to_owned(), |local| local.ty.to_string());
+            format!("local#{}: {ty}", parameter.raw())
+        })
+        .collect();
+    let exported = if function.exported { " exported" } else { "" };
+    let _ = writeln!(
+        out,
+        "  function #{} {} {}({}): {}{}",
+        function.id.raw(),
+        function.symbol,
+        function.name,
+        parameters.join(", "),
+        function.return_type,
+        exported
+    );
+    for local in &function.locals {
+        match &local.name {
+            Some(name) => {
+                let _ = writeln!(out, "    local#{} {name}: {}", local.id.raw(), local.ty);
+            }
+            None => {
+                let _ = writeln!(out, "    local#{}: {}", local.id.raw(), local.ty);
+            }
+        }
+    }
+    for block in &function.blocks {
+        write_block(out, unit, function, block);
+    }
+}
+
+fn write_block(out: &mut String, unit: &MirUnit, function: &MirFunction, block: &MirBlock) {
+    let _ = writeln!(out, "    block b{}", block.id.raw());
+    for instruction in &block.instructions {
+        write_instruction(out, unit, function, instruction);
+    }
+    write_terminator(out, &block.terminator);
+}
+
+fn write_instruction(
+    out: &mut String,
+    unit: &MirUnit,
+    function: &MirFunction,
+    instruction: &MirInstruction,
+) {
+    match instruction {
+        MirInstruction::Const { dest, value, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = const {}",
+                dest.raw(),
+                constant_text(value)
+            );
+        }
+        MirInstruction::Copy { dest, source, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = copy local#{}",
+                dest.raw(),
+                source.raw()
+            );
+        }
+        MirInstruction::Cast { dest, source, .. } => {
+            let dest_ty = function
+                .local(*dest)
+                .map_or("?".to_owned(), |local| local.ty.to_string());
+            let source_ty = function
+                .local(*source)
+                .map_or("?".to_owned(), |local| local.ty.to_string());
+            let _ = writeln!(
+                out,
+                "      local#{} = cast local#{} ({source_ty} -> {dest_ty})",
+                dest.raw(),
+                source.raw()
+            );
+        }
+        MirInstruction::Unary {
+            dest,
+            operator,
+            operand,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = {} local#{}",
+                dest.raw(),
+                operator.mnemonic(),
+                operand.raw()
+            );
+        }
+        MirInstruction::Binary {
+            dest,
+            operator,
+            left,
+            right,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = {} local#{}, local#{}",
+                dest.raw(),
+                operator.mnemonic(),
+                left.raw(),
+                right.raw()
+            );
+        }
+        MirInstruction::Call {
+            dest,
+            callee,
+            arguments,
+            ..
+        } => {
+            let destination =
+                dest.map_or_else(|| "_".to_owned(), |dest| format!("local#{}", dest.raw()));
+            let callee_text = match callee {
+                MirCallee::Function(id) => {
+                    let symbol = unit
+                        .function(*id)
+                        .map_or("<unknown>", |function| function.symbol.as_str());
+                    format!("fn#{} {symbol}", id.raw())
+                }
+            };
+            let args: Vec<String> = arguments
+                .iter()
+                .map(|argument| format!("local#{}", argument.raw()))
+                .collect();
+            let _ = writeln!(
+                out,
+                "      {destination} = call {callee_text}({})",
+                args.join(", ")
+            );
+        }
+        MirInstruction::Print { newline, value, .. } => {
+            let name = if *newline { "println" } else { "print" };
+            match value {
+                Some(value) => {
+                    let _ = writeln!(out, "      {name} local#{}", value.raw());
+                }
+                None => {
+                    let _ = writeln!(out, "      {name}");
+                }
+            }
+        }
+    }
+}
+
+fn constant_text(value: &MirConst) -> String {
+    match value {
+        MirConst::Integer(value) => format!("int({value})"),
+        MirConst::Float(value) => format!("float({value})"),
+        MirConst::Boolean(value) => format!("bool({value})"),
+        MirConst::Char(value) => format!("char({value:?})"),
+        MirConst::String(value) => format!("string({value:?})"),
+        MirConst::Null => "null".to_owned(),
+    }
+}
+
+fn write_terminator(out: &mut String, terminator: &MirTerminator) {
+    match terminator {
+        MirTerminator::Return { value, .. } => match value {
+            Some(value) => {
+                let _ = writeln!(out, "      return local#{}", value.raw());
+            }
+            None => out.push_str("      return\n"),
+        },
+        MirTerminator::Jump { target, .. } => {
+            let _ = writeln!(out, "      jump b{}", target.raw());
+        }
+        MirTerminator::Branch {
+            condition,
+            then_block,
+            else_block,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      branch local#{}, b{}, b{}",
+                condition.raw(),
+                then_block.raw(),
+                else_block.raw()
+            );
+        }
+        MirTerminator::Trap { .. } => out.push_str("      trap\n"),
+    }
+}

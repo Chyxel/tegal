@@ -1,42 +1,62 @@
 //! The `tegalc` compiler executable.
 //!
-//! The current executable provides `check`, which lexes and parses `.tgl`
-//! source files using the initial language subset and renders diagnostics,
-//! and `fmt`, which prints, checks, or rewrites files in canonical form.
-//! Type checking, name resolution, and code generation are later roadmap
-//! phases.
+//! The current executable provides `check`, which lexes, parses, and type
+//! checks `.tgl` source files using the initial language subset and renders
+//! diagnostics; `hir` and `mir`, which print the typed HIR and MIR dumps for
+//! files that check cleanly; `build`, which emits a native object with
+//! Cranelift and links a native executable; and `fmt`, which prints, checks,
+//! or rewrites files in canonical form.
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use tegal_backend_cranelift::emit_object;
 use tegal_fmt::format_source;
+use tegal_hir::HirUnit;
+use tegal_hir::dump as hir_dump;
 use tegal_lexer::lex;
+use tegal_linker::{link_executable, write_runtime_source};
+use tegal_mir::lower as lower_mir;
 use tegal_parser::parse;
 use tegal_source::SourceMap;
+use tegal_typeck::check;
 
 const HELP: &str = "\
 tegalc - the Tegal compiler
 
 USAGE:
     tegalc check <FILE>...
+    tegalc hir <FILE>...
+    tegalc mir <FILE>...
     tegalc fmt [--check | --write] <FILE>...
+    tegalc build <FILE> [-o <OUTPUT>]
     tegalc --help
     tegalc --version
 
 COMMANDS:
-    check <FILE>...    Parse Tegal source files and report lexical and syntax diagnostics
+    check <FILE>...    Parse and type check Tegal source files
+    hir <FILE>...      Print the typed HIR for files that check cleanly
+    mir <FILE>...      Print the MIR for files that check and lower cleanly
     fmt <FILE>...      Print canonically formatted source to standard output
         --check        Exit 1 when a file differs from canonical formatting
         --write        Rewrite files in place (refuses files that contain comments)
+    build <FILE>       Compile a single source file to a native executable
+        -o, --output <PATH>
+                       Write the executable to PATH (default: build/<stem>[.exe])
 
 OPTIONS:
     -h, --help         Print this help message
     -V, --version      Print compiler version
 
 STATUS:
-    The compiler currently lexes and parses an initial language subset.
-    Type checking, name resolution, and code generation are not implemented yet.
+    The compiler lexes, parses, type checks, and lowers an initial language
+    subset through typed HIR and backend-neutral MIR to a native object file,
+    then links it with the minimal C runtime using a system C compiler driver
+    (clang, cc, or gcc). No VM and no garbage collector are involved.
+    Instance methods, fields, objects, arrays, and exceptions are not yet
+    supported by code generation; see docs/COMPILER_ARCHITECTURE.md.
     The formatter drops comments; comment-preserving formatting is not implemented.
 ";
 
@@ -45,10 +65,19 @@ enum Command {
     Help,
     Version,
     Check(Vec<PathBuf>),
+    Hir(Vec<PathBuf>),
+    Mir(Vec<PathBuf>),
     Fmt {
         paths: Vec<PathBuf>,
         mode: FormatMode,
     },
+    Build(BuildOptions),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct BuildOptions {
+    source: PathBuf,
+    output: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,7 +99,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Check(paths)) => check_files(&paths),
+        Ok(Command::Hir(paths)) => hir_files(&paths),
+        Ok(Command::Mir(paths)) => mir_files(&paths),
         Ok(Command::Fmt { paths, mode }) => format_files(&paths, mode),
+        Ok(Command::Build(options)) => build_command(&options),
         Err(message) => {
             eprintln!("{message}");
             ExitCode::from(2)
@@ -93,7 +125,28 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 Ok(Command::Check(rest.iter().map(PathBuf::from).collect()))
             }
         }
+        [command, rest @ ..] if command == "hir" => {
+            if rest.is_empty() {
+                Err(format!(
+                    "error: 'hir' requires at least one source file\n\n{}",
+                    HELP.trim_end()
+                ))
+            } else {
+                Ok(Command::Hir(rest.iter().map(PathBuf::from).collect()))
+            }
+        }
+        [command, rest @ ..] if command == "mir" => {
+            if rest.is_empty() {
+                Err(format!(
+                    "error: 'mir' requires at least one source file\n\n{}",
+                    HELP.trim_end()
+                ))
+            } else {
+                Ok(Command::Mir(rest.iter().map(PathBuf::from).collect()))
+            }
+        }
         [command, rest @ ..] if command == "fmt" => parse_fmt_args(rest),
+        [command, rest @ ..] if command == "build" => parse_build_args(rest),
         [arg] => Err(format!(
             "error: unrecognized argument '{arg}'\n\n{}",
             HELP.trim_end()
@@ -136,6 +189,130 @@ fn parse_fmt_args(rest: &[String]) -> Result<Command, String> {
     })
 }
 
+fn parse_build_args(rest: &[String]) -> Result<Command, String> {
+    let mut source: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < rest.len() {
+        let argument = &rest[index];
+        match argument.as_str() {
+            "-o" | "--output" => {
+                let Some(value) = rest.get(index + 1) else {
+                    return Err(format!(
+                        "error: '{argument}' requires an output path\n\n{}",
+                        HELP.trim_end()
+                    ));
+                };
+                if output.is_some() {
+                    return Err(format!(
+                        "error: '--output' specified more than once\n\n{}",
+                        HELP.trim_end()
+                    ));
+                }
+                output = Some(PathBuf::from(value));
+                index += 2;
+            }
+            other if other.starts_with('-') => {
+                return Err(format!(
+                    "error: unrecognized option '{other}' for 'build'\n\n{}",
+                    HELP.trim_end()
+                ));
+            }
+            path => {
+                if source.is_some() {
+                    return Err(format!(
+                        "error: 'build' accepts exactly one source file\n\n{}",
+                        HELP.trim_end()
+                    ));
+                }
+                source = Some(PathBuf::from(path));
+                index += 1;
+            }
+        }
+    }
+    let Some(source) = source else {
+        return Err(format!(
+            "error: 'build' requires a source file\n\n{}",
+            HELP.trim_end()
+        ));
+    };
+    Ok(Command::Build(BuildOptions { source, output }))
+}
+
+fn build_command(options: &BuildOptions) -> ExitCode {
+    match build_file(options) {
+        Ok(true) => ExitCode::from(1),
+        Ok(false) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn build_file(options: &BuildOptions) -> Result<bool, String> {
+    let Some((unit, sources)) = analyze_file(&options.source)? else {
+        return Ok(true);
+    };
+    let mir = match lower_mir(&unit) {
+        Ok(mir) => mir,
+        Err(diagnostics) => {
+            for diagnostic in &diagnostics {
+                eprintln!("{}", diagnostic.render_human(&sources));
+            }
+            return Ok(true);
+        }
+    };
+    let object = emit_object(&mir).map_err(|error| format!("code generation failed: {error}"))?;
+    let output = options
+        .output
+        .clone()
+        .unwrap_or_else(|| default_output_path(&options.source));
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create '{}': {error}", parent.display()))?;
+    }
+
+    let work_dir = temp_build_dir();
+    std::fs::create_dir_all(&work_dir)
+        .map_err(|error| format!("failed to create '{}': {error}", work_dir.display()))?;
+    let result = write_and_link(&work_dir, &object, &output);
+    let _ = std::fs::remove_dir_all(&work_dir);
+    result.map_err(|error| format!("linking failed: {error}"))?;
+    Ok(false)
+}
+
+fn write_and_link(work_dir: &Path, object: &[u8], output: &Path) -> Result<(), String> {
+    let object_path = work_dir.join(if cfg!(windows) {
+        "program.obj"
+    } else {
+        "program.o"
+    });
+    let runtime_path = work_dir.join("tegal_runtime.c");
+    std::fs::write(&object_path, object)
+        .map_err(|error| format!("failed to write '{}': {error}", object_path.display()))?;
+    write_runtime_source(&runtime_path).map_err(|error| error.to_string())?;
+    link_executable(&object_path, &runtime_path, output).map_err(|error| error.to_string())
+}
+
+fn default_output_path(source: &Path) -> PathBuf {
+    let stem = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("program");
+    PathBuf::from("build").join(format!("{stem}{}", env::consts::EXE_SUFFIX))
+}
+
+fn temp_build_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    env::temp_dir().join(format!("tegalc-build-{}-{nanos}", std::process::id()))
+}
+
 fn set_format_mode(
     slot: &mut Option<FormatMode>,
     requested: FormatMode,
@@ -153,10 +330,56 @@ fn set_format_mode(
     }
 }
 
+fn analyze_file(path: &Path) -> Result<Option<(HirUnit, SourceMap)>, String> {
+    let mut sources = SourceMap::new();
+    let file = sources.load_file(path).map_err(|error| error.to_string())?;
+    let (ast, parse_diagnostics) = {
+        let Some(source) = sources.file(file) else {
+            return Err(format!("failed to load '{}'", path.display()));
+        };
+        parse(file, source.text()).into_parts()
+    };
+    if !parse_diagnostics.is_empty() {
+        for diagnostic in &parse_diagnostics {
+            eprintln!("{}", diagnostic.render_human(&sources));
+        }
+        return Ok(None);
+    }
+
+    let (unit, diagnostics) = check(&ast).into_parts();
+    if !diagnostics.is_empty() {
+        for diagnostic in &diagnostics {
+            eprintln!("{}", diagnostic.render_human(&sources));
+        }
+        return Ok(None);
+    }
+    Ok(Some((unit, sources)))
+}
+
 fn check_files(paths: &[PathBuf]) -> ExitCode {
     let mut had_diagnostics = false;
     for path in paths {
-        match check_file(path) {
+        match analyze_file(path) {
+            Ok(Some(_)) => {}
+            Ok(None) => had_diagnostics = true,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    if had_diagnostics {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn hir_files(paths: &[PathBuf]) -> ExitCode {
+    let mut had_diagnostics = false;
+    for path in paths {
+        match hir_file(path) {
             Ok(found_diagnostics) => had_diagnostics |= found_diagnostics,
             Err(message) => {
                 eprintln!("error: {message}");
@@ -172,21 +395,49 @@ fn check_files(paths: &[PathBuf]) -> ExitCode {
     }
 }
 
-fn check_file(path: &Path) -> Result<bool, String> {
-    let mut sources = SourceMap::new();
-    let file = sources.load_file(path).map_err(|error| error.to_string())?;
-    let diagnostics = {
-        let Some(source) = sources.file(file) else {
-            return Err(format!("failed to load '{}'", path.display()));
-        };
-        parse(file, source.text()).into_diagnostics()
+fn hir_file(path: &Path) -> Result<bool, String> {
+    let Some((unit, _sources)) = analyze_file(path)? else {
+        return Ok(true);
     };
+    print!("{}", hir_dump::unit(&unit));
+    Ok(false)
+}
 
-    let had_diagnostics = !diagnostics.is_empty();
-    for diagnostic in diagnostics {
-        eprintln!("{}", diagnostic.render_human(&sources));
+fn mir_files(paths: &[PathBuf]) -> ExitCode {
+    let mut had_diagnostics = false;
+    for path in paths {
+        match mir_file(path) {
+            Ok(found_diagnostics) => had_diagnostics |= found_diagnostics,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::from(2);
+            }
+        }
     }
-    Ok(had_diagnostics)
+
+    if had_diagnostics {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn mir_file(path: &Path) -> Result<bool, String> {
+    let Some((unit, sources)) = analyze_file(path)? else {
+        return Ok(true);
+    };
+    match lower_mir(&unit) {
+        Ok(mir) => {
+            print!("{}", tegal_mir::dump::unit(&mir));
+            Ok(false)
+        }
+        Err(diagnostics) => {
+            for diagnostic in &diagnostics {
+                eprintln!("{}", diagnostic.render_human(&sources));
+            }
+            Ok(true)
+        }
+    }
 }
 
 fn format_files(paths: &[PathBuf], mode: FormatMode) -> ExitCode {
@@ -263,7 +514,7 @@ fn format_file(path: &Path, mode: FormatMode) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, FormatMode, parse_args};
+    use super::{BuildOptions, Command, FormatMode, parse_args};
     use std::path::PathBuf;
 
     fn args(values: &[&str]) -> Vec<String> {
@@ -300,6 +551,19 @@ mod tests {
         let error = parse_args(&args(&["check"])).unwrap_err();
         assert!(error.contains("'check' requires at least one source file"));
         assert!(error.contains("--help"));
+    }
+
+    #[test]
+    fn hir_accepts_paths_and_requires_at_least_one() {
+        assert_eq!(
+            parse_args(&args(&["hir", "Main.tgl"])).unwrap(),
+            Command::Hir(vec![PathBuf::from("Main.tgl")])
+        );
+        assert!(
+            parse_args(&args(&["hir"]))
+                .unwrap_err()
+                .contains("'hir' requires at least one source file")
+        );
     }
 
     #[test]
@@ -360,5 +624,72 @@ mod tests {
         assert!(conflict.contains("cannot be combined"));
         let unknown = parse_args(&args(&["fmt", "--unknown", "Main.tgl"])).unwrap_err();
         assert!(unknown.contains("unrecognized option '--unknown'"));
+    }
+
+    #[test]
+    fn mir_accepts_paths_and_requires_at_least_one() {
+        assert_eq!(
+            parse_args(&args(&["mir", "Main.tgl"])).unwrap(),
+            Command::Mir(vec![PathBuf::from("Main.tgl")])
+        );
+        assert!(
+            parse_args(&args(&["mir"]))
+                .unwrap_err()
+                .contains("'mir' requires at least one source file")
+        );
+    }
+
+    #[test]
+    fn build_accepts_a_source_and_optional_output() {
+        assert_eq!(
+            parse_args(&args(&["build", "Main.tgl"])).unwrap(),
+            Command::Build(BuildOptions {
+                source: PathBuf::from("Main.tgl"),
+                output: None,
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["build", "Main.tgl", "-o", "out/Main.exe"])).unwrap(),
+            Command::Build(BuildOptions {
+                source: PathBuf::from("Main.tgl"),
+                output: Some(PathBuf::from("out/Main.exe")),
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["build", "--output", "app", "Main.tgl"])).unwrap(),
+            Command::Build(BuildOptions {
+                source: PathBuf::from("Main.tgl"),
+                output: Some(PathBuf::from("app")),
+            })
+        );
+    }
+
+    #[test]
+    fn build_rejects_missing_or_conflicting_arguments() {
+        assert!(
+            parse_args(&args(&["build"]))
+                .unwrap_err()
+                .contains("'build' requires a source file")
+        );
+        assert!(
+            parse_args(&args(&["build", "A.tgl", "B.tgl"]))
+                .unwrap_err()
+                .contains("exactly one source file")
+        );
+        assert!(
+            parse_args(&args(&["build", "A.tgl", "-o"]))
+                .unwrap_err()
+                .contains("requires an output path")
+        );
+        assert!(
+            parse_args(&args(&["build", "A.tgl", "-o", "x", "-o", "y"]))
+                .unwrap_err()
+                .contains("more than once")
+        );
+        assert!(
+            parse_args(&args(&["build", "--unknown", "A.tgl"]))
+                .unwrap_err()
+                .contains("unrecognized option '--unknown'")
+        );
     }
 }

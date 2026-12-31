@@ -1,0 +1,20 @@
+[package]
+name = "tegal-mir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Backend-neutral mid-level intermediate representation for Tegal"
+
+[dependencies]
+tegal-ast.workspace = true
+tegal-diagnostics.workspace = true
+tegal-hir.workspace = true
+tegal-source.workspace = true
+
+[dev-dependencies]
+tegal-parser.workspace = true
+tegal-typeck.workspace = true
+
+[lints]
+workspace = true

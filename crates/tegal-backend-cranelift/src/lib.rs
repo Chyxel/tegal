@@ -1,0 +1,1197 @@
+//! Cranelift native object-file backend for Tegal MIR.
+//!
+//! This crate lowers the backend-neutral MIR produced by `tegal-mir` into a
+//! native relocatable object file for the host target using Cranelift. The
+//! object file contains one exported C-ABI `main` wrapper for the Tegal entry
+//! point and local symbols for the remaining lowered functions.
+//!
+//! The initial Phase 3 ABI maps:
+//!
+//! - `boolean` to `i8` with canonical values `0` and `1`;
+//! - signed and unsigned integer types to `i8`/`i16`/`i32`/`i64`;
+//! - `char` to `i32` holding a Unicode scalar value;
+//! - `float`/`double` to `f32`/`f64`;
+//! - `String`, arrays, and `null` to the target pointer type.
+//!
+//! `print`/`println` calls are emitted as calls to the C-ABI runtime helpers
+//! in `runtime/tegal_runtime.c` (for example `tegal_print_i64` and
+//! `tegal_print_str`). Exported entry points call `tegal_runtime_init` before
+//! running Tegal code so standard output uses deterministic `\n` line endings
+//! on every platform. The linker driver links that runtime source with the
+//! generated object file.
+//!
+//! Debug information, source-level variable locations, and object-file
+//! metadata beyond the function symbols are not emitted yet.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
+use cranelift_codegen::ir::{
+    AbiParam, InstBuilder, Signature, TrapCode, Type as ClType, Value, types,
+};
+use cranelift_codegen::isa::TargetFrontendConfig;
+use cranelift_codegen::settings;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
+use cranelift_object::{ObjectBuilder, ObjectModule};
+use tegal_mir::{
+    MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirInstruction, MirLocalId,
+    MirTerminator, MirType, MirUnaryOp, MirUnit,
+};
+
+/// A code-generation error reported by the Cranelift backend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackendError {
+    message: String,
+}
+
+impl BackendError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for BackendError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for BackendError {}
+
+/// Emits a native relocatable object file for `unit` for the host target.
+///
+/// The returned bytes are the object file contents. Linking the object with
+/// `runtime/tegal_runtime.c` produces an executable whose exported `main`
+/// symbol runs the Tegal entry wrapper.
+///
+/// # Errors
+///
+/// Returns an error when the unit contains references that are inconsistent
+/// with its declared locals, blocks, or functions, or when Cranelift reports
+/// a target, module, or object-emission failure.
+pub fn emit_object(unit: &MirUnit) -> Result<Vec<u8>, BackendError> {
+    validate_unit(unit)?;
+
+    let isa_builder = cranelift_native::builder()
+        .map_err(|error| BackendError::new(format!("failed to detect host target: {error}")))?;
+    let flags = settings::Flags::new(settings::builder());
+    let isa = isa_builder
+        .finish(flags)
+        .map_err(|error| BackendError::new(format!("failed to initialize host target: {error}")))?;
+    let builder = ObjectBuilder::new(isa, "tegal-object", default_libcall_names())
+        .map_err(|error| BackendError::new(format!("failed to create object builder: {error}")))?;
+    let mut module = ObjectModule::new(builder);
+    let pointer_type = module.target_config().pointer_type();
+
+    let signatures = unit
+        .functions
+        .iter()
+        .map(|function| function_signature(&module, function, pointer_type))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut function_ids = Vec::with_capacity(unit.functions.len());
+    for (function, signature) in unit.functions.iter().zip(&signatures) {
+        let linkage = if function.exported {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        };
+        let id = module
+            .declare_function(&function.symbol, linkage, signature)
+            .map_err(|error| {
+                BackendError::new(format!(
+                    "failed to declare function '{}': {error}",
+                    function.symbol
+                ))
+            })?;
+        function_ids.push(id);
+    }
+
+    let string_data = declare_string_data(&mut module, unit)?;
+
+    let runtime = declare_runtime(&mut module, pointer_type)?;
+    let target_config = module.target_config();
+
+    for (index, function) in unit.functions.iter().enumerate() {
+        let mut context = module.make_context();
+        context.func.signature = signatures[index].clone();
+        let mut builder_context = FunctionBuilderContext::new();
+        let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        {
+            let mut emitter = FunctionEmitter {
+                module: &mut module,
+                unit,
+                function,
+                function_ids: &function_ids,
+                string_data: &string_data,
+                runtime,
+                pointer_type,
+                variables: Vec::with_capacity(function.locals.len()),
+                blocks: Vec::with_capacity(function.blocks.len()),
+            };
+            emitter.emit_body(builder, target_config)?;
+        }
+        module
+            .define_function(function_ids[index], &mut context)
+            .map_err(|error| {
+                BackendError::new(format!(
+                    "failed to compile function '{}': {error}",
+                    function.name
+                ))
+            })?;
+    }
+
+    let product = module.finish();
+    product
+        .emit()
+        .map_err(|error| BackendError::new(format!("failed to emit object file: {error}")))
+}
+
+#[derive(Clone, Copy)]
+struct RuntimeFunctions {
+    init: FuncId,
+    print_bool: FuncId,
+    print_char: FuncId,
+    print_i64: FuncId,
+    print_u64: FuncId,
+    print_f32: FuncId,
+    print_f64: FuncId,
+    print_str: FuncId,
+    print_newline: FuncId,
+}
+
+fn declare_external(
+    module: &mut ObjectModule,
+    name: &str,
+    parameters: &[ClType],
+    results: &[ClType],
+) -> Result<FuncId, BackendError> {
+    let mut signature = module.make_signature();
+    for parameter in parameters {
+        signature.params.push(AbiParam::new(*parameter));
+    }
+    for result in results {
+        signature.returns.push(AbiParam::new(*result));
+    }
+    module
+        .declare_function(name, Linkage::Import, &signature)
+        .map_err(|error| {
+            BackendError::new(format!(
+                "failed to declare runtime function '{name}': {error}"
+            ))
+        })
+}
+
+fn declare_runtime(
+    module: &mut ObjectModule,
+    pointer_type: ClType,
+) -> Result<RuntimeFunctions, BackendError> {
+    Ok(RuntimeFunctions {
+        init: declare_external(module, "tegal_runtime_init", &[], &[])?,
+        print_bool: declare_external(module, "tegal_print_bool", &[types::I32], &[])?,
+        print_char: declare_external(module, "tegal_print_char", &[types::I32], &[])?,
+        print_i64: declare_external(module, "tegal_print_i64", &[types::I64], &[])?,
+        print_u64: declare_external(module, "tegal_print_u64", &[types::I64], &[])?,
+        print_f32: declare_external(module, "tegal_print_f32", &[types::F32], &[])?,
+        print_f64: declare_external(module, "tegal_print_f64", &[types::F64], &[])?,
+        print_str: declare_external(module, "tegal_print_str", &[pointer_type], &[])?,
+        print_newline: declare_external(module, "tegal_print_newline", &[], &[])?,
+    })
+}
+
+fn declare_string_data(
+    module: &mut ObjectModule,
+    unit: &MirUnit,
+) -> Result<HashMap<String, DataId>, BackendError> {
+    let mut strings = Vec::new();
+    let mut seen = HashMap::new();
+    for function in &unit.functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let MirInstruction::Const {
+                    value: MirConst::String(value),
+                    ..
+                } = instruction
+                {
+                    if !seen.contains_key(value) {
+                        seen.insert(value.clone(), ());
+                        strings.push(value.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut data_ids = HashMap::with_capacity(strings.len());
+    for (index, value) in strings.into_iter().enumerate() {
+        let name = format!("tegal_str_{index}");
+        let data_id = module
+            .declare_data(&name, Linkage::Local, false, false)
+            .map_err(|error| {
+                BackendError::new(format!("failed to declare string data '{name}': {error}"))
+            })?;
+        let mut bytes = value.clone().into_bytes();
+        bytes.push(0);
+        let mut description = DataDescription::new();
+        description.define(bytes.into_boxed_slice());
+        description.set_align(1);
+        module.define_data(data_id, &description).map_err(|error| {
+            BackendError::new(format!("failed to define string data '{name}': {error}"))
+        })?;
+        data_ids.insert(value, data_id);
+    }
+    Ok(data_ids)
+}
+
+fn function_signature(
+    module: &ObjectModule,
+    function: &MirFunction,
+    pointer_type: ClType,
+) -> Result<Signature, BackendError> {
+    let mut signature = module.make_signature();
+    for parameter in &function.parameters {
+        let local = function.local(*parameter).ok_or_else(|| {
+            BackendError::new(format!(
+                "parameter local #{} is missing in function '{}'",
+                parameter.raw(),
+                function.name
+            ))
+        })?;
+        let cl_type = mir_cl_type(local.ty, pointer_type)?;
+        signature.params.push(AbiParam::new(cl_type));
+    }
+    if function.return_type != MirType::Void {
+        let cl_type = mir_cl_type(function.return_type, pointer_type)?;
+        signature.returns.push(AbiParam::new(cl_type));
+    }
+    Ok(signature)
+}
+
+fn validate_unit(unit: &MirUnit) -> Result<(), BackendError> {
+    for (index, function) in unit.functions.iter().enumerate() {
+        if function.id.raw() as usize != index {
+            return Err(BackendError::new(format!(
+                "function '{}' has non-sequential function ID #{}",
+                function.name,
+                function.id.raw()
+            )));
+        }
+        if function.blocks.is_empty() {
+            return Err(BackendError::new(format!(
+                "function '{}' has no basic blocks",
+                function.name
+            )));
+        }
+        for (local_index, local) in function.locals.iter().enumerate() {
+            if local.id.raw() as usize != local_index {
+                return Err(BackendError::new(format!(
+                    "function '{}' has non-sequential local ID #{}",
+                    function.name,
+                    local.id.raw()
+                )));
+            }
+            if local.ty == MirType::Void {
+                return Err(BackendError::new(format!(
+                    "local #{} in function '{}' has void type",
+                    local.id.raw(),
+                    function.name
+                )));
+            }
+        }
+        for parameter in &function.parameters {
+            if function.local(*parameter).is_none() {
+                return Err(BackendError::new(format!(
+                    "parameter local #{} is missing in function '{}'",
+                    parameter.raw(),
+                    function.name
+                )));
+            }
+        }
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            if block.id.raw() as usize != block_index {
+                return Err(BackendError::new(format!(
+                    "function '{}' has non-sequential block ID #{}",
+                    function.name,
+                    block.id.raw()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn mir_cl_type(ty: MirType, pointer_type: ClType) -> Result<ClType, BackendError> {
+    match ty {
+        MirType::Void => Err(BackendError::new(
+            "void cannot be used as a value type in code generation",
+        )),
+        MirType::Boolean | MirType::Byte | MirType::U8 => Ok(types::I8),
+        MirType::Short | MirType::U16 => Ok(types::I16),
+        MirType::Int | MirType::U32 | MirType::Char => Ok(types::I32),
+        MirType::Long | MirType::U64 => Ok(types::I64),
+        MirType::Isize | MirType::Usize | MirType::Reference => Ok(pointer_type),
+        MirType::Float => Ok(types::F32),
+        MirType::Double => Ok(types::F64),
+    }
+}
+
+struct FunctionEmitter<'a> {
+    module: &'a mut ObjectModule,
+    unit: &'a MirUnit,
+    function: &'a MirFunction,
+    function_ids: &'a [FuncId],
+    string_data: &'a HashMap<String, DataId>,
+    runtime: RuntimeFunctions,
+    pointer_type: ClType,
+    variables: Vec<Variable>,
+    blocks: Vec<cranelift_codegen::ir::Block>,
+}
+
+impl FunctionEmitter<'_> {
+    fn emit_body(
+        &mut self,
+        mut builder: FunctionBuilder<'_>,
+        target_config: TargetFrontendConfig,
+    ) -> Result<(), BackendError> {
+        let entry = self.declare_blocks(&mut builder)?;
+        builder.append_block_params_for_function_params(entry);
+
+        for local in &self.function.locals {
+            let cl_type = mir_cl_type(local.ty, self.pointer_type)?;
+            let variable = builder.declare_var(cl_type);
+            self.variables.push(variable);
+        }
+
+        builder.switch_to_block(entry);
+        if self.function.exported {
+            self.call_runtime(&mut builder, self.runtime.init, &[]);
+        }
+        let entry_parameters: Vec<Value> = builder.block_params(entry).to_vec();
+        if entry_parameters.len() != self.function.parameters.len() {
+            return Err(BackendError::new(format!(
+                "function '{}' parameter count does not match its signature",
+                self.function.name
+            )));
+        }
+        for (parameter_local, value) in self
+            .function
+            .parameters
+            .iter()
+            .zip(entry_parameters.iter().copied())
+        {
+            self.define_local(&mut builder, *parameter_local, value)?;
+        }
+        for local in &self.function.locals {
+            if !self.function.parameters.contains(&local.id) {
+                let value = self.zero_value(&mut builder, local.ty)?;
+                self.define_local(&mut builder, local.id, value)?;
+            }
+        }
+
+        for (index, block) in self.function.blocks.iter().enumerate() {
+            if index != 0 {
+                builder.switch_to_block(self.blocks[index]);
+            }
+            for instruction in &block.instructions {
+                self.emit_instruction(&mut builder, instruction)?;
+            }
+            self.emit_terminator(&mut builder, &block.terminator)?;
+        }
+
+        builder.seal_all_blocks();
+        builder.finalize(target_config);
+        Ok(())
+    }
+
+    fn declare_blocks(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+    ) -> Result<cranelift_codegen::ir::Block, BackendError> {
+        let mut entry = None;
+        for block in &self.function.blocks {
+            let created = builder.create_block();
+            if entry.is_none() {
+                entry = Some(created);
+            }
+            let _ = block;
+            self.blocks.push(created);
+        }
+        entry.ok_or_else(|| {
+            BackendError::new(format!(
+                "function '{}' has no entry block",
+                self.function.name
+            ))
+        })
+    }
+
+    fn zero_value(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        ty: MirType,
+    ) -> Result<Value, BackendError> {
+        match mir_cl_type(ty, self.pointer_type)? {
+            cl_type if cl_type == types::F32 => Ok(builder.ins().f32const(Ieee32::with_float(0.0))),
+            cl_type if cl_type == types::F64 => Ok(builder.ins().f64const(Ieee64::with_float(0.0))),
+            cl_type => Ok(builder.ins().iconst(cl_type, 0)),
+        }
+    }
+
+    fn local_type(&self, id: MirLocalId) -> Result<MirType, BackendError> {
+        let local = self.function.local(id).ok_or_else(|| {
+            BackendError::new(format!(
+                "unknown local #{} in function '{}'",
+                id.raw(),
+                self.function.name
+            ))
+        })?;
+        Ok(local.ty)
+    }
+
+    fn local_variable(&self, id: MirLocalId) -> Result<Variable, BackendError> {
+        let _ = self.local_type(id)?;
+        self.variables
+            .get(id.raw() as usize)
+            .copied()
+            .ok_or_else(|| {
+                BackendError::new(format!(
+                    "unknown variable for local #{} in function '{}'",
+                    id.raw(),
+                    self.function.name
+                ))
+            })
+    }
+
+    fn use_local(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        id: MirLocalId,
+    ) -> Result<(Value, MirType), BackendError> {
+        let ty = self.local_type(id)?;
+        let variable = self.local_variable(id)?;
+        Ok((builder.use_var(variable), ty))
+    }
+
+    fn define_local(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        id: MirLocalId,
+        value: Value,
+    ) -> Result<(), BackendError> {
+        let ty = self.local_type(id)?;
+        let expected = mir_cl_type(ty, self.pointer_type)?;
+        let actual = builder.func.dfg.value_type(value);
+        if actual != expected {
+            return Err(BackendError::new(format!(
+                "value type mismatch when defining local #{} in function '{}': expected {expected}, found {actual}",
+                id.raw(),
+                self.function.name
+            )));
+        }
+        let variable = self.local_variable(id)?;
+        builder.def_var(variable, value);
+        Ok(())
+    }
+
+    fn block(&self, id: MirBlockId) -> Result<cranelift_codegen::ir::Block, BackendError> {
+        self.blocks.get(id.raw() as usize).copied().ok_or_else(|| {
+            BackendError::new(format!(
+                "unknown block #{} in function '{}'",
+                id.raw(),
+                self.function.name
+            ))
+        })
+    }
+
+    fn emit_instruction(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        instruction: &MirInstruction,
+    ) -> Result<(), BackendError> {
+        match instruction {
+            MirInstruction::Const { dest, value, .. } => {
+                let dest_type = self.local_type(*dest)?;
+                let constant = self.constant_value(builder, dest_type, value)?;
+                self.define_local(builder, *dest, constant)
+            }
+            MirInstruction::Copy { dest, source, .. } => {
+                let (value, source_type) = self.use_local(builder, *source)?;
+                let dest_type = self.local_type(*dest)?;
+                if source_type != dest_type {
+                    return Err(BackendError::new(format!(
+                        "copy type mismatch in function '{}': {source_type} to {dest_type}",
+                        self.function.name
+                    )));
+                }
+                self.define_local(builder, *dest, value)
+            }
+            MirInstruction::Cast { dest, source, .. } => {
+                let (value, from) = self.use_local(builder, *source)?;
+                let to = self.local_type(*dest)?;
+                let cast = self.cast_value(builder, value, from, to)?;
+                self.define_local(builder, *dest, cast)
+            }
+            MirInstruction::Unary {
+                dest,
+                operator,
+                operand,
+                ..
+            } => {
+                let (value, operand_type) = self.use_local(builder, *operand)?;
+                let dest_type = self.local_type(*dest)?;
+                let result = match operator {
+                    MirUnaryOp::Negate => match dest_type {
+                        MirType::Float => builder.ins().fneg(value),
+                        MirType::Double => builder.ins().fneg(value),
+                        ty if ty.is_integer() => builder.ins().ineg(value),
+                        _ => {
+                            return Err(BackendError::new(format!(
+                                "negation is not defined for type '{dest_type}' in function '{}'",
+                                self.function.name
+                            )));
+                        }
+                    },
+                    MirUnaryOp::Not => {
+                        if operand_type != MirType::Boolean || dest_type != MirType::Boolean {
+                            return Err(BackendError::new(format!(
+                                "logical not requires boolean operands in function '{}'",
+                                self.function.name
+                            )));
+                        }
+                        let one = builder.ins().iconst(types::I8, 1);
+                        builder.ins().bxor(value, one)
+                    }
+                    MirUnaryOp::BitNot => {
+                        if !dest_type.is_integer() {
+                            return Err(BackendError::new(format!(
+                                "bitwise not requires an integer type in function '{}'",
+                                self.function.name
+                            )));
+                        }
+                        builder.ins().bnot(value)
+                    }
+                };
+                self.define_local(builder, *dest, result)
+            }
+            MirInstruction::Binary {
+                dest,
+                operator,
+                left,
+                right,
+                ..
+            } => {
+                let (left_value, left_type) = self.use_local(builder, *left)?;
+                let (right_value, right_type) = self.use_local(builder, *right)?;
+                if left_type != right_type {
+                    return Err(BackendError::new(format!(
+                        "binary operand type mismatch in function '{}': {left_type} and {right_type}",
+                        self.function.name
+                    )));
+                }
+                let dest_type = self.local_type(*dest)?;
+                let result = self.binary_value(
+                    builder,
+                    *operator,
+                    left_value,
+                    right_value,
+                    left_type,
+                    dest_type,
+                )?;
+                self.define_local(builder, *dest, result)
+            }
+            MirInstruction::Call {
+                dest,
+                callee,
+                arguments,
+                ..
+            } => self.emit_call(builder, *dest, *callee, arguments),
+            MirInstruction::Print { newline, value, .. } => {
+                if let Some(value) = value {
+                    let (local_value, local_type) = self.use_local(builder, *value)?;
+                    self.emit_print_value(builder, local_value, local_type)?;
+                }
+                if *newline {
+                    self.call_runtime(builder, self.runtime.print_newline, &[]);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn constant_value(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        dest_type: MirType,
+        constant: &MirConst,
+    ) -> Result<Value, BackendError> {
+        match constant {
+            MirConst::Integer(value) => {
+                if !(dest_type.is_integer() || dest_type == MirType::Boolean) {
+                    return Err(BackendError::new(format!(
+                        "integer constant cannot initialize type '{dest_type}'"
+                    )));
+                }
+                let cl_type = mir_cl_type(dest_type, self.pointer_type)?;
+                let bits = integer_constant_bits(cl_type, *value as u64);
+                Ok(builder.ins().iconst(cl_type, bits as i64))
+            }
+            MirConst::Float(value) => match dest_type {
+                MirType::Float => Ok(builder.ins().f32const(Ieee32::with_float(*value as f32))),
+                MirType::Double => Ok(builder.ins().f64const(Ieee64::with_float(*value))),
+                _ => Err(BackendError::new(format!(
+                    "floating-point constant cannot initialize type '{dest_type}'"
+                ))),
+            },
+            MirConst::Boolean(value) => {
+                if dest_type != MirType::Boolean {
+                    return Err(BackendError::new(format!(
+                        "boolean constant cannot initialize type '{dest_type}'"
+                    )));
+                }
+                Ok(builder.ins().iconst(types::I8, i64::from(*value)))
+            }
+            MirConst::Char(value) => {
+                if dest_type != MirType::Char {
+                    return Err(BackendError::new(format!(
+                        "character constant cannot initialize type '{dest_type}'"
+                    )));
+                }
+                Ok(builder.ins().iconst(types::I32, u32::from(*value) as i64))
+            }
+            MirConst::String(value) => {
+                if dest_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "string constant cannot initialize type '{dest_type}'"
+                    )));
+                }
+                let data_id = self.string_data.get(value).copied().ok_or_else(|| {
+                    BackendError::new("string constant is missing its data object".to_owned())
+                })?;
+                let global = self.module.declare_data_in_func(data_id, builder.func);
+                Ok(builder.ins().symbol_value(self.pointer_type, global))
+            }
+            MirConst::Null => {
+                if dest_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "null constant cannot initialize type '{dest_type}'"
+                    )));
+                }
+                Ok(builder.ins().iconst(self.pointer_type, 0))
+            }
+        }
+    }
+
+    fn cast_value(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        value: Value,
+        from: MirType,
+        to: MirType,
+    ) -> Result<Value, BackendError> {
+        if from == to {
+            return Ok(value);
+        }
+        let to_cl = mir_cl_type(to, self.pointer_type)?;
+        if from.is_signed_integer()
+            && to.is_signed_integer()
+            && integer_width(to, self.pointer_type) > integer_width(from, self.pointer_type)
+        {
+            return Ok(builder.ins().sextend(to_cl, value));
+        }
+        if from.is_unsigned_integer()
+            && to.is_unsigned_integer()
+            && integer_width(to, self.pointer_type) > integer_width(from, self.pointer_type)
+        {
+            return Ok(builder.ins().uextend(to_cl, value));
+        }
+        if from.is_signed_integer() && to.is_float() {
+            return Ok(builder.ins().fcvt_from_sint(to_cl, value));
+        }
+        if from.is_unsigned_integer() && to.is_float() {
+            return Ok(builder.ins().fcvt_from_uint(to_cl, value));
+        }
+        if from == MirType::Float && to == MirType::Double {
+            return Ok(builder.ins().fpromote(types::F64, value));
+        }
+        Err(BackendError::new(format!(
+            "unsupported conversion from '{from}' to '{to}'"
+        )))
+    }
+
+    fn binary_value(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        operator: MirBinaryOp,
+        left: Value,
+        right: Value,
+        operand_type: MirType,
+        dest_type: MirType,
+    ) -> Result<Value, BackendError> {
+        let is_float = operand_type.is_float();
+        let is_comparison = matches!(
+            operator,
+            MirBinaryOp::Equal
+                | MirBinaryOp::NotEqual
+                | MirBinaryOp::Less
+                | MirBinaryOp::LessOrEqual
+                | MirBinaryOp::Greater
+                | MirBinaryOp::GreaterOrEqual
+        );
+        if is_comparison && dest_type != MirType::Boolean {
+            return Err(BackendError::new(format!(
+                "comparison result must be boolean, found '{dest_type}'"
+            )));
+        }
+        if !is_comparison && dest_type != operand_type {
+            return Err(BackendError::new(format!(
+                "binary result type mismatch: expected '{operand_type}', found '{dest_type}'"
+            )));
+        }
+
+        match operator {
+            MirBinaryOp::Add => arithmetic(builder, is_float, operand_type).map(|kind| {
+                apply_float_or_int(builder, kind, FloatKind::Add, IntKind::Add, left, right)
+            }),
+            MirBinaryOp::Subtract => arithmetic(builder, is_float, operand_type).map(|kind| {
+                apply_float_or_int(
+                    builder,
+                    kind,
+                    FloatKind::Subtract,
+                    IntKind::Subtract,
+                    left,
+                    right,
+                )
+            }),
+            MirBinaryOp::Multiply => arithmetic(builder, is_float, operand_type).map(|kind| {
+                apply_float_or_int(
+                    builder,
+                    kind,
+                    FloatKind::Multiply,
+                    IntKind::Multiply,
+                    left,
+                    right,
+                )
+            }),
+            MirBinaryOp::Divide => {
+                arithmetic(builder, is_float, operand_type)?;
+                if is_float {
+                    Ok(apply_float(builder, FloatKind::Divide, left, right))
+                } else if operand_type.is_signed_integer() {
+                    Ok(builder.ins().sdiv(left, right))
+                } else {
+                    Ok(builder.ins().udiv(left, right))
+                }
+            }
+            MirBinaryOp::Remainder => {
+                if is_float || !operand_type.is_integer() {
+                    return Err(BackendError::new(format!(
+                        "remainder is only defined for integer types, found '{operand_type}'"
+                    )));
+                }
+                if operand_type.is_signed_integer() {
+                    Ok(builder.ins().srem(left, right))
+                } else {
+                    Ok(builder.ins().urem(left, right))
+                }
+            }
+            MirBinaryOp::BitAnd | MirBinaryOp::BitOr | MirBinaryOp::BitXor => {
+                if is_float || !operand_type.is_integer() {
+                    return Err(BackendError::new(format!(
+                        "bitwise operations require integer types, found '{operand_type}'"
+                    )));
+                }
+                Ok(match operator {
+                    MirBinaryOp::BitAnd => builder.ins().band(left, right),
+                    MirBinaryOp::BitOr => builder.ins().bor(left, right),
+                    MirBinaryOp::BitXor => builder.ins().bxor(left, right),
+                    _ => unreachable!("bitwise match"),
+                })
+            }
+            MirBinaryOp::Equal | MirBinaryOp::NotEqual => {
+                if is_float {
+                    let condition = if operator == MirBinaryOp::Equal {
+                        FloatCC::Equal
+                    } else {
+                        FloatCC::NotEqual
+                    };
+                    Ok(builder.ins().fcmp(condition, left, right))
+                } else if operand_type.is_integer()
+                    || operand_type == MirType::Boolean
+                    || operand_type == MirType::Reference
+                {
+                    let condition = if operator == MirBinaryOp::Equal {
+                        IntCC::Equal
+                    } else {
+                        IntCC::NotEqual
+                    };
+                    Ok(builder.ins().icmp(condition, left, right))
+                } else {
+                    Err(BackendError::new(format!(
+                        "equality is not defined for type '{operand_type}'"
+                    )))
+                }
+            }
+            MirBinaryOp::Less
+            | MirBinaryOp::LessOrEqual
+            | MirBinaryOp::Greater
+            | MirBinaryOp::GreaterOrEqual => {
+                if is_float {
+                    let condition = match operator {
+                        MirBinaryOp::Less => FloatCC::LessThan,
+                        MirBinaryOp::LessOrEqual => FloatCC::LessThanOrEqual,
+                        MirBinaryOp::Greater => FloatCC::GreaterThan,
+                        MirBinaryOp::GreaterOrEqual => FloatCC::GreaterThanOrEqual,
+                        _ => unreachable!("comparison match"),
+                    };
+                    Ok(builder.ins().fcmp(condition, left, right))
+                } else if operand_type.is_integer() {
+                    let signed = operand_type.is_signed_integer();
+                    let condition = match (operator, signed) {
+                        (MirBinaryOp::Less, true) => IntCC::SignedLessThan,
+                        (MirBinaryOp::LessOrEqual, true) => IntCC::SignedLessThanOrEqual,
+                        (MirBinaryOp::Greater, true) => IntCC::SignedGreaterThan,
+                        (MirBinaryOp::GreaterOrEqual, true) => IntCC::SignedGreaterThanOrEqual,
+                        (MirBinaryOp::Less, false) => IntCC::UnsignedLessThan,
+                        (MirBinaryOp::LessOrEqual, false) => IntCC::UnsignedLessThanOrEqual,
+                        (MirBinaryOp::Greater, false) => IntCC::UnsignedGreaterThan,
+                        (MirBinaryOp::GreaterOrEqual, false) => IntCC::UnsignedGreaterThanOrEqual,
+                        _ => unreachable!("ordering match"),
+                    };
+                    Ok(builder.ins().icmp(condition, left, right))
+                } else {
+                    Err(BackendError::new(format!(
+                        "ordering comparison is not defined for type '{operand_type}'"
+                    )))
+                }
+            }
+        }
+    }
+
+    fn emit_call(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: Option<MirLocalId>,
+        callee: MirCallee,
+        arguments: &[MirLocalId],
+    ) -> Result<(), BackendError> {
+        let MirCallee::Function(target_id) = callee;
+        let target_index = target_id.raw() as usize;
+        let target =
+            self.unit.functions.get(target_index).ok_or_else(|| {
+                BackendError::new(format!("unknown callee function #{target_index}"))
+            })?;
+        if let Some(dest) = dest {
+            let dest_type = self.local_type(dest)?;
+            if target.return_type == MirType::Void {
+                return Err(BackendError::new(format!(
+                    "call to void function '{}' cannot produce a value",
+                    target.name
+                )));
+            }
+            if dest_type != target.return_type {
+                return Err(BackendError::new(format!(
+                    "call result type mismatch for '{}': expected '{dest_type}', found '{}'",
+                    target.name, target.return_type
+                )));
+            }
+        } else if target.return_type != MirType::Void {
+            return Err(BackendError::new(format!(
+                "call to function '{}' returns '{}' but has no destination",
+                target.name, target.return_type
+            )));
+        }
+        if arguments.len() != target.parameters.len() {
+            return Err(BackendError::new(format!(
+                "call to '{}' has {} argument(s), expected {}",
+                target.name,
+                arguments.len(),
+                target.parameters.len()
+            )));
+        }
+        let mut values = Vec::with_capacity(arguments.len());
+        for (argument, parameter) in arguments.iter().zip(&target.parameters) {
+            let (value, argument_type) = self.use_local(builder, *argument)?;
+            let parameter_type = self.local_type_of(target, *parameter)?;
+            if argument_type != parameter_type {
+                return Err(BackendError::new(format!(
+                    "argument type mismatch in call to '{}': expected '{parameter_type}', found '{argument_type}'",
+                    target.name
+                )));
+            }
+            values.push(value);
+        }
+        let function_id = *self.function_ids.get(target_index).ok_or_else(|| {
+            BackendError::new(format!("missing function reference #{target_index}"))
+        })?;
+        let function_ref = self.module.declare_func_in_func(function_id, builder.func);
+        let call = builder.ins().call(function_ref, &values);
+        if let Some(dest) = dest {
+            let result = builder
+                .inst_results(call)
+                .first()
+                .copied()
+                .ok_or_else(|| BackendError::new("function call did not produce a value"))?;
+            self.define_local(builder, dest, result)?;
+        }
+        Ok(())
+    }
+
+    fn local_type_of(
+        &self,
+        function: &MirFunction,
+        id: MirLocalId,
+    ) -> Result<MirType, BackendError> {
+        function.local(id).map(|local| local.ty).ok_or_else(|| {
+            BackendError::new(format!(
+                "unknown local #{} in function '{}'",
+                id.raw(),
+                function.name
+            ))
+        })
+    }
+
+    fn emit_print_value(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        value: Value,
+        ty: MirType,
+    ) -> Result<(), BackendError> {
+        match ty {
+            MirType::Boolean => {
+                let extended = builder.ins().uextend(types::I32, value);
+                self.call_runtime(builder, self.runtime.print_bool, &[extended]);
+            }
+            MirType::Char => {
+                self.call_runtime(builder, self.runtime.print_char, &[value]);
+            }
+            MirType::Float => {
+                self.call_runtime(builder, self.runtime.print_f32, &[value]);
+            }
+            MirType::Double => {
+                self.call_runtime(builder, self.runtime.print_f64, &[value]);
+            }
+            MirType::Reference => {
+                self.call_runtime(builder, self.runtime.print_str, &[value]);
+            }
+            ty if ty.is_signed_integer() => {
+                let cl_type = mir_cl_type(ty, self.pointer_type)?;
+                let extended = if cl_type == types::I64 {
+                    value
+                } else {
+                    builder.ins().sextend(types::I64, value)
+                };
+                self.call_runtime(builder, self.runtime.print_i64, &[extended]);
+            }
+            ty if ty.is_unsigned_integer() => {
+                let cl_type = mir_cl_type(ty, self.pointer_type)?;
+                let extended = if cl_type == types::I64 {
+                    value
+                } else {
+                    builder.ins().uextend(types::I64, value)
+                };
+                self.call_runtime(builder, self.runtime.print_u64, &[extended]);
+            }
+            MirType::Void => {
+                return Err(BackendError::new("cannot print a void value"));
+            }
+            MirType::Int => unreachable!("handled by signed integer arm"),
+            MirType::Short => unreachable!("handled by signed integer arm"),
+            MirType::Byte => unreachable!("handled by signed integer arm"),
+            MirType::Long => unreachable!("handled by signed integer arm"),
+            MirType::Isize => unreachable!("handled by signed integer arm"),
+            MirType::U8 => unreachable!("handled by unsigned integer arm"),
+            MirType::U16 => unreachable!("handled by unsigned integer arm"),
+            MirType::U32 => unreachable!("handled by unsigned integer arm"),
+            MirType::U64 => unreachable!("handled by unsigned integer arm"),
+            MirType::Usize => unreachable!("handled by unsigned integer arm"),
+        }
+        Ok(())
+    }
+
+    fn call_runtime(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        function_id: FuncId,
+        arguments: &[Value],
+    ) {
+        let function_ref = self.module.declare_func_in_func(function_id, builder.func);
+        builder.ins().call(function_ref, arguments);
+    }
+
+    fn emit_terminator(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        terminator: &MirTerminator,
+    ) -> Result<(), BackendError> {
+        match terminator {
+            MirTerminator::Return { value, .. } => {
+                if let Some(value) = value {
+                    if self.function.return_type == MirType::Void {
+                        return Err(BackendError::new(format!(
+                            "void function '{}' cannot return a value",
+                            self.function.name
+                        )));
+                    }
+                    let (returned, returned_type) = self.use_local(builder, *value)?;
+                    if returned_type != self.function.return_type {
+                        return Err(BackendError::new(format!(
+                            "return type mismatch in function '{}': expected '{}', found '{returned_type}'",
+                            self.function.name, self.function.return_type
+                        )));
+                    }
+                    builder.ins().return_(&[returned]);
+                } else {
+                    if self.function.return_type != MirType::Void {
+                        return Err(BackendError::new(format!(
+                            "non-void function '{}' must return a value",
+                            self.function.name
+                        )));
+                    }
+                    builder.ins().return_(&[]);
+                }
+            }
+            MirTerminator::Jump { target, .. } => {
+                let target_block = self.block(*target)?;
+                builder.ins().jump(target_block, &[]);
+            }
+            MirTerminator::Branch {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
+                let (condition_value, condition_type) = self.use_local(builder, *condition)?;
+                if condition_type != MirType::Boolean {
+                    return Err(BackendError::new(format!(
+                        "branch condition in function '{}' must be boolean, found '{condition_type}'",
+                        self.function.name
+                    )));
+                }
+                let then_block = self.block(*then_block)?;
+                let else_block = self.block(*else_block)?;
+                builder
+                    .ins()
+                    .brif(condition_value, then_block, &[], else_block, &[]);
+            }
+            MirTerminator::Trap { .. } => {
+                let trap_code = TrapCode::user(1)
+                    .ok_or_else(|| BackendError::new("failed to construct trap code"))?;
+                builder.ins().trap(trap_code);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn integer_constant_bits(cl_type: ClType, value: u64) -> u64 {
+    let mask = if cl_type == types::I8 {
+        u64::from(u8::MAX)
+    } else if cl_type == types::I16 {
+        u64::from(u16::MAX)
+    } else if cl_type == types::I32 {
+        u64::from(u32::MAX)
+    } else {
+        u64::MAX
+    };
+    value & mask
+}
+
+fn integer_width(ty: MirType, pointer_type: ClType) -> u32 {
+    if matches!(ty, MirType::Isize | MirType::Usize) {
+        return pointer_type.bits();
+    }
+    match ty {
+        MirType::Byte | MirType::U8 | MirType::Boolean => 8,
+        MirType::Short | MirType::U16 => 16,
+        MirType::Int | MirType::U32 | MirType::Char => 32,
+        MirType::Long | MirType::U64 => 64,
+        MirType::Isize | MirType::Usize | MirType::Reference => pointer_type.bits(),
+        MirType::Float => 32,
+        MirType::Double => 64,
+        MirType::Void => 0,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ArithmeticKind {
+    Float,
+    IntegerSigned,
+    IntegerUnsigned,
+}
+
+fn arithmetic(
+    _builder: &FunctionBuilder<'_>,
+    is_float: bool,
+    operand_type: MirType,
+) -> Result<ArithmeticKind, BackendError> {
+    if is_float {
+        return Ok(ArithmeticKind::Float);
+    }
+    if !operand_type.is_integer() {
+        return Err(BackendError::new(format!(
+            "arithmetic is not defined for type '{operand_type}'"
+        )));
+    }
+    Ok(if operand_type.is_signed_integer() {
+        ArithmeticKind::IntegerSigned
+    } else {
+        ArithmeticKind::IntegerUnsigned
+    })
+}
+
+#[derive(Clone, Copy)]
+enum FloatKind {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+#[derive(Clone, Copy)]
+enum IntKind {
+    Add,
+    Subtract,
+    Multiply,
+}
+
+fn apply_float_or_int(
+    builder: &mut FunctionBuilder<'_>,
+    kind: ArithmeticKind,
+    float_kind: FloatKind,
+    int_kind: IntKind,
+    left: Value,
+    right: Value,
+) -> Value {
+    match kind {
+        ArithmeticKind::Float => apply_float(builder, float_kind, left, right),
+        ArithmeticKind::IntegerSigned | ArithmeticKind::IntegerUnsigned => {
+            apply_int(builder, int_kind, left, right)
+        }
+    }
+}
+
+fn apply_float(
+    builder: &mut FunctionBuilder<'_>,
+    kind: FloatKind,
+    left: Value,
+    right: Value,
+) -> Value {
+    match kind {
+        FloatKind::Add => builder.ins().fadd(left, right),
+        FloatKind::Subtract => builder.ins().fsub(left, right),
+        FloatKind::Multiply => builder.ins().fmul(left, right),
+        FloatKind::Divide => builder.ins().fdiv(left, right),
+    }
+}
+
+fn apply_int(builder: &mut FunctionBuilder<'_>, kind: IntKind, left: Value, right: Value) -> Value {
+    match kind {
+        IntKind::Add => builder.ins().iadd(left, right),
+        IntKind::Subtract => builder.ins().isub(left, right),
+        IntKind::Multiply => builder.ins().imul(left, right),
+    }
+}
