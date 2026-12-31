@@ -3,8 +3,9 @@
 This document is a design baseline. Syntax and semantics marked **proposed** require
 implementation tests and may be refined before language stabilization.
 
-**Implementation status:** the executable subset is implemented through ADR 0006 and
-`docs/DECISIONS.md` is authoritative for accepted decisions. Sections 1–14 describe design
+**Implementation status:** the executable subset is implemented through ADR 0006, with
+member-level visibility enforcement added by ADR 0008, and `docs/DECISIONS.md` is
+authoritative for accepted decisions. Sections 1–14 describe design
 targets unless a roadmap item or ADR records implementation. Section 15 is entirely
 **proposed / planned** coverage-first ecosystem scope: it is not implemented, mature, or
 audited, and its features are not part of the current grammar (ADR 0002).
@@ -41,6 +42,11 @@ Single-type imports only (no wildcard or static imports in the current grammar).
 visible from other modules only when declared `public`; a qualified name such as
 `com.example.models.User` also resolves without an import. The implemented multi-file
 resolution rules are recorded in `docs/adr/0006-multi-file-modules.md`.
+
+Member visibility is checked too: `private` members are accessible only inside the
+declaring type, members without a modifier and `protected` members only inside the
+declaring source module, and `public` members from any module where the declaring type is
+accessible. These rules are recorded in `docs/adr/0008-member-visibility.md`.
 
 ## 3. Primitive types
 
@@ -93,6 +99,12 @@ public class User {
     }
 }
 ```
+
+Member access modifiers follow `docs/adr/0008-member-visibility.md`: `private` is limited
+to the declaring type, no modifier and `protected` are limited to the declaring source
+module, and `public` is accessible across modules. Object layout, runtime field
+initialization, constructors at runtime, inheritance, interface implementation checks, and
+dispatch are not implemented yet; class declarations are currently type-checked only.
 
 Single class inheritance:
 

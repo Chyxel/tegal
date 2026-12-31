@@ -26,14 +26,17 @@ The accepted decisions in `docs/DECISIONS.md` take precedence until explicitly a
 
 ## Current workspace snapshot
 
-Implemented in Rust under this workspace (Phases 0–3, ADR 0001–0006):
+Implemented in Rust under this workspace (Phases 0–3 and the Phase 4 access-control
+type-checking slice, ADR 0001–0006 and ADR 0008):
 `crates/tegalc`, `tegal-source`, `tegal-diagnostics`, `tegal-lexer`, `tegal-ast`,
 `tegal-parser`, `tegal-fmt`, `tegal-hir`, `tegal-typeck`, `tegal-mir`,
 `tegal-backend-cranelift`, `tegal-linker`, `tegal-bench`, and `runtime/tegal_runtime.c`.
 `tegalc` currently exposes `check`, `hir`, `mir`, `fmt`, and `build`.
-Gresik, ownership/borrow checking, debug symbols, incremental compilation, generics,
-inheritance, and the standard library are not implemented yet. Do not describe them as
-available.
+Member-level visibility (`public`/`private`/`protected`/default) is enforced by
+`tegal-typeck` and recorded in HIR (ADR 0008); it has no runtime effect yet. Gresik,
+ownership/borrow checking, debug symbols, incremental compilation, generics, instance
+object code generation, inheritance, and the standard library are not implemented yet.
+Do not describe them as available.
 
 The Phase 8 ecosystem primitives recorded in `docs/LANGUAGE_SPEC.md` §15 and
 `docs/ROADMAP.md` (layout/allocators, networking, graphics, numeric and formal-verification

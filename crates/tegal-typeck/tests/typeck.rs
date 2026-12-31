@@ -3,7 +3,8 @@
 use tegal_ast::PrimitiveType;
 use tegal_diagnostics::Diagnostic;
 use tegal_hir::{
-    BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, ModuleId, Type, TypeKind,
+    BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, MemberVisibility, ModuleId,
+    Type, TypeKind,
 };
 use tegal_parser::parse;
 use tegal_source::FileId;
@@ -188,6 +189,10 @@ fn classes_fields_constructors_and_method_calls() {
         this.age = age;
     }
 
+    void setAge(int age) {
+        this.age = age;
+    }
+
     String getName() {
         return name;
     }
@@ -207,7 +212,7 @@ class App {
         String n = u.getName();
         u.rename(n);
         int c = User.count();
-        u.age = 3;
+        u.setAge(3);
     }
 }
 "#,
@@ -1316,7 +1321,7 @@ fn same_package_and_qualified_type_names_resolve_across_modules() {
     const HELPER: &str = r#"package app;
 
 public class Helper {
-    static int answer() {
+    public static int answer() {
         return 42;
     }
 }
@@ -1410,6 +1415,309 @@ class Main {
 "#,
         ]),
         vec!["TGL-E2018".to_owned()]
+    );
+}
+
+#[test]
+fn member_visibility_is_recorded_in_hir_and_allows_legal_access() {
+    let unit = check_ok(
+        r#"class A {
+    private int secret;
+    protected static int guarded;
+    int value;
+
+    private A(int secret) {
+        this.secret = secret;
+    }
+
+    private static int hidden() {
+        return 2;
+    }
+
+    static A create() {
+        A a = new A(1);
+        return a;
+    }
+
+    int read() {
+        return secret + value + hidden() + A.guarded;
+    }
+}
+"#,
+    );
+    assert_eq!(
+        unit.types[0].fields[0].visibility,
+        MemberVisibility::Private
+    );
+    assert_eq!(
+        unit.types[0].fields[1].visibility,
+        MemberVisibility::Protected
+    );
+    assert_eq!(unit.types[0].fields[2].visibility, MemberVisibility::Module);
+    assert_eq!(method(&unit, 0, "A").visibility, MemberVisibility::Private);
+    assert_eq!(
+        method(&unit, 0, "hidden").visibility,
+        MemberVisibility::Private
+    );
+    assert_eq!(
+        method(&unit, 0, "create").visibility,
+        MemberVisibility::Module
+    );
+    assert_eq!(
+        method(&unit, 0, "read").visibility,
+        MemberVisibility::Module
+    );
+
+    check_ok(
+        r#"class A {
+    int value;
+    protected int guarded;
+
+    A(int value) {
+        this.value = value;
+    }
+
+    int get() {
+        return value;
+    }
+}
+
+class B {
+    int read(A a) {
+        A other = new A(2);
+        return a.value + a.guarded + a.get() + other.value;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn public_members_are_accessible_across_modules() {
+    const BOX: &str = r#"package app;
+
+public class Box {
+    public int value;
+
+    public Box(int value) {
+        this.value = value;
+    }
+
+    public int get() {
+        return value;
+    }
+
+    public static int next() {
+        return 1;
+    }
+}
+"#;
+    const MAIN: &str = r#"package app;
+
+import app.Box;
+
+class Main {
+    int run() {
+        Box box = new Box(2);
+        return box.value + box.get() + Box.next();
+    }
+}
+"#;
+    check_program_ok(&[BOX, MAIN]);
+}
+
+#[test]
+fn private_members_are_rejected_outside_the_declaring_type() {
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private int secret;
+}
+
+class B {
+    int run(A a) {
+        return a.secret;
+    }
+}
+"#
+        ),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private int secret;
+}
+
+class B {
+    void run(A a) {
+        a.secret = 2;
+    }
+}
+"#
+        ),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private static int hidden() {
+        return 1;
+    }
+}
+
+class B {
+    int run() {
+        return A.hidden();
+    }
+}
+"#
+        ),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private int hidden() {
+        return 1;
+    }
+}
+
+class B {
+    int run(A a) {
+        return a.hidden();
+    }
+}
+"#
+        ),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private A() {
+    }
+}
+
+class B {
+    A make() {
+        return new A();
+    }
+}
+"#
+        ),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private static int secret = 1;
+}
+
+class B {
+    int value = A.secret;
+}
+"#
+        ),
+        vec!["TGL-E2019".to_owned()]
+    );
+}
+
+#[test]
+fn module_and_protected_members_are_rejected_across_modules() {
+    assert_eq!(
+        program_error_codes(&[
+            "package app;\n\npublic class A {\n    int value;\n}\n",
+            "package app;\n\nclass Main {\n    int run(A a) {\n        return a.value;\n    }\n}\n",
+        ]),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        program_error_codes(&[
+            "package app;\n\npublic class A {\n    static int secret() {\n        return 1;\n    }\n}\n",
+            "package app;\n\nclass Main {\n    int run() {\n        return A.secret();\n    }\n}\n",
+        ]),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_eq!(
+        program_error_codes(&[
+            "package app;\n\npublic class A {\n    protected static int guarded() {\n        return 1;\n    }\n}\n",
+            "package app;\n\nclass Main {\n    int run() {\n        return A.guarded();\n    }\n}\n",
+        ]),
+        vec!["TGL-E2019".to_owned()]
+    );
+}
+
+#[test]
+fn conflicting_or_invalid_access_modifiers_are_reported() {
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    public private int x;
+}
+"#
+        ),
+        vec!["TGL-E2004".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    public protected int f() {
+        return 1;
+    }
+}
+"#
+        ),
+        vec!["TGL-E2004".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"class A {
+    private public A() {
+    }
+}
+"#
+        ),
+        vec!["TGL-E2004".to_owned()]
+    );
+    assert_eq!(
+        error_codes("private class A {}\n"),
+        vec!["TGL-E2004".to_owned()]
+    );
+    assert_eq!(
+        error_codes("public private class A {}\n"),
+        vec!["TGL-E2004".to_owned()]
+    );
+}
+
+#[test]
+fn hir_dump_records_member_visibility() {
+    let unit = check_ok(
+        r#"class A {
+    private int secret;
+    protected static int guarded;
+    public static int open() {
+        return 1;
+    }
+    int defaulted() {
+        return 0;
+    }
+}
+"#,
+    );
+    let dumped = tegal_hir::dump::unit(&unit);
+    assert!(dumped.contains("field #0 secret: int private"), "{dumped}");
+    assert!(
+        dumped.contains("field #1 guarded: int protected static"),
+        "{dumped}"
+    );
+    assert!(
+        dumped.contains("function #0 A.open public static(): int"),
+        "{dumped}"
+    );
+    assert!(
+        dumped.contains("function #1 A.defaulted(): int"),
+        "{dumped}"
     );
 }
 

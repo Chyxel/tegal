@@ -55,8 +55,11 @@ validated by implementation and tests.
 9. **Multi-file builds use explicit source lists, not source paths.** Each source file passed
    to a `tegalc` command is a module; type identity is `<package>.<Name>`, imports are
    single-type, and non-public top-level types cannot be referenced across modules
-   (`docs/adr/0006-multi-file-modules.md`). Source-set and dependency discovery from project
-   layout belongs to Gresik.
+   (`docs/adr/0006-multi-file-modules.md`). Member-level visibility is enforced in the
+   type checker: `private` is limited to the declaring type, the default level and
+   `protected` to the declaring source module, and `public` to any module where the type
+   is accessible (`TGL-E2019`, `docs/adr/0008-member-visibility.md`). Source-set and
+   dependency discovery from project layout belongs to Gresik.
 10. **Proposed ecosystem primitives are coverage-first and unimplemented.** The Phase 8
    primitives recorded in `docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`, and proposed ADR
    0007 (layout/allocators, packet/networking, window/graphics, numeric and formal-proof
@@ -100,8 +103,9 @@ validated by implementation and tests.
   currently writes `\n` deterministically on every platform and uses C `%g` for floats).
 - Import path resolution from project layout and package roots (Gresik source sets; the
   compiler currently resolves imports against the source files listed on the command line).
-- Member-level visibility enforcement (`public`/`private`/`protected` on methods and fields)
-  and re-exports; top-level `public` types are enforced across modules.
+- Re-exports and inheritance-aware member access: member-level visibility is enforced
+  (ADR 0008), while `protected` is treated as module-visible only until single inheritance
+  exists.
 - Runtime allocation/ownership interface and how the C runtime boundary evolves once
   ownership and ARC exist.
 - Explicit ARC/weak runtime design and hot-path refcount budget (see clarification 11).

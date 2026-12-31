@@ -105,6 +105,37 @@ impl LocalId {
     }
 }
 
+/// Access level of a field, method, or constructor.
+///
+/// Top-level types use `HirType::is_public` instead. Member visibility is
+/// enforced by `tegal-typeck` (see `docs/adr/0008-member-visibility.md`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MemberVisibility {
+    /// No access modifier: accessible only within the declaring source module.
+    Module,
+    /// `private`: accessible only within the declaring type.
+    Private,
+    /// `protected`: accessible within the declaring module; subclass access is
+    /// not implemented until inheritance exists.
+    Protected,
+    /// `public`: accessible wherever the declaring type is accessible.
+    Public,
+}
+
+impl MemberVisibility {
+    /// Returns the source modifier keyword, or `None` for the default
+    /// module-level visibility.
+    #[must_use]
+    pub const fn keyword(self) -> Option<&'static str> {
+        match self {
+            Self::Module => None,
+            Self::Private => Some("private"),
+            Self::Protected => Some("protected"),
+            Self::Public => Some("public"),
+        }
+    }
+}
+
 /// The base type of a Tegal type.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TypeKind {
@@ -371,6 +402,8 @@ pub struct HirField {
     pub name: String,
     /// The resolved field type.
     pub ty: Type,
+    /// The declared access level.
+    pub visibility: MemberVisibility,
     /// Whether the field is `static`.
     pub is_static: bool,
     /// Whether the field is `final`.
@@ -392,6 +425,8 @@ pub struct HirFunction {
     pub name: String,
     /// Whether this function is a constructor.
     pub is_constructor: bool,
+    /// The declared access level.
+    pub visibility: MemberVisibility,
     /// Whether the function is `static`.
     pub is_static: bool,
     /// Whether the function is abstract or an interface method without a body.

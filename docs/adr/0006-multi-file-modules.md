@@ -55,9 +55,9 @@ unit and reported qualified names as unimplemented.
 - Top-level types are module-private unless declared `public`. Referencing a
   non-public type from another module — through an import, same-package lookup,
   a qualified name, or as a static call receiver — reports `TGL-E2018`.
-- Member-level visibility (`public`, `private`, `protected` on methods and
-  fields) is not enforced yet; it belongs to the OOP phase. The `public` flag on
-  `HirType` is preserved so those checks can build on it.
+- Member-level visibility (`public`, `private`, `protected`, or default on
+  fields, methods, and constructors) is enforced by ADR 0008 and reported as
+  `TGL-E2019`; `HirType::is_public` remains the type-level flag.
 
 ### Diagnostics and CLI behavior
 
@@ -80,7 +80,8 @@ unit and reported qualified names as unimplemented.
   lists the source files, and an import must name a type declared in one of
   them. Gresik (Phase 6) will provide source-set and dependency resolution.
 - No wildcard imports, static imports, or re-exports.
-- No member-level access control; `private` and `protected` are not enforced.
+- No inheritance-aware member access: `protected` is treated as module
+  visibility until single inheritance exists (ADR 0008).
 - MIR function display names use the simple owner type name (`User.run`), so two
   types with the same simple name in different packages produce identical
   display names in MIR dumps and diagnostics. Function symbols stay unique
@@ -110,3 +111,9 @@ unit and reported qualified names as unimplemented.
   (`TGL-E3002`).
 - The "single source file per build" limitation of ADR 0005 is superseded by
   this ADR; every other part of ADR 0005 remains in force.
+
+## Later updates
+
+- ADR 0008 enforces member-level visibility (`TGL-E2019`) and supersedes the
+  "No member-level access control" limitation above; the module and import rules
+  in this ADR remain in force.

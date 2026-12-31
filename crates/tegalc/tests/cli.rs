@@ -687,6 +687,51 @@ fn check_reports_non_public_types_across_files() {
 }
 
 #[test]
+fn check_reports_member_visibility_errors_across_files() {
+    let dir = temp_dir("member-visibility");
+    let boxed = dir.join("Box.tgl");
+    let main = dir.join("Main.tgl");
+    std::fs::write(
+        &boxed,
+        "package app;\n\npublic class Box {\n    public int open;\n    private int hidden;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "package app;\n\nclass Main {\n    int run(Box box) {\n        return box.open;\n    }\n}\n",
+    )
+    .unwrap();
+
+    let hir = tegalc().arg("hir").arg(&boxed).arg(&main).output().unwrap();
+    assert!(
+        hir.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&hir.stderr)
+    );
+    let dump = String::from_utf8(hir.stdout).unwrap();
+    assert!(dump.contains("field #0 open: int public"), "{dump}");
+    assert!(dump.contains("field #1 hidden: int private"), "{dump}");
+
+    std::fs::write(
+        &main,
+        "package app;\n\nclass Main {\n    int run(Box box) {\n        return box.hidden;\n    }\n}\n",
+    )
+    .unwrap();
+    let output = tegalc()
+        .arg("check")
+        .arg(&boxed)
+        .arg(&main)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("TGL-E2019"), "stderr: {stderr}");
+    assert!(stderr.contains("private"), "stderr: {stderr}");
+    assert!(stderr.contains("declared here"), "stderr: {stderr}");
+}
+
+#[test]
 fn build_compiles_and_runs_a_multi_file_program() {
     if !tegal_linker::linker_available() {
         return;

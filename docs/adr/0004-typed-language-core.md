@@ -116,5 +116,9 @@ diagnostics. The `HirUnit` remains available with partial HIR after errors.
 - The implementation also supports the `isize` and `usize` primitive types
   listed in `docs/LANGUAGE_SPEC.md`; all other out-of-scope items above remain
   unimplemented (code generation is limited to the static subset in ADR 0005).
+- ADR 0008 adds member-level visibility: `MemberVisibility` is recorded on
+  `HirField` and `HirFunction`, access modifiers are validated (`TGL-E2004`), and
+  inaccessible member accesses report `TGL-E2019`. The top-level type rules from
+  ADR 0006 are unchanged.
 - Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, ADR 0007) do not
   change this typed core and are not implemented.

@@ -23,6 +23,8 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0005 — MIR, Cranelift code generation, and native linking (Phase 3 subset)](0005-mir-cranelift-codegen-and-linker.md)
 - [0006 — Multi-file modules, imports, and visibility (Phase 3 exit gate)](0006-multi-file-modules.md)
 - [0007 — Proposed ecosystem primitives (coverage-first, Phase 8; proposed)](0007-proposed-ecosystem-primitives.md)
+- [0008 — Member visibility enforcement (Phase 4 access-control slice)](0008-member-visibility.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
-mature, or audited.
+mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
+adds no runtime object support.

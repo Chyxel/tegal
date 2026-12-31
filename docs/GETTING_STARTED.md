@@ -2,7 +2,7 @@
 
 **Status:** proposed user guide for the planned language. Examples may not compile until
 the corresponding roadmap features are implemented. For current implementation status and
-commands, see `README.md` and ADR 0001–0006. The compiler today implements an initial subset
+commands, see `README.md` and ADR 0001–0006 and ADR 0008. The compiler today implements an initial subset
 through `tegalc` (`check`, `hir`, `mir`, `build`, and `fmt`); ownership/borrowing,
 instance objects, inheritance, generics, and the proposed ecosystem primitives below are
 not implemented yet, and Gresik is not available.
@@ -104,7 +104,7 @@ Memory controls and ownership syntax are design targets only; the current gramma
 
 ## 7. Important note
 
-The snippets describe the intended design. Check `README.md`, ADRs 0001–0006, and current
+The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and 0008, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking, static methods, primitive types
 and locals, control flow, and the `print`/`println` builtins; code generation covers only

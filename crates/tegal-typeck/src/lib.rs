@@ -30,6 +30,8 @@
 //! - `TGL-E2016`: unresolved import.
 //! - `TGL-E2017`: duplicate or conflicting import.
 //! - `TGL-E2018`: access to a type that is not public across modules.
+//! - `TGL-E2019`: access to a member that is not accessible from the current
+//!   type or module.
 
 use std::collections::HashMap;
 
@@ -43,7 +45,7 @@ use tegal_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity}
 use tegal_hir::{
     BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirExpr, HirExprKind, HirField,
     HirFunction, HirLocal, HirModule, HirParameter, HirStatement, HirType, HirUnit, LocalId,
-    ModuleId, Type, TypeDefId, TypeKind,
+    MemberVisibility, ModuleId, Type, TypeDefId, TypeKind,
 };
 use tegal_source::SourceSpan;
 
@@ -155,8 +157,19 @@ enum MemberSlot {
     Function(FunctionId),
 }
 
+struct MemberAccess<'a> {
+    owner: TypeDefId,
+    visibility: MemberVisibility,
+    kind: &'static str,
+    name: &'a str,
+    span: SourceSpan,
+    declaration_span: SourceSpan,
+}
+
 #[derive(Clone)]
 struct FieldInfo {
+    owner: TypeDefId,
+    visibility: MemberVisibility,
     ty: Type,
     is_static: bool,
     is_final: bool,
@@ -165,10 +178,13 @@ struct FieldInfo {
 
 #[derive(Clone)]
 struct FunctionSignature {
+    owner: TypeDefId,
+    visibility: MemberVisibility,
     is_static: bool,
     is_abstract: bool,
     parameters: Vec<Type>,
     return_type: Type,
+    span: SourceSpan,
 }
 
 #[derive(Clone)]
@@ -339,6 +355,41 @@ impl Checker {
 
                 let is_abstract = declaration.modifiers.contains(&Modifier::Abstract);
                 let is_public = declaration.modifiers.contains(&Modifier::Public);
+                let access_modifiers: Vec<Modifier> = declaration
+                    .modifiers
+                    .iter()
+                    .copied()
+                    .filter(|modifier| {
+                        matches!(
+                            modifier,
+                            Modifier::Public | Modifier::Private | Modifier::Protected
+                        )
+                    })
+                    .collect();
+                if access_modifiers.len() > 1 {
+                    self.error(
+                        "TGL-E2004",
+                        format!(
+                            "type '{}' has conflicting access modifiers {}",
+                            declaration.name.name,
+                            quoted_modifiers(&access_modifiers)
+                        ),
+                        declaration.name.span,
+                    );
+                } else if let Some(modifier) = access_modifiers
+                    .first()
+                    .filter(|modifier| matches!(modifier, Modifier::Private | Modifier::Protected))
+                {
+                    self.error(
+                        "TGL-E2004",
+                        format!(
+                            "top-level type '{}' cannot be declared '{}'",
+                            declaration.name.name,
+                            modifier.keyword()
+                        ),
+                        declaration.name.span,
+                    );
+                }
                 self.hir.types.push(HirType {
                     id,
                     module,
@@ -561,11 +612,17 @@ impl Checker {
 
         let is_static = field.modifiers.contains(&Modifier::Static);
         let is_final = field.modifiers.contains(&Modifier::Final);
+        let visibility = self.resolve_member_visibility(
+            &field.modifiers,
+            &format!("field '{}'", field.name.name),
+            field.name.span,
+        );
         self.hir.types[type_index].fields.push(HirField {
             id: field_id,
             owner,
             name: field.name.name.clone(),
             ty,
+            visibility,
             is_static,
             is_final,
             initializer: None,
@@ -646,11 +703,17 @@ impl Checker {
             self.types[type_index].constructor = Some(function_id);
         }
 
+        let visibility = self.resolve_member_visibility(
+            &constructor.modifiers,
+            &format!("constructor '{}'", constructor.name.name),
+            constructor.name.span,
+        );
         self.hir.functions.push(HirFunction {
             id: function_id,
             owner,
             name: constructor.name.name.clone(),
             is_constructor: true,
+            visibility,
             is_static: false,
             is_abstract: false,
             parameters,
@@ -732,11 +795,17 @@ impl Checker {
                 .insert(method.name.name.clone(), function_id);
         }
 
+        let visibility = self.resolve_member_visibility(
+            &method.modifiers,
+            &format!("method '{}'", method.name.name),
+            method.name.span,
+        );
         self.hir.functions.push(HirFunction {
             id: function_id,
             owner,
             name: method.name.name.clone(),
             is_constructor: false,
+            visibility,
             is_static,
             is_abstract,
             parameters,
@@ -1116,6 +1185,88 @@ impl Checker {
             "TGL-E2018",
             format!("type '{name}' is not public and cannot be referenced from another module"),
             span,
+        );
+        false
+    }
+
+    fn resolve_member_visibility(
+        &mut self,
+        modifiers: &[Modifier],
+        description: &str,
+        span: SourceSpan,
+    ) -> MemberVisibility {
+        let access_modifiers: Vec<Modifier> = modifiers
+            .iter()
+            .copied()
+            .filter(|modifier| {
+                matches!(
+                    modifier,
+                    Modifier::Public | Modifier::Private | Modifier::Protected
+                )
+            })
+            .collect();
+        if access_modifiers.len() > 1 {
+            self.error(
+                "TGL-E2004",
+                format!(
+                    "{description} has conflicting access modifiers {}",
+                    quoted_modifiers(&access_modifiers)
+                ),
+                span,
+            );
+        }
+        match access_modifiers.first() {
+            Some(Modifier::Public) => MemberVisibility::Public,
+            Some(Modifier::Private) => MemberVisibility::Private,
+            Some(Modifier::Protected) => MemberVisibility::Protected,
+            _ => MemberVisibility::Module,
+        }
+    }
+
+    /// Reports `TGL-E2019` and returns `false` when `ctx` cannot access the
+    /// referenced member.
+    fn require_accessible_member(&mut self, ctx: &FnContext, member: MemberAccess<'_>) -> bool {
+        let owner = member.owner;
+        if ctx.owner == owner {
+            return true;
+        }
+        let owner_module = self.module_of(owner);
+        let accessing_module = self.module_of(ctx.owner);
+        if owner_module != accessing_module && !self.types[owner.raw() as usize].is_public {
+            // `TGL-E2018` already reports the inaccessible owning type.
+            return false;
+        }
+        let allowed = match member.visibility {
+            MemberVisibility::Public => true,
+            MemberVisibility::Private => false,
+            MemberVisibility::Module | MemberVisibility::Protected => {
+                owner_module == accessing_module
+            }
+        };
+        if allowed {
+            return true;
+        }
+        let owner_name = &self.types[owner.raw() as usize].name;
+        let kind = member.kind;
+        let name = member.name;
+        let message = match member.visibility {
+            MemberVisibility::Private => format!(
+                "{kind} '{name}' is private and cannot be accessed outside type '{owner_name}'"
+            ),
+            MemberVisibility::Protected => format!(
+                "{kind} '{name}' is protected and cannot be accessed from another module yet"
+            ),
+            MemberVisibility::Module => {
+                format!("{kind} '{name}' is not public and cannot be accessed from another module")
+            }
+            MemberVisibility::Public => unreachable!("public members are always accessible"),
+        };
+        self.error_related(
+            "TGL-E2019",
+            message,
+            member.span,
+            "declared here",
+            member.declaration_span,
         );
         false
     }
@@ -1565,6 +1716,17 @@ impl Checker {
             let Some(info) = self.field_info(field_id) else {
                 return HirExpr::error(expression.span);
             };
+            let _ = self.require_accessible_member(
+                ctx,
+                MemberAccess {
+                    owner: info.owner,
+                    visibility: info.visibility,
+                    kind: "field",
+                    name: &name.name,
+                    span: name.span,
+                    declaration_span: info.span,
+                },
+            );
             if !info.is_static {
                 self.error(
                     "TGL-E2015",
@@ -1606,6 +1768,17 @@ impl Checker {
         let Some(info) = self.field_info(field_id) else {
             return HirExpr::error(expression.span);
         };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: info.owner,
+                visibility: info.visibility,
+                kind: "field",
+                name: &name.name,
+                span: name.span,
+                declaration_span: info.span,
+            },
+        );
         HirExpr {
             ty: info.ty,
             kind: HirExprKind::Field {
@@ -1723,6 +1896,17 @@ impl Checker {
             let Some(signature) = self.function_signature(method_id) else {
                 return HirExpr::error(expression.span);
             };
+            let _ = self.require_accessible_member(
+                ctx,
+                MemberAccess {
+                    owner: signature.owner,
+                    visibility: signature.visibility,
+                    kind: "method",
+                    name: &name.name,
+                    span: name.span,
+                    declaration_span: signature.span,
+                },
+            );
             if !signature.is_static {
                 self.error(
                     "TGL-E2015",
@@ -1773,6 +1957,17 @@ impl Checker {
         let Some(signature) = self.function_signature(method_id) else {
             return HirExpr::error(expression.span);
         };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: signature.owner,
+                visibility: signature.visibility,
+                kind: "method",
+                name: &name.name,
+                span: name.span,
+                declaration_span: signature.span,
+            },
+        );
         let lowered_arguments =
             self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span);
         HirExpr {
@@ -1931,6 +2126,17 @@ impl Checker {
             let Some(signature) = self.function_signature(constructor) else {
                 return HirExpr::error(expression.span);
             };
+            let _ = self.require_accessible_member(
+                ctx,
+                MemberAccess {
+                    owner: signature.owner,
+                    visibility: signature.visibility,
+                    kind: "constructor",
+                    name: &type_name,
+                    span: ty_ref.span,
+                    declaration_span: signature.span,
+                },
+            );
             self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span)
         } else {
             let empty: &[Type] = &[];
@@ -2272,6 +2478,17 @@ impl Checker {
             let Some(info) = self.field_info(field_id) else {
                 return HirExpr::error(target.span);
             };
+            let _ = self.require_accessible_member(
+                ctx,
+                MemberAccess {
+                    owner: info.owner,
+                    visibility: info.visibility,
+                    kind: "field",
+                    name: &name.name,
+                    span: name.span,
+                    declaration_span: info.span,
+                },
+            );
             if !info.is_static {
                 self.error(
                     "TGL-E2015",
@@ -2322,6 +2539,17 @@ impl Checker {
         let Some(info) = self.field_info(field_id) else {
             return HirExpr::error(target.span);
         };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: info.owner,
+                visibility: info.visibility,
+                kind: "field",
+                name: &name.name,
+                span: name.span,
+                declaration_span: info.span,
+            },
+        );
         if info.is_final {
             self.error_related(
                 "TGL-E2008",
@@ -2596,6 +2824,8 @@ impl Checker {
     fn field_info(&self, id: FieldId) -> Option<FieldInfo> {
         let field = self.hir.field(id)?;
         Some(FieldInfo {
+            owner: field.owner,
+            visibility: field.visibility,
             ty: field.ty.clone(),
             is_static: field.is_static,
             is_final: field.is_final,
@@ -2606,6 +2836,8 @@ impl Checker {
     fn function_signature(&self, id: FunctionId) -> Option<FunctionSignature> {
         let function = self.hir.function(id)?;
         Some(FunctionSignature {
+            owner: function.owner,
+            visibility: function.visibility,
             is_static: function.is_static,
             is_abstract: function.is_abstract,
             parameters: function
@@ -2614,6 +2846,7 @@ impl Checker {
                 .map(|parameter| parameter.ty.clone())
                 .collect(),
             return_type: function.return_type.clone(),
+            span: function.span,
         })
     }
 
@@ -2695,6 +2928,14 @@ fn empty_span_of(unit: &HirUnit) -> SourceSpan {
             SourceSpan::new(tegal_source::FileId::new(0), 0, 0)
                 .expect("empty span with valid file ID is always valid")
         })
+}
+
+fn quoted_modifiers(modifiers: &[Modifier]) -> String {
+    modifiers
+        .iter()
+        .map(|modifier| format!("'{}'", modifier.keyword()))
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 fn qualified_name(name: &QualifiedName) -> String {

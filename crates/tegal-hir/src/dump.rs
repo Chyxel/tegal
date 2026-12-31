@@ -10,6 +10,7 @@ use tegal_ast::Literal;
 
 use crate::{
     CallTarget, HirBlock, HirExpr, HirExprKind, HirFunction, HirStatement, HirType, HirUnit,
+    MemberVisibility,
 };
 
 /// Returns a deterministic textual description of `unit`.
@@ -70,6 +71,7 @@ fn write_type(out: &mut String, unit: &HirUnit, type_decl: &HirType) {
             field.name,
             field.ty
         );
+        write_visibility(out, field.visibility);
         if field.is_static {
             out.push_str(" static");
         }
@@ -97,6 +99,7 @@ fn write_function(out: &mut String, unit: &HirUnit, function: &HirFunction) {
         owner_name(unit, function),
         function.name
     );
+    write_visibility(out, function.visibility);
     if function.is_constructor {
         out.push_str(" constructor");
     }
@@ -124,6 +127,13 @@ fn write_function(out: &mut String, unit: &HirUnit, function: &HirFunction) {
         None => {
             out.push_str("      no-body\n");
         }
+    }
+}
+
+fn write_visibility(out: &mut String, visibility: MemberVisibility) {
+    if let Some(keyword) = visibility.keyword() {
+        out.push(' ');
+        out.push_str(keyword);
     }
 }
 

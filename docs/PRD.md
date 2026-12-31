@@ -1,7 +1,7 @@
 # Detailed Product Requirements — Tegal and Gresik
 
 **Status:** draft requirements baseline. The executable subset currently implemented is
-described in `../README.md` and ADR 0001–0006; the root `../PRD.md` is the top-level
+described in `../README.md` and ADR 0001–0008; the root `../PRD.md` is the top-level
 product summary. Features marked proposed/planned (including the ecosystem primitives in
 §3) are not implemented, mature, or audited.
 
@@ -189,9 +189,10 @@ builds use explicit source lists and system C compiler driver linking.
 ### MVP-2: multi-file OOP
 Packages, imports, classes, methods, constructors, basic static dispatch.
 
-**Status:** partial — multi-file modules, imports, type visibility, and type checking
-(ADR 0006) exist; class/object/constructor generation and static dispatch are not
-implemented by the backend yet (Phase 4).
+**Status:** partial — multi-file modules, imports, type visibility, member-level access
+control in type checking, and type checking (ADR 0006, ADR 0008) exist; class/object/
+constructor generation and static dispatch are not implemented by the backend yet
+(Phase 4).
 
 ### MVP-3: safe memory core
 Ownership, move, borrow, lifetime checking, deterministic destruction, and negative tests.

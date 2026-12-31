@@ -3,8 +3,9 @@
 **Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
 complete, Phase 1 is implemented for the initial grammar subset, Phase 2 is implemented
 for the initial typed subset (ADR 0004), and Phase 3 is implemented for the initial
-native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phases 4–7
-and Phase 9 have no implementation yet. Phase 8's ecosystem primitives are
+native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phase 4 has a
+type-checking-only access-control slice (ADR 0008); the rest of Phase 4, Phases 5–7, and
+Phase 9 have no implementation yet. Phase 8's ecosystem primitives are
 **proposed / planned** coverage-first scope: not implemented, not mature, and not audited.
 This file is the canonical roadmap; there is no separate root `ROADMAP.md`.
 
@@ -68,9 +69,14 @@ Implemented for the initial code-generation subset in ADR 0005 and ADR 0006:
 
 ## Phase 4 — OOP
 
+Partial: member-level visibility is enforced in type checking and recorded in HIR
+(ADR 0008); object layout, runtime constructors/fields, inheritance, interfaces
+implementation checks, dispatch, and ABI tests are not implemented, and MIR/backend still
+reject object constructs (`TGL-E3002`). The exit gate is not met.
+
 - [ ] Classes and object layout.
 - [ ] Fields and constructors.
-- [ ] Methods and access control.
+- [ ] Methods and access control (member-level visibility is type-checked only; ADR 0008).
 - [ ] Static members.
 - [ ] Single inheritance.
 - [ ] Interfaces and abstract classes.

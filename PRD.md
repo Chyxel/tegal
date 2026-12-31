@@ -6,7 +6,8 @@
 **Related documents:** detailed functional requirements and release gates are in
 `docs/PRD.md`; accepted decisions are in `docs/DECISIONS.md`; phased implementation is in
 `docs/ROADMAP.md`; current workspace status and commands are in `README.md`. Phases 0–3
-implement an initial subset (ADR 0001–0006). The ecosystem primitives in §9 are
+implement an initial subset (ADR 0001–0006), and a Phase 4 type-checking slice adds
+member visibility (ADR 0008). The ecosystem primitives in §9 are
 **proposed / planned** and are not implemented, mature, or audited.
 
 ## 1. Vision
@@ -143,7 +144,7 @@ over memory placement and native execution.
 
 The first meaningful MVP is complete when it can:
 
-**Current status (ADR 0001–0006):** items 1–6 are implemented for the documented initial
+**Current status (ADR 0001–0006, ADR 0008):** items 1–6 are implemented for the documented initial
 subset (including multi-file builds with explicit source lists); item 7 (incremental cache
 reuse) is not implemented; item 8 has unit, integration, and golden tests but no separate
 language conformance suite yet. Do not claim more than the tested subset.

@@ -41,7 +41,8 @@ typed subset and prints human-readable lexical, syntax, and semantic diagnostics
 the MIR dump for files that check and lower cleanly. `tegalc build <FILE>... [-o <PATH>]`
 compiles one or more source files, checked together as one program, through MIR and
 Cranelift and links a native executable against a minimal embedded C runtime. Files passed
-to one command are modules; cross-module type references follow ADR 0006. `tegalc fmt
+to one command are modules; cross-module type references and member visibility follow
+ADR 0006 and ADR 0008. `tegalc fmt
 [--check | --write] <FILE>...` prints, checks, or rewrites canonical formatting; it does not
 preserve comments. JSON output and the remaining commands below are planned. Proposed
 ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8) are not
