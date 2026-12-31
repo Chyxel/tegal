@@ -28,9 +28,10 @@ Phase 1 later added `crates/tegal-lexer`, `crates/tegal-ast`, and
 The workspace uses Rust edition 2024 with a minimum Rust version of 1.85. The
 toolchain file selects stable Rust with `rustfmt` and `clippy` components.
 
-The foundation has no third-party runtime or development dependencies. JSON
-diagnostics and richer CLI parsing are deferred until their requirements are
-implemented and any dependency can be justified.
+At the time of this ADR the foundation had no third-party runtime or development
+dependencies. JSON diagnostics and richer CLI parsing are deferred until their
+requirements are implemented and any dependency can be justified; ADR 0005 later
+added Cranelift and `object` dependencies for the native backend.
 
 Workspace lints warn on missing public documentation and forbid `unsafe` code
 in the initial foundation.
@@ -43,7 +44,17 @@ in the initial foundation.
   empty placeholder crates.
 - Source and diagnostic types can evolve with versioned serialization before
   they become cache or metadata formats.
-- `tegalc` currently exposes only `--help` and `--version`; the CLI does not
-  claim lexing, analysis, or code generation capability yet.
+- At the time of this ADR, `tegalc` exposed only `--help` and `--version` and did
+  not claim lexing, analysis, or code generation capability; see "Later updates".
 - Packages remain `publish = false` until the project license decision is
   finalized.
+
+## Later updates
+
+- Phase 1 added `tegal-lexer`, `tegal-ast`, `tegal-parser`, and `tegal-fmt`
+  (ADR 0002, ADR 0003).
+- Phases 2–3 added `tegal-hir`, `tegal-typeck`, `tegal-mir`,
+  `tegal-backend-cranelift`, `tegal-linker`, `runtime/tegal_runtime.c`, and
+  `tegal-bench` (ADR 0004–0006).
+- `tegalc` now exposes `check`, `hir`, `mir`, `fmt`, and `build`; see
+  `README.md`. Proposed Phase 8 ecosystem primitives are not implemented.

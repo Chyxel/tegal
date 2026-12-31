@@ -8,7 +8,7 @@ build system and package manager.
 
 ## Source of truth
 
-Read these files before making architectural changes:
+Read these files before making architectural changes (in this order):
 
 1. `docs/DECISIONS.md`
 2. `docs/LANGUAGE_SPEC.md`
@@ -16,8 +16,31 @@ Read these files before making architectural changes:
 4. `docs/COMPILER_ARCHITECTURE.md`
 5. `docs/ROADMAP.md`
 
+Supporting sources: `PRD.md` (top-level product requirements), `docs/PRD.md` (detailed
+functional requirements), `docs/adr/` (accepted and proposed architecture decisions), and
+`README.md` (current status, repository map, and commands actually available).
+`docs/ROADMAP.md` is the canonical roadmap; there is no separate root `ROADMAP.md`.
+
 If documents conflict, do not silently choose one. Report the conflict and propose a decision.
 The accepted decisions in `docs/DECISIONS.md` take precedence until explicitly amended.
+
+## Current workspace snapshot
+
+Implemented in Rust under this workspace (Phases 0–3, ADR 0001–0006):
+`crates/tegalc`, `tegal-source`, `tegal-diagnostics`, `tegal-lexer`, `tegal-ast`,
+`tegal-parser`, `tegal-fmt`, `tegal-hir`, `tegal-typeck`, `tegal-mir`,
+`tegal-backend-cranelift`, `tegal-linker`, `tegal-bench`, and `runtime/tegal_runtime.c`.
+`tegalc` currently exposes `check`, `hir`, `mir`, `fmt`, and `build`.
+Gresik, ownership/borrow checking, debug symbols, incremental compilation, generics,
+inheritance, and the standard library are not implemented yet. Do not describe them as
+available.
+
+The Phase 8 ecosystem primitives recorded in `docs/LANGUAGE_SPEC.md` §15 and
+`docs/ROADMAP.md` (layout/allocators, networking, graphics, numeric and formal-verification
+tracks, and general ecosystem basics) are **proposed / planned** coverage-first scope. They
+are not implemented, mature, or audited. Every mention in docs, issues, or code comments
+must keep an explicit **proposed** / **planned** label until code, tests, and documentation
+exist together.
 
 ## Non-negotiable identity
 
@@ -61,6 +84,11 @@ The accepted decisions in `docs/DECISIONS.md` take precedence until explicitly a
 15. Avoid implementing every planned feature in one change. Follow the roadmap.
 16. Never weaken or remove lints, checks, or failing tests (`#[allow(...)]`, `--cap-lints`,
     deleting CI steps) to force a green build.
+17. Phase 8 ecosystem primitives are **proposed / planned** coverage-first scope, not
+    implemented or audited. Label them explicitly as proposed/planned in documentation and
+    never claim they exist, are stable, or are verified until an ADR and tests back them.
+18. Keep documentation links, CLI help, crate names, and phase checkboxes consistent with
+    the workspace. Update `README.md`, `docs/`, and the relevant ADR in the same change.
 
 ## Rust conventions
 
@@ -72,7 +100,8 @@ The accepted decisions in `docs/DECISIONS.md` take precedence until explicitly a
 - Make cache serialization versioned.
 - Keep backend-specific types out of frontend crates.
 - Add unit tests and integration tests.
-- Run `cargo fmt`, `cargo clippy`, and `cargo test` before proposing completion when available.
+- Workspace lints enforce `missing_docs = warn`, `unsafe_code = forbid`, and `clippy::all = warn`; keep public APIs documented and keep core crates free of `unsafe`.
+- Keep Markdown cross-links and documented CLI commands synchronized with code. Run the CI checks from `.github/workflows/ci.yml`: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets`, the `tegal-bench` smoke command, and `python3 scripts/check_doc_links.py` when editing documentation.
 
 ## Language design conventions
 
@@ -84,6 +113,7 @@ The accepted decisions in `docs/DECISIONS.md` take precedence until explicitly a
 - Generics should avoid mandatory runtime type erasure.
 - Nullability must be explicit.
 - Safe code must not permit dangling references or data races.
+- Proposed ecosystem primitives (layout/allocators, networking, graphics, numeric/formal math, general ecosystem basics) must preserve the no-GC, no-implicit-reference-counting, explicit-`unsafe`/C-ABI-boundary, and no-heap verification rules. Do not weaken those rules to make a proposed feature easier.
 
 ## Change workflow
 
@@ -92,13 +122,14 @@ For each task:
 1. State which roadmap milestone it belongs to.
 2. Inspect existing code and tests before editing.
 3. Propose the smallest coherent implementation.
-4. Update relevant documentation.
+4. Update relevant documentation and keep cross-references and proposed/planned labels accurate.
 5. Add tests, including rejection tests where applicable.
-6. Run formatting, linting, and tests.
+6. Run formatting, linting, tests, and `python3 scripts/check_doc_links.py` for documentation changes.
 7. Summarize implemented behavior, limitations, and commands actually executed.
 8. Never describe a planned feature as implemented.
 
 ## Definition of done
 
 A change is done only when code, tests, and documentation agree. If a test cannot be run,
-state why. If a feature is partial, label it partial.
+state why. If a feature is partial, label it partial. Proposed/planned features must stay
+clearly labelled and must not be counted as implemented.

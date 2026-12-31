@@ -21,3 +21,8 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0003 — Formatter baseline, golden parser tests, and benchmark harness](0003-formatter-goldens-and-benchmarks.md)
 - [0004 — Typed language core (Phase 2 subset)](0004-typed-language-core.md)
 - [0005 — MIR, Cranelift code generation, and native linking (Phase 3 subset)](0005-mir-cranelift-codegen-and-linker.md)
+- [0006 — Multi-file modules, imports, and visibility (Phase 3 exit gate)](0006-multi-file-modules.md)
+- [0007 — Proposed ecosystem primitives (coverage-first, Phase 8; proposed)](0007-proposed-ecosystem-primitives.md)
+
+ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
+mature, or audited.

@@ -1,7 +1,11 @@
 # Getting Started with Tegal
 
 **Status:** proposed user guide for the planned language. Examples may not compile until
-the corresponding roadmap features are implemented.
+the corresponding roadmap features are implemented. For current implementation status and
+commands, see `README.md` and ADR 0001–0006. The compiler today implements an initial subset
+through `tegalc` (`check`, `hir`, `mir`, `build`, and `fmt`); ownership/borrowing,
+instance objects, inheritance, generics, and the proposed ecosystem primitives below are
+not implemented yet, and Gresik is not available.
 
 ## 1. Hello World
 
@@ -17,12 +21,23 @@ public class Main {
 }
 ```
 
-Build and run (planned commands):
+Build and run with the planned Gresik commands (Gresik is not implemented yet):
 
 ```bash
 gresik build
 gresik run
 ```
+
+Until Gresik exists, the implemented compiler CLI can check and build one or more source
+files passed together as one program (each file is a module; see ADR 0006):
+
+```bash
+cargo run -p tegalc -- check src/main/tegal/com/example/Main.tgl
+cargo run -p tegalc -- build src/main/tegal/com/example/Main.tgl -o build/Main
+```
+
+See `README.md` for the full set of implemented `tegalc` commands and the linker
+driver requirement (`clang`, `cc`, `gcc`, or `CC`).
 
 ## 2. Variables
 
@@ -84,7 +99,40 @@ Use explicit ownership operations only when needed:
 borrow User view = local;
 ```
 
+Memory controls and ownership syntax are design targets only; the current grammar
+(ADR 0002) does not accept these declarations, and ownership/borrow checking is Phase 5.
+
 ## 7. Important note
 
-The snippets describe the intended design. Check the implementation status and supported
-syntax in the release notes before using any feature in a real program.
+The snippets describe the intended design. Check `README.md`, ADRs 0001–0006, and current
+release status before using any feature in a real program. The current `tegalc` subset
+accepts packages/imports, type declarations for checking, static methods, primitive types
+and locals, control flow, and the `print`/`println` builtins; code generation covers only
+the initial static subset (ADR 0005, ADR 0006).
+
+## 8. Proposed ecosystem tracks (not implemented)
+
+Coverage-first ecosystem primitives are **proposed / planned** Phase 8 scope
+(`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`). They are not implemented, mature, or
+audited, and no standard-library packages exist for them yet:
+
+- Memory management and layout foundations: explicit layout (`packed`/C-compatible,
+  alignment, `ptr + len` slices, non-allocating views/spans), pluggable allocators
+  (arena/bump, pool, global) with `@NoHeap` visibility, and explicit `unsafe`/C ABI FFI.
+- Packet and networking: endianness/bit views, zero-copy buffers, evented I/O
+  (`epoll`/`kqueue`/`IOCP`/`io_uring`), raw socket/`pcap`/TUN-TAP boundaries, monotonic
+  time/backpressure, state-machine ergonomics, HTTP/1.1 first with TLS 1.2/1.3 and
+  HTTP/3/QUIC allowed via FFI/native bindings (no mandated hand-rolled crypto; deprecated
+  TLS 1.0/1.1 legacy notes only).
+- Advanced math: numeric/scientific track (complex numbers, arbitrary precision, operator
+  overloading, multidimensional slicing/broadcasting, view-versus-copy semantics,
+  SIMD/BLAS/GPU FFI hooks) and a long-term formal verification/proof track (dependent or
+  refinement types, proof-checker kernel, tactic/elaborator DSL).
+- Window building and graphic drawing: event loop/message bus, surface/swapchain contract,
+  core graphics math, software rasterizer, and thin FFI-backed command-buffer/shader
+  abstractions.
+- General ecosystem basics: UTF-8/text/format/regex helpers, filesystem/process,
+  concurrency/synchronization, minimal reflection/derive/macros, and composable
+  `Result`/error handling.
+
+See `docs/DECISIONS.md` for the open decisions associated with each track.

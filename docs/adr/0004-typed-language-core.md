@@ -105,3 +105,16 @@ diagnostics. The `HirUnit` remains available with partial HIR after errors.
   parser grammar does not define them yet.
 - Later phases can add generics and inheritance by relaxing the `TGL-E2002` checks
   and extending `Type`/`TypeInfo`; the HIR IDs already provide stable references.
+
+## Later updates
+
+- ADR 0006 replaced the single-compilation-unit restriction:
+  `tegal-typeck::check_program(&[CompilationUnit])` resolves modules and imports
+  across explicitly listed source files and adds `TGL-E2016`, `TGL-E2017`,
+  and `TGL-E2018`; `check(unit)` remains a single-file wrapper and `HirUnit`
+  records `HirModule` entries and each type's declaring module.
+- The implementation also supports the `isize` and `usize` primitive types
+  listed in `docs/LANGUAGE_SPEC.md`; all other out-of-scope items above remain
+  unimplemented (code generation is limited to the static subset in ADR 0005).
+- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, ADR 0007) do not
+  change this typed core and are not implemented.

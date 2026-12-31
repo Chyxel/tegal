@@ -36,24 +36,27 @@ These numbers were measured on:
 
 | Item | Value |
 | --- | --- |
-| Date | 2026-06-10 |
+| Date | 2027-01-01 |
 | Machine | AMD Ryzen 5 5500GT with Radeon Graphics (6 cores, 12 logical processors) |
 | Operating system | Microsoft Windows 11 IoT Enterprise LTSC, version 10.0.26100 |
 | Rust | `rustc 1.100.1 (20ddd0171 2026-11-25)` |
 | Cargo | `cargo 1.100.1 (3acc79c0c 2026-11-05)` |
 | Profile | release |
 | Flags | none beyond the workspace settings (`opt-level` default for release) |
-| Workload | synthetic, 20 classes, 11824 bytes |
+| Workload | synthetic, 20 classes, 11796 bytes |
 | Iterations | 200 |
 
 | Stage | Total | Average | Throughput |
 | --- | --- | --- | --- |
-| lex | 9.788 ms | 0.049 ms | 241.6 MB/s |
-| parse (lex+parse) | 74.572 ms | 0.373 ms | 31.7 MB/s |
-| check (lex+parse+typeck) | 133.062 ms | 0.665 ms | 17.8 MB/s |
+| lex | 10.830 ms | 0.054 ms | 217.8 MB/s |
+| parse (lex+parse) | 84.112 ms | 0.421 ms | 28.0 MB/s |
+| check (lex+parse+typeck) | 130.124 ms | 0.651 ms | 18.1 MB/s |
 
-The workload dropped `extends Base` and 260 bytes compared with the previous recorded
-workload (20 classes, 12084 bytes, parsed but not accepted by the typed subset).
+The workload was reduced from 12084 bytes (when it still contained `extends Base`) to
+11796 bytes by removing the unresolved `import bench.samples.Base;` line, which is rejected
+under the multi-file import rules of ADR 0006. A previous run with the 11824-byte workload
+on the same machine reported lex 0.049 ms (241.6 MB/s), parse 0.373 ms (31.7 MB/s), and
+check 0.665 ms (17.8 MB/s); the differences are within the run-to-run variance below.
 
 Because the harness is small and timing is sampled by wall clock, repeat runs vary by
 roughly 5–20% (an earlier 20-iteration run reported 246.3 MB/s lex and 26.4 MB/s parse).
@@ -68,4 +71,6 @@ workload.
 - No per-phase breakdown beyond lex vs parse vs parse+typeck, and no memory/allocation
   measurement.
 - No cold/warm compilation or incremental reuse benchmarks until those features exist.
+- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8) are
+  not implemented and therefore have no benchmarks.
 - Not a substitute for the performance workstream in `docs/ROADMAP.md`.

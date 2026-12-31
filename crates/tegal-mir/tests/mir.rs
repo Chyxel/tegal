@@ -7,7 +7,7 @@ use tegal_mir::{
 };
 use tegal_parser::parse;
 use tegal_source::FileId;
-use tegal_typeck::check;
+use tegal_typeck::{check, check_program};
 
 const HELLO_WORLD: &str = r#"package com.example;
 
@@ -116,6 +116,55 @@ fn mir_ok(source: &str) -> MirUnit {
     })
 }
 
+fn mir_program(sources: &[&str]) -> Result<MirUnit, Vec<Diagnostic>> {
+    let mut units = Vec::with_capacity(sources.len());
+    for (index, source) in sources.iter().enumerate() {
+        let (ast, diagnostics) = parse(FileId::new(index as u32), source).into_parts();
+        assert!(
+            diagnostics.is_empty(),
+            "unexpected parse diagnostics: {:?}",
+            diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code().as_str())
+                .collect::<Vec<_>>()
+        );
+        units.push(ast);
+    }
+    let (unit, diagnostics) = check_program(&units).into_parts();
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected semantic diagnostics: {:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code().as_str())
+            .collect::<Vec<_>>()
+    );
+    lower(&unit)
+}
+
+fn mir_program_ok(sources: &[&str]) -> MirUnit {
+    mir_program(sources).unwrap_or_else(|diagnostics| {
+        let messages: Vec<String> = diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code().as_str().to_owned())
+            .collect();
+        panic!("unexpected MIR diagnostics: {messages:?}")
+    })
+}
+
+fn mir_program_errors(sources: &[&str]) -> Vec<(String, String)> {
+    mir_program(sources)
+        .expect_err("expected MIR errors")
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic.code().as_str().to_owned(),
+                diagnostic.message().to_owned(),
+            )
+        })
+        .collect()
+}
+
 fn lower_errors(source: &str) -> Vec<(String, String)> {
     let diagnostics = lower_source(source).expect_err("expected MIR errors");
     diagnostics
@@ -179,6 +228,49 @@ mir
 ";
     assert_eq!(dump::unit(&unit), expected);
     assert_eq!(dump::unit(&mir_ok(HELLO_WORLD)), expected);
+}
+
+#[test]
+fn cross_module_calls_lower_to_function_calls() {
+    const MATH: &str = r#"package app;
+
+public class Math {
+    public static int add(int left, int right) {
+        return left + right;
+    }
+}
+"#;
+    const MAIN: &str = r#"package app;
+
+import app.Math;
+
+public class Main {
+    public static void main(String[] args) {
+        System.out.println(Math.add(20, 22));
+    }
+}
+"#;
+    let unit = mir_program_ok(&[MATH, MAIN]);
+    let add = function(&unit, "Math.add");
+    let main = function(&unit, "Main.main");
+    let wrapper = entry_wrapper(&unit);
+    assert_eq!(wrapper.name, "<entry wrapper>");
+
+    let call = block(main, 0)
+        .instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            MirInstruction::Call {
+                callee, arguments, ..
+            } => Some((*callee, arguments.len())),
+            _ => None,
+        })
+        .expect("call to Math.add in Main.main");
+    assert_eq!(call, (MirCallee::Function(add.id), 2));
+    let dumped = dump::unit(&unit);
+    assert!(dumped.contains("Math.add"));
+    assert!(dumped.contains("Main.main"));
+    assert!(dumped.contains("<entry wrapper>"));
 }
 
 #[test]
@@ -408,6 +500,24 @@ fn no_argument_main_is_accepted_without_entry_arguments() {
         .expect("entry wrapper call");
     assert_eq!(call, (MirCallee::Function(main.id), 0));
     assert_eq!(block(wrapper, 0).instructions.len(), 2);
+}
+
+#[test]
+fn multiple_main_across_modules_reports_e3002() {
+    let errors = mir_program_errors(&[
+        "package app;\n\nclass A { public static void main() {} }\n",
+        "package app;\n\nclass B { public static void main() {} }\n",
+    ]);
+    assert!(
+        errors.iter().all(|(code, _)| code == "TGL-E3002"),
+        "unexpected diagnostic codes: {errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|(_, message)| message.contains("multiple 'main'")),
+        "expected a multiple-main error in {errors:?}"
+    );
 }
 
 #[test]

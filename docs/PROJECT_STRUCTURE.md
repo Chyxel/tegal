@@ -39,3 +39,30 @@ MyApplication/
 - `settings.yaml` contains project and module settings.
 - `gresik.lock` pins resolved dependencies.
 - No `.grsk` files and no `gradle.properties`.
+
+## Proposed ecosystem package layout (not implemented)
+
+Status: **proposed / planned** coverage-first scope (`docs/LANGUAGE_SPEC.md` §15,
+`docs/ROADMAP.md` Phase 8). No `std/` tree exists in this workspace yet; do not create empty
+directories for it until the roadmap reaches the relevant sub-track. Package/module names
+below are provisional and are open decisions in `docs/DECISIONS.md`.
+
+Proposed logical grouping of the ecosystem primitives:
+
+- `std.memory` — explicit layout/views/spans, allocator interfaces (arena/bump, pool,
+  global) with `@NoHeap`-visible contracts, and explicit `unsafe`/C ABI boundaries.
+- `std.net` — endianness/bit views, zero-copy buffers, non-blocking/evented I/O, raw
+  socket/`pcap`/TUN-TAP boundaries, monotonic time/backpressure, and HTTP/1.1-first protocol
+  support (TLS 1.2/1.3 and HTTP/3/QUIC via FFI/native bindings, not hand-rolled crypto).
+- `std.math` — numeric/scientific helpers (complex numbers, arbitrary precision,
+  multidimensional slicing/broadcasting, SIMD/BLAS/GPU FFI hooks). The formal-verification/
+  proof track is a long-term post-core research track, not part of this package.
+- `std.gfx` — event loop/message bus, surface/swapchain contracts, graphics math, software
+  rasterizer, and thin FFI-backed command-buffer/shader bindings.
+- `std.text`, `std.fs`, `std.sync`, `std.meta` — UTF-8/text/format and regex/lexer helpers,
+  filesystem/process, concurrency/synchronization, minimal reflection/derive/macros and
+  built-in test harness. `Result`/error values are a core language concern.
+
+Gresik packaging and dependency resolution for these modules remain planned (Phase 6); the
+compiler workspace currently contains only the crates listed in `README.md` and
+`Cargo.toml`.

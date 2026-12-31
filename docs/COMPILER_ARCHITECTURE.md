@@ -47,7 +47,11 @@ tegal/
 ```
 
 Crates should be introduced when they have a real boundary; do not create empty crates merely
-to match this diagram.
+to match this diagram. Several names above are aspirational (`tegal-driver`, `tegal-resolver`,
+`tegal-ownership`, `tegal-borrowck`, `tegal-ir`, `tegal-incremental`, `tegal-codegen-llvm`,
+`tegal-metadata`, `tegal-lsp`, `tegal-test`, and `tools/gresik`); the native backend crate
+actually implemented in Phase 3 is `tegal-backend-cranelift`, and the formatter and benchmark
+crates are `tegal-fmt` and `tegal-bench` (see §2.1).
 
 ### 2.1 Current implementation
 
@@ -63,16 +67,21 @@ The workspace contains only crates with implemented content so far:
   `docs/adr/0004-typed-language-core.md`).
 - Phase 3 partial native backend subset: `tegal-mir`, `tegal-backend-cranelift`,
   `tegal-linker`, and `runtime/tegal_runtime.c` (ADR
-  `docs/adr/0005-mir-cranelift-codegen-and-linker.md`).
+  `docs/adr/0005-mir-cranelift-codegen-and-linker.md`, ADR
+  `docs/adr/0006-multi-file-modules.md`).
 
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
-formatting, structural AST dumping, single-unit name resolution, type checking, lowering to
-typed HIR, lowering to backend-neutral MIR, Cranelift object-file code generation for an
-initial subset, native linking with a system C compiler driver and a minimal C runtime, and
-lexical/syntax/semantic/code-generation diagnostics. Ownership/borrow checking, the LLVM
-backend, optimization passes, incremental compilation, debug information, multi-file
-builds, and the standard library are not yet implemented. The remaining crates are
-introduced as later roadmap phases reach them.
+formatting, structural AST dumping, whole-program name resolution across one or more
+source modules (imports, same-package lookup, and type visibility; ADR 0006), type
+checking, lowering to typed HIR, lowering to backend-neutral MIR, Cranelift object-file
+code generation for an initial subset, native linking with a system C compiler driver and
+a minimal C runtime, and lexical/syntax/semantic/code-generation diagnostics.
+Ownership/borrow checking, the LLVM backend, optimization passes, incremental compilation,
+debug information, and the standard library are not yet implemented. The remaining crates
+are introduced as later roadmap phases reach them. Phase 8 ecosystem primitives
+(`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
+scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
+yet.
 
 ## 3. Pipeline
 
@@ -203,6 +212,21 @@ NUL-terminated UTF-8 pointers, and exports a C-ABI `main` wrapper returning `0`.
 runtime boundary, not a verified no-heap or memory-safe layer, and final object layout,
 symbol mangling, panic behavior, and FFI rules remain open.
 
+Module model (`docs/adr/0006-multi-file-modules.md`): each source file passed to a
+`tegalc` command is a module. `tegal-hir` records modules (`HirModule`) and the declaring
+module of every type; `tegal-typeck::check_program` checks all modules together. Type
+identity is `<package>.<Name>`, simple names resolve through local declarations, explicit
+imports, and the same package, and non-public types are rejected across modules with
+`TGL-E2018`. There is no source-path-based import discovery yet; Gresik will supply
+source sets in Phase 6.
+
+Proposed ecosystem architecture (not implemented): layout/allocator control would carry
+explicit layout and allocation information into HIR/MIR; C ABI FFI, raw sockets/`pcap`/
+TUN-TAP, and GPU/OS bindings would live behind explicit `unsafe` boundaries; event loops,
+time/backpressure, and SIMD/BLAS/GPU hooks would become runtime/backend interfaces. None of
+this is designed into MIR or the Cranelift backend yet, and adding it must preserve the
+no-GC, no-implicit-reference-counting, and `@NoHeap` rules.
+
 ## 10. Testing
 
 - Lexer/parser golden tests (`crates/tegal-parser/tests/golden/`; `UPDATE_GOLDEN=1`
@@ -218,3 +242,6 @@ symbol mangling, panic behavior, and FFI rules remain open.
 - Incremental invalidation tests.
 - Reproducible build tests.
 - Fuzzing for parser and metadata readers.
+- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15) have no implementation or tests
+  yet; each sub-track must add positive/negative tests and an ADR before its items leave
+  proposed/planned status.

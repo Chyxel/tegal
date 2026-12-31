@@ -8,8 +8,10 @@ baseline, golden parser tests)
 
 Phase 0 requires a documented compiler skeleton with a benchmark harness.
 Phase 1 requires a pretty-printer/formatter baseline and golden parser tests
-for the grammar subset frozen in ADR 0002. The repository has no external
-runtime dependencies and should stay easy to build offline.
+for the grammar subset frozen in ADR 0002. At the time of this ADR the
+repository had no external runtime dependencies and was intended to stay easy
+to build offline; ADR 0005 later added Cranelift and `object` dependencies for
+the native backend, while `tegal-bench` itself remains dependency-free.
 
 ## Decision
 
@@ -86,3 +88,11 @@ runtime dependencies and should stay easy to build offline.
   do not replace the focused unit and integration tests in the parser crate.
 - Benchmark numbers are comparable only when hardware, flags, and workload
   are reported together.
+
+## Later updates
+
+- The benchmark harness now also measures `check` (lex, parse, and
+  `tegal_typeck::check`), and CI runs a smoke invocation; see
+  `docs/BENCHMARKS.md`.
+- ADR 0005 added Cranelift and `object` dependencies to the workspace;
+  `tegal-bench` remains dependency-free.

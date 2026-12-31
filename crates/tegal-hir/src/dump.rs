@@ -16,14 +16,23 @@ use crate::{
 #[must_use]
 pub fn unit(unit: &HirUnit) -> String {
     let mut out = String::from("hir\n");
-    if let Some(package) = &unit.package {
-        let _ = writeln!(out, "  package {package}");
-    }
-    for import in &unit.imports {
-        let _ = writeln!(out, "  import {import}");
-    }
-    for type_decl in &unit.types {
-        write_type(&mut out, unit, type_decl);
+    for module in &unit.modules {
+        let _ = write!(out, "  module #{} ", module.id.raw());
+        if let Some(package) = &module.package {
+            let _ = writeln!(out, "package {package}");
+        } else {
+            out.push_str("<unnamed>\n");
+        }
+        for import in &module.imports {
+            let _ = writeln!(out, "    import {import}");
+        }
+        for type_decl in unit
+            .types
+            .iter()
+            .filter(|type_decl| type_decl.module == module.id)
+        {
+            write_type(&mut out, unit, type_decl);
+        }
     }
     out
 }
@@ -38,6 +47,9 @@ fn write_type(out: &mut String, unit: &HirUnit, type_decl: &HirType) {
     );
     if type_decl.is_abstract {
         out.push_str(" abstract");
+    }
+    if type_decl.is_public {
+        out.push_str(" public");
     }
     if !type_decl.type_parameters.is_empty() {
         let _ = write!(
@@ -314,8 +326,7 @@ mod tests {
     #[test]
     fn empty_unit_dumps_to_a_single_line() {
         let hir = HirUnit {
-            package: None,
-            imports: Vec::new(),
+            modules: Vec::new(),
             types: Vec::new(),
             functions: Vec::new(),
         };
@@ -325,13 +336,19 @@ mod tests {
     #[test]
     fn dump_includes_resolved_types_and_ids() {
         let hir = HirUnit {
-            package: Some("app".to_owned()),
-            imports: Vec::new(),
+            modules: vec![crate::HirModule {
+                id: crate::ModuleId::new(0),
+                file: FileId::new(0),
+                package: Some("app".to_owned()),
+                imports: vec!["app.Helper".to_owned()],
+            }],
             types: vec![HirType {
                 id: crate::TypeDefId::new(0),
+                module: crate::ModuleId::new(0),
                 name: "A".to_owned(),
                 kind: TypeDeclKind::Class,
                 is_abstract: false,
+                is_public: false,
                 type_parameters: Vec::new(),
                 extends: Vec::new(),
                 implements: Vec::new(),
@@ -342,7 +359,8 @@ mod tests {
             functions: Vec::new(),
         };
         let dumped = unit(&hir);
-        assert!(dumped.contains("package app\n"));
+        assert!(dumped.contains("module #0 package app\n"));
+        assert!(dumped.contains("import app.Helper\n"));
         assert!(dumped.contains("class A #0\n"));
         assert_eq!(
             expression_text(

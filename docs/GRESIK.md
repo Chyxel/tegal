@@ -1,5 +1,9 @@
 # Gresik — Build System and Package Manager
 
+**Status:** planned design (Phase 6). Gresik is not implemented yet; no Gresik
+executable, configuration parser, or lockfile tool exists in this repository. All commands
+and schemas below are proposed interfaces and must not be described as available.
+
 ## 1. Role
 
 Gresik is the independent build system and package manager for Tegal. It is inspired by useful
@@ -117,3 +121,15 @@ Proposed precedence:
 
 Schema ownership should avoid duplicate keys. Invalid or conflicting settings should produce
 clear diagnostics.
+
+## 8. Proposed ecosystem packages (not implemented)
+
+The coverage-first ecosystem primitives in `docs/LANGUAGE_SPEC.md` §15 and
+`docs/ROADMAP.md` Phase 8 (layout/allocators, packet/networking, window/graphics,
+numeric/formal-proof math, and general ecosystem basics) are **proposed / planned** and not
+implemented. If they are delivered through Gresik, they should be versioned packages or
+bundled standard-library modules with the dependency scopes above, checksums and transitive
+edges in `gresik.lock`, and reproducible build inputs. Package names, registry protocol,
+and stdlib-versus-package ownership remain open decisions in `docs/DECISIONS.md`; no
+`.grsk` extension or `gradle.properties` is introduced, and these modules must preserve the
+no-GC, explicit-`unsafe`/C-ABI, and `@NoHeap` rules.

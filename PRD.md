@@ -3,6 +3,12 @@
 **Status:** Draft baseline v0.1  
 **Product:** Tegal programming language and Gresik build/package ecosystem
 
+**Related documents:** detailed functional requirements and release gates are in
+`docs/PRD.md`; accepted decisions are in `docs/DECISIONS.md`; phased implementation is in
+`docs/ROADMAP.md`; current workspace status and commands are in `README.md`. Phases 0–3
+implement an initial subset (ADR 0001–0006). The ecosystem primitives in §9 are
+**proposed / planned** and are not implemented, mature, or audited.
+
 ## 1. Vision
 
 Create a general-purpose, AI-friendly native programming language that combines Java-like
@@ -53,6 +59,8 @@ over memory placement and native execution.
 - Gresik build system and package manager.
 - LSP and structured compiler diagnostics.
 - Eventual self-hosting compiler.
+- Coverage-first, staged ecosystem primitives (proposed; §9): layout/allocators,
+  networking, graphics, numeric and verification tracks, and general ecosystem basics.
 
 ### Not in initial scope
 
@@ -63,6 +71,8 @@ over memory placement and native execution.
 - Reflection requiring a VM.
 - A promise that every program is allocation-free or as fast as Rust.
 - Full async/HPC ecosystem in the first compiler milestone.
+- Hand-rolled TLS/crypto, the formal-proof track, or mature graphics/GPU stacks in early
+  milestones; TLS/QUIC may use FFI/native bindings, and HTTP/1.1 is prioritized first.
 
 ## 5. Product requirements
 
@@ -133,6 +143,11 @@ over memory placement and native execution.
 
 The first meaningful MVP is complete when it can:
 
+**Current status (ADR 0001–0006):** items 1–6 are implemented for the documented initial
+subset (including multi-file builds with explicit source lists); item 7 (incremental cache
+reuse) is not implemented; item 8 has unit, integration, and golden tests but no separate
+language conformance suite yet. Do not claim more than the tested subset.
+
 1. Parse `.tgl` files with packages, imports, primitive types, functions, and basic classes.
 2. Type-check the supported subset.
 3. Compile a `main` function to a native executable through Cranelift.
@@ -142,8 +157,9 @@ The first meaningful MVP is complete when it can:
 7. Reuse cached compilation results when an unchanged definition is rebuilt.
 8. Run compiler tests and language conformance tests.
 
-Ownership, borrowing, inheritance, LLVM, Gresik package registry, and self-hosting are subsequent
-milestones; they must not be represented as MVP capabilities until implemented and tested.
+Ownership, borrowing, inheritance, LLVM, Gresik (local builds and registry), and self-hosting
+are subsequent milestones; they must not be represented as MVP capabilities until implemented
+and tested.
 
 ## 8. Success metrics
 
@@ -154,3 +170,70 @@ milestones; they must not be represented as MVP capabilities until implemented a
 - Reproducibility: clean builds with identical inputs produce equivalent outputs.
 - Developer experience: diagnostics identify the cause and relevant source locations.
 - Performance: cold, warm, and single-definition rebuilds are benchmarked against documented baselines.
+
+## 9. Proposed ecosystem primitives (coverage-first, not implemented)
+
+All items in this section are **proposed / planned**, coverage-first scope from the
+ecosystem design direction. None is implemented, mature, or audited; see
+`docs/LANGUAGE_SPEC.md` §15 and `docs/ROADMAP.md` Phase 8. They must keep Tegal's
+no-GC, no-implicit-reference-counting, explicit-`unsafe`/C-ABI-boundary, and `@NoHeap`
+constraints intact.
+
+### 9.1 Memory management and layout foundations (proposed)
+
+- Compile-time ownership/move, shared/exclusive borrowing, and region/lifetime inference.
+- Explicit layout control: `packed`/C-compatible struct layout, alignment, `ptr + len`
+  slices, and non-allocating views/spans.
+- Pluggable allocators (arena/bump for frame/packet workloads, pool, global allocator)
+  that compose with `@NoHeap` verification.
+- Explicit `unsafe` and C ABI FFI boundary for OS/hardware interop.
+
+### 9.2 Packet and networking primitives (proposed)
+
+- Explicit endianness and bit-level views (big/little endian read/write, safe
+  bitfields/masking).
+- Zero-copy buffers: ring buffers, scatter-gather/vectored I/O, async-safe slices.
+- Non-blocking sockets and evented I/O (`epoll`/`kqueue`/`IOCP`/`io_uring`), plus optional
+  raw socket/`pcap`/TUN-TAP boundaries for L2/L3 packets.
+- Time and backpressure primitives: monotonic clock, deadlines/timeouts, bounded channels,
+  cancellation.
+- State-machine ergonomics: enums + pattern matching or coroutines/generators for
+  incremental protocol parsers.
+- Protocol priority: HTTP/1.1 first in Tegal; TLS 1.2/1.3 and HTTP/3/QUIC may use
+  FFI/native bindings instead of hand-rolled crypto. Deprecated TLS 1.0/1.1 is only an
+  isolated legacy note.
+
+### 9.3 Advanced math tracks (proposed)
+
+- **Numeric/scientific track:** fixed-width integers/floats, complex numbers, arbitrary
+  precision (`BigInt`/`BigDecimal`/rational), operator overloading, multidimensional
+  slicing/indexing, broadcasting rules, mutable-view vs copy semantics, and SIMD/BLAS/GPU
+  FFI hooks.
+- **Formal verification / proof track (long-term):** dependent or refinement types
+  (length-indexed vectors, predicate-constrained integers), a small deterministic
+  proof-checker kernel, and a tactic/elaborator/metaprogramming DSL. This is a later
+  post-core track because it significantly changes the type checker.
+
+### 9.4 Window building and graphic drawing foundations (proposed)
+
+- Event loop and callback/message bus: keyboard/mouse/touch, resize, DPI scaling, redraw
+  cycle.
+- Surface/swapchain handle contract connecting OS windows to CPU framebuffers or GPU
+  contexts.
+- Core graphics math: 2D–4D vectors, matrices, quaternions, transforms,
+  viewport/clipping.
+- Layered drawing primitives: a minimal software rasterizer (lines, polygons, blending,
+  bitmap text) for fallback/testing, and thin FFI-backed command buffer/shader
+  abstractions (e.g. Vulkan/Metal/WebGPU/SDL/GLFW).
+
+### 9.5 General ecosystem basics (proposed)
+
+- Text and encoding: UTF-8 validation, string slices, formatting, basic regex/lexer
+  helpers.
+- Filesystem and process: file I/O, cross-OS paths, environment variables, process
+  spawn, pipes.
+- Concurrency and synchronization: threads/tasks, structured concurrency, atomics,
+  mutexes, channels.
+- Minimal reflection/derive/macros: serialization (JSON/binary), debug printing, built-in
+  test harness.
+- Composable error/result handling: `Result`/error values rather than hidden null/panic.

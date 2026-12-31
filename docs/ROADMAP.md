@@ -2,8 +2,11 @@
 
 **Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
 complete, Phase 1 is implemented for the initial grammar subset, Phase 2 is implemented
-for the initial typed subset (ADR 0004), and Phase 3 is partially implemented for
-single-file native builds (ADR 0005).
+for the initial typed subset (ADR 0004), and Phase 3 is implemented for the initial
+native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phases 4–7
+and Phase 9 have no implementation yet. Phase 8's ecosystem primitives are
+**proposed / planned** coverage-first scope: not implemented, not mature, and not audited.
+This file is the canonical roadmap; there is no separate root `ROADMAP.md`.
 
 ## Phase 0 — Design and repository foundation
 
@@ -39,7 +42,8 @@ Implemented for the initial typed subset in ADR 0004:
 - [x] Local variables and type inference.
 - [x] Functions and calls (intra-unit methods, constructors, `print`/`println` builtins).
 - [x] Control flow (`if`/`else`, `while`, `return`, `break`, `continue`).
-- [ ] Name and module resolution (single-unit names only; cross-file modules are open).
+- [x] Name and module resolution (initial cross-file modules, imports, and type
+  visibility; ADR 0006).
 - [x] Type checker.
 - [ ] Basic enums/struct-like value types (not in the parser grammar yet).
 - [x] Typed HIR (`tegal-hir`, `tegalc hir`).
@@ -48,7 +52,7 @@ Implemented for the initial typed subset in ADR 0004:
 
 ## Phase 3 — First native executable
 
-Partially implemented for the initial code-generation subset in ADR 0005:
+Implemented for the initial code-generation subset in ADR 0005 and ADR 0006:
 
 - [x] Define Tegal ABI and entry point (initial subset; object layout and final ABI are
   still open).
@@ -58,7 +62,7 @@ Partially implemented for the initial code-generation subset in ADR 0005:
 - [x] Native linker integration (`tegal-linker`, system C compiler driver).
 - [ ] Debug symbols and source mapping.
 - [x] Hello World and arithmetic integration tests.
-- [ ] Multi-file builds (exit gate not met; `tegalc build` accepts one source file).
+- [x] Multi-file builds (`tegalc build <FILE>...`; ADR 0006).
 
 **Exit gate:** a multi-file Tegal program builds and runs as a native executable with no VM or GC.
 
@@ -124,6 +128,12 @@ Partially implemented for the initial code-generation subset in ADR 0005:
 
 ## Phase 8 — Advanced language and ecosystem
 
+Phase 8 combines the originally planned advanced-language and tooling items with the
+coverage-first ecosystem primitives proposed in `docs/LANGUAGE_SPEC.md` §15 and proposed
+ADR 0007. All Phase 8 items remain unchecked and **proposed / planned**, not implemented.
+
+### Core language, tooling, and runtime (planned)
+
 - [ ] Generics and monomorphization.
 - [ ] Collections and standard library.
 - [ ] Error/result model.
@@ -136,7 +146,64 @@ Partially implemented for the initial code-generation subset in ADR 0005:
 - [ ] Package registry.
 - [ ] AI context and diagnostics API.
 
-**Exit gate:** a usable developer preview supports real projects and has documented limitations.
+### Staged sub-track A — Memory, layout, and I/O foundations (proposed)
+
+- [ ] Explicit layout control (`packed`/C-compatible struct layout, alignment, `ptr + len`
+  slices, non-allocating views/spans).
+- [ ] Pluggable allocators (arena/bump for frame/packet workloads, pool, global allocator)
+  integrated with `@NoHeap` verification.
+- [ ] Explicit `unsafe` and C ABI FFI boundary for OS/hardware interop.
+- [ ] Explicit endianness and bit-level views (big/little endian read/write, safe
+  bitfields/masking).
+- [ ] Zero-copy buffers (ring buffers, scatter-gather/vectored I/O, async-safe slices).
+
+### Staged sub-track B — Networking, time, and ecosystem basics (proposed)
+
+- [ ] Non-blocking sockets and evented I/O (`epoll`/`kqueue`/`IOCP`/`io_uring`), plus
+  optional raw socket/`pcap`/TUN-TAP boundaries for L2/L3 packets.
+- [ ] Monotonic clock, deadlines/timeouts, bounded channels, backpressure, cancellation.
+- [ ] State-machine ergonomics for incremental protocol parsers (enums + pattern matching
+  or coroutines/generators).
+- [ ] Protocol priority: HTTP/1.1 first; TLS 1.2/1.3 and HTTP/3/QUIC via FFI/native
+  bindings (no mandatory hand-rolled crypto; deprecated TLS 1.0/1.1 legacy notes only).
+- [ ] Text and encoding basics (UTF-8 validation, string slices, formatting, basic
+  regex/lexer helpers).
+- [ ] Filesystem and process basics (file I/O, cross-OS paths, environment variables,
+  process spawn, pipes).
+- [ ] Concurrency and synchronization (threads/tasks, structured concurrency, atomics,
+  mutexes, channels).
+- [ ] Minimal reflection/derive/macros (JSON/binary serialization, debug printing,
+  built-in test harness).
+- [ ] Composable error/result handling (`Result`/error values rather than hidden
+  null/panic).
+
+### Staged sub-track C — Window building and graphic drawing foundations (proposed)
+
+- [ ] Event loop and callback/message bus (keyboard/mouse/touch, resize, DPI scaling,
+  redraw cycle).
+- [ ] Surface/swapchain handle contract connecting OS windows to CPU framebuffers or GPU
+  contexts.
+- [ ] Core graphics math (2D–4D vectors, matrices, quaternions, transforms,
+  viewport/clipping).
+- [ ] Minimal software rasterizer (lines, polygons, blending, bitmap text) for
+  fallback/testing.
+- [ ] Thin FFI-backed command-buffer/shader abstractions (e.g. Vulkan/Metal/WebGPU/SDL/GLFW).
+
+### Staged sub-track D — Advanced math and formal verification (proposed, long-term)
+
+- [ ] Numeric/scientific track: fixed-width integers/floats, complex numbers, arbitrary
+  precision (`BigInt`/`BigDecimal`/rational), operator overloading, multidimensional
+  slicing/indexing, broadcasting rules, mutable-view vs copy semantics, SIMD/BLAS/GPU FFI
+  hooks.
+- [ ] Formal verification/proof track: dependent or refinement types (e.g. length-indexed
+  vectors, predicate-constrained integers), a small deterministic proof-checker kernel,
+  and a tactic/elaborator/metaprogramming DSL; a later post-core track because it
+  significantly changes the type checker.
+
+**Exit gate:** a usable developer preview supports real projects and has documented
+limitations. The Phase 8 ecosystem sub-tracks are coverage-first **proposed / planned**
+items: their checkboxes remain open until implemented, tested, audited, and documented; no
+proposed primitive counts as complete merely because it is listed here.
 
 ## Phase 9 — Tegal self-hosting
 

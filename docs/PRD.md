@@ -1,5 +1,10 @@
 # Detailed Product Requirements — Tegal and Gresik
 
+**Status:** draft requirements baseline. The executable subset currently implemented is
+described in `../README.md` and ADR 0001–0006; the root `../PRD.md` is the top-level
+product summary. Features marked proposed/planned (including the ecosystem primitives in
+§3) are not implemented, mature, or audited.
+
 ## 1. Product overview
 
 Tegal is a new programming language, not a Rust wrapper and not a Java VM language. Rust is
@@ -92,6 +97,59 @@ dependency configuration, and `settings.yaml` for project/module settings. Do no
 Export selected project context: definitions, types, dependencies, diagnostics, and relevant code.
 Do not include secrets or entire environment variables by default.
 
+### Proposed ecosystem primitive requirements (coverage-first, not implemented)
+
+The following requirements are **proposed / planned** Phase 8 scope (see
+`docs/LANGUAGE_SPEC.md` §15 and `docs/ROADMAP.md`). They preserve the no-GC,
+no-implicit-reference-counting, explicit-`unsafe`/C-ABI-boundary, and `@NoHeap` rules and
+must not be represented as implemented or audited.
+
+- **FR-MEM-006 Layout control (proposed):** support explicit `packed`/C-compatible struct
+  layout, alignment control, `ptr + len` slices, and non-allocating views/spans.
+- **FR-MEM-007 Pluggable allocators (proposed):** support arena/bump, pool, and global
+  allocator interfaces without violating `@NoHeap` verification.
+- **FR-FFI-001 Unsafe and C ABI boundary (proposed):** provide an explicit `unsafe` and C
+  ABI FFI boundary for OS/hardware interop, with safe wrappers documenting invariants.
+- **FR-NET-001 Endianness and bit views (proposed):** provide explicit big/little endian
+  read/write and safe bitfields/masking.
+- **FR-NET-002 Zero-copy buffers (proposed):** support ring buffers, scatter-gather/vectored
+  I/O, and async-safe slices without hidden copies.
+- **FR-NET-003 Evented I/O (proposed):** provide non-blocking sockets and evented I/O
+  abstractions over `epoll`/`kqueue`/`IOCP`/`io_uring`, plus optional raw socket/`pcap`/
+  TUN-TAP boundaries for L2/L3 packets.
+- **FR-NET-004 Time and backpressure (proposed):** provide monotonic clocks, deadlines and
+  timeouts, bounded channels, and cancellation.
+- **FR-NET-005 Protocol state machines (proposed):** support incremental protocol parsers
+  through enums + pattern matching or coroutines/generators.
+- **FR-NET-006 Protocol priority (proposed):** prioritize HTTP/1.1 first; allow TLS 1.2/1.3
+  and HTTP/3/QUIC to use FFI/native bindings rather than requiring hand-rolled crypto;
+  deprecated TLS 1.0/1.1 is an isolated legacy note only.
+- **FR-NUM-001 Numeric/scientific track (proposed):** fixed-width integers/floats, complex
+  numbers, arbitrary precision (`BigInt`/`BigDecimal`/rational), operator overloading,
+  multidimensional slicing/indexing, broadcasting, mutable-view vs copy semantics, and
+  SIMD/BLAS/GPU FFI hooks.
+- **FR-NUM-002 Formal verification track (proposed, long-term):** dependent or refinement
+  types (e.g. length-indexed vectors, predicate-constrained integers), a small
+  deterministic proof-checker kernel, and a tactic/elaborator/metaprogramming DSL; this
+  is a later post-core track because it significantly changes the type checker.
+- **FR-GFX-001 Window and surface stack (proposed):** event loop/callback/message bus for
+  keyboard/mouse/touch, resize, DPI scaling, and redraw cycles; surface/swapchain handle
+  contract connecting OS windows to CPU framebuffers or GPU contexts; core graphics math
+  (2D–4D vectors, matrices, quaternions, transforms, viewport/clipping).
+- **FR-GFX-002 Layered drawing primitives (proposed):** a minimal software rasterizer
+  (lines, polygons, blending, bitmap text) for fallback/testing and thin FFI-backed
+  command-buffer/shader abstractions (e.g. Vulkan/Metal/WebGPU/SDL/GLFW).
+- **FR-ECO-001 Text and encoding (proposed):** UTF-8 validation, string slices,
+  formatting, and basic regex/lexer helpers.
+- **FR-ECO-002 Filesystem and process (proposed):** file I/O, cross-OS paths, environment
+  variables, process spawn, and pipes.
+- **FR-ECO-003 Concurrency and sync (proposed):** threads/tasks, structured concurrency,
+  atomics, mutexes, and channels.
+- **FR-ECO-004 Reflection and derive/macros (proposed):** minimal reflection/derive/macros,
+  JSON/binary serialization, debug printing, and a built-in test harness.
+- **FR-ECO-005 Error/result model (proposed):** composable `Result`/error values rather
+  than hidden null or panic.
+
 ## 4. Configuration precedence
 
 The initial proposed precedence, highest first:
@@ -120,27 +178,47 @@ reported rather than silently merged when semantics are ambiguous.
 ### MVP-0: frontend
 Lexer, parser, AST, diagnostics, and syntax tests.
 
+**Status:** met for the initial grammar subset (ADR 0002, ADR 0003).
+
 ### MVP-1: native hello world
 Functions, primitive types, entry point, Cranelift output, linker integration.
+
+**Status:** met for the initial code-generation subset (ADR 0005, ADR 0006); multi-file
+builds use explicit source lists and system C compiler driver linking.
 
 ### MVP-2: multi-file OOP
 Packages, imports, classes, methods, constructors, basic static dispatch.
 
+**Status:** partial — multi-file modules, imports, type visibility, and type checking
+(ADR 0006) exist; class/object/constructor generation and static dispatch are not
+implemented by the backend yet (Phase 4).
+
 ### MVP-3: safe memory core
 Ownership, move, borrow, lifetime checking, deterministic destruction, and negative tests.
+
+**Status:** planned (Phase 5); not implemented.
 
 ### MVP-4: Gresik local builds
 Project config, source discovery, build tasks, lockfile format, local path dependencies.
 
+**Status:** planned (Phase 6); Gresik has not been started.
+
 ### MVP-5: incremental builds
 Definition cache, dependency invalidation, parallel compilation, persistence.
+
+**Status:** planned (Phase 7); not implemented.
 
 ### MVP-6: ecosystem
 Generics, interfaces, ARC/weak references, LSP, standard library, package registry.
 
+**Status:** planned (Phase 8); not implemented. The coverage-first ecosystem primitives
+above are proposed Phase 8 scope and are not mature or audited.
+
 ### MVP-7: self-hosting
 Tegal compiler components are implemented in Tegal and can build a reproducible compiler using
 a previously bootstrapped compiler.
+
+**Status:** planned (Phase 9); not implemented.
 
 ## 7. Risks
 

@@ -113,7 +113,7 @@ fn throughput(bytes: usize, iterations: usize, total: Duration) -> Option<f64> {
 /// are comparable across invocations.
 #[must_use]
 pub fn generate_source(classes: usize) -> String {
-    let mut source = String::from("package bench.generated;\n\nimport bench.samples.Base;\n\n");
+    let mut source = String::from("package bench.generated;\n\n");
     for index in 0..classes {
         let _ = write!(
             source,

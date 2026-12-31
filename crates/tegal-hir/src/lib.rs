@@ -11,9 +11,27 @@ use std::fmt;
 use tegal_ast::{
     AssignmentOperator, BinaryOperator, Literal, PrimitiveType, TypeDeclKind, UnaryOperator,
 };
-use tegal_source::SourceSpan;
+use tegal_source::{FileId, SourceSpan};
 
 pub mod dump;
+
+/// Identifies a source module (one source file) within one [`HirUnit`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ModuleId(u32);
+
+impl ModuleId {
+    /// Creates an ID from its raw index.
+    #[must_use]
+    pub const fn new(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw index.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
 
 /// Identifies a class or interface declaration within one [`HirUnit`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -260,20 +278,37 @@ impl fmt::Display for Type {
     }
 }
 
-/// A lowered compilation unit.
+/// A lowered program: one or more source modules checked together.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HirUnit {
+    /// Source modules in source order.
+    pub modules: Vec<HirModule>,
+    /// Top-level type declarations in source order, across all modules.
+    pub types: Vec<HirType>,
+    /// All functions, methods, and constructors in source order, across all modules.
+    pub functions: Vec<HirFunction>,
+}
+
+/// A source module: one source file and its package and import metadata.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HirModule {
+    /// The module ID.
+    pub id: ModuleId,
+    /// The source file this module was lowered from.
+    pub file: FileId,
     /// The declared package name, if any.
     pub package: Option<String>,
     /// Imported names in source order.
     pub imports: Vec<String>,
-    /// Top-level type declarations in source order.
-    pub types: Vec<HirType>,
-    /// All functions, methods, and constructors in source order.
-    pub functions: Vec<HirFunction>,
 }
 
 impl HirUnit {
+    /// Looks up a module by ID.
+    #[must_use]
+    pub fn module(&self, id: ModuleId) -> Option<&HirModule> {
+        self.modules.get(id.raw() as usize)
+    }
+
     /// Looks up a function by ID.
     #[must_use]
     pub fn function(&self, id: FunctionId) -> Option<&HirFunction> {
@@ -301,12 +336,16 @@ impl HirUnit {
 pub struct HirType {
     /// The declaration ID.
     pub id: TypeDefId,
+    /// The module that declares this type.
+    pub module: ModuleId,
     /// The declared name.
     pub name: String,
     /// Whether this is a class or interface.
     pub kind: TypeDeclKind,
     /// Whether `abstract` was written on the declaration.
     pub is_abstract: bool,
+    /// Whether `public` was written on the declaration.
+    pub is_public: bool,
     /// Declared type parameter names.
     pub type_parameters: Vec<String>,
     /// Resolved `extends` types.

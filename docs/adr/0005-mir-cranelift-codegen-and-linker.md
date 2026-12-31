@@ -34,10 +34,11 @@ rejected with diagnostics rather than compiled incorrectly.
 - `runtime/tegal_runtime.c` is the initial minimal C runtime: C-ABI print helpers
   and `tegal_runtime_init`.
 - `tegalc mir <FILE>...` prints the MIR dump for files that check and lower
-  cleanly. `tegalc build <FILE> [-o <PATH>]` builds one source file through MIR
-  and Cranelift into an executable. The default output is
-  `build/<stem>[.exe]` relative to the current working directory; generated
-  artifacts are written to `build/`, never beside the source file.
+  cleanly. `tegalc build <FILE>... [-o <PATH>]` builds the source files through
+  MIR and Cranelift into an executable (multi-file programs are specified in
+  ADR 0006; the default output is named after the first file). The default
+  output is `build/<stem>[.exe]` relative to the current working directory;
+  generated artifacts are written to `build/`, never beside the source file.
 
 ### Dependencies
 
@@ -136,8 +137,8 @@ rejected with diagnostics rather than compiled incorrectly.
 
 ## Limitations and out of scope
 
-- Single source file per build. Multi-file builds — the Phase 3 exit gate — are
-  not implemented yet.
+- Multi-file builds were out of scope in this ADR and are now specified in
+  ADR 0006 (`docs/adr/0006-multi-file-modules.md`).
 - No code generation for instance methods, fields, constructors, objects,
   arrays, inheritance, interfaces, generics, exceptions, or `String` operations
   beyond printing. Those constructs are rejected with `TGL-E3001`.
@@ -154,6 +155,9 @@ rejected with diagnostics rather than compiled incorrectly.
   executables skip when no driver is available.
 - The `CodegenBackend` trait sketched in `docs/COMPILER_ARCHITECTURE.md` is not
   introduced yet; `emit_object` is the concrete Phase 3 entry point.
+- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, ADR 0007) have no
+  MIR, ABI, runtime, or code-generation support in this backend; they are not
+  implemented.
 
 ## Consequences
 
@@ -170,5 +174,6 @@ rejected with diagnostics rather than compiled incorrectly.
 - The deterministic `\n` newline decision can be revisited when the standard
   library defines a platform newline policy; changing it is a runtime change
   covered by the end-to-end tests.
-- Phase 3 remains partially complete: debug symbols/source mapping and
-  multi-file builds remain open, so the roadmap exit gate is not marked done.
+- Multi-file builds (the Phase 3 exit gate) are implemented in ADR 0006;
+  debug symbols and source mapping remain open, so Phase 3 remains partial on
+  that item.

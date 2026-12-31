@@ -11,23 +11,39 @@ This repository houses the specifications, architectural decisions, engineering 
 
 The repository defines a **design baseline** and an initial Rust workspace: Phase 0
 foundation and Phase 1 frontend are complete, Phase 2 implements name resolution, type
-checking, and typed HIR for an initial typed subset, and Phase 3 provides partial
-single-file native compilation (see `docs/adr/0002-initial-grammar-subset.md`,
+checking, and typed HIR for an initial typed subset, and Phase 3 provides partial native
+compilation for single- and multi-file programs (see
+`docs/adr/0002-initial-grammar-subset.md`,
 `docs/adr/0003-formatter-goldens-and-benchmarks.md`,
-`docs/adr/0004-typed-language-core.md`, and
-`docs/adr/0005-mir-cranelift-codegen-and-linker.md`). `tegalc` lexes, parses, and type
-checks the subset, reports lexical, syntax, and semantic diagnostics through `tegalc check
-<FILE>...`, prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral
-MIR through `tegalc mir <FILE>...`, builds a single-file native executable through `tegalc
-build <FILE> [-o <PATH>]` (Cranelift object emission plus a system C compiler driver
-linking a minimal C runtime), and canonically formats source through `tegalc fmt` (comments
-are not preserved yet). A benchmark harness (`tegal-bench`) and golden parser tests are in
-place. Code generation covers an initial subset only (static methods, primitives, control
-flow, calls, printing); instance members, objects, and arrays are rejected with
-diagnostics. Debug symbols, multi-file builds, ownership checking, memory-safety claims,
-and Gresik are not implemented yet. Tegal self-hosting is a later milestone and must not
-be claimed until the Tegal compiler can build a reproducible compiler release from Tegal
-source.
+`docs/adr/0004-typed-language-core.md`,
+`docs/adr/0005-mir-cranelift-codegen-and-linker.md`, and
+`docs/adr/0006-multi-file-modules.md`). `tegalc` lexes, parses, and type checks the subset,
+reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
+prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
+`tegalc mir <FILE>...`, builds a native executable from one or more source files through
+`tegalc build <FILE>... [-o <PATH>]` (Cranelift object emission plus a system C compiler
+driver linking a minimal C runtime), and canonically formats source through `tegalc fmt`
+(comments are not preserved yet). Source files passed to one command form one program:
+each file is a module with its own package and imports, and cross-module type references
+require a `public` declaration. A benchmark harness (`tegal-bench`) and golden parser
+tests are in place. Code generation covers an initial subset only (static methods,
+primitives, control flow, calls, printing); instance members, objects, and arrays are
+rejected with diagnostics. Debug symbols, ownership checking, memory-safety claims, and
+Gresik are not implemented yet; all Gresik commands and configuration schemas are planned
+interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
+and must not be claimed until the Tegal compiler can build a reproducible compiler release
+from Tegal source.
+
+Roadmap status: Phase 0 is complete, Phases 1–2 are implemented for the initial grammar and
+typed subsets, Phase 3 is implemented for the initial native code-generation subset
+(debug symbols remain open), Phases 4–7 are not started, Phase 8's ecosystem primitives are
+**proposed / planned** coverage-first scope, and Phase 9 self-hosting is not started (see
+`docs/ROADMAP.md`). The proposed ecosystem scope covers memory/layout/allocator foundations,
+packet and networking primitives, windowing and graphics foundations, numeric and
+formal-verification math tracks, and general ecosystem basics (text/UTF-8, filesystem/process,
+concurrency, reflection/derive/macros, and `Result` error handling). None of these proposed
+primitives is implemented, mature, or audited yet; see `docs/LANGUAGE_SPEC.md` §15 and
+`docs/DECISIONS.md`.
 
 ## Identity
 
@@ -51,7 +67,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 
 ## Repository map
 
-- `PRD.md` — top-level product requirements.
+- `PRD.md` — top-level product requirements (summary; detailed FRs in `docs/PRD.md`).
 - `AGENTS.md` — instructions for AI coding agents and contributors.
 - `crates/tegalc/` — compiler executable with `check`, `hir`, `mir`, `build`, `fmt`, `--help`, and `--version`.
 - `crates/tegal-source/` — typed file/module/definition IDs, source spans, and source map.
@@ -67,11 +83,12 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `runtime/tegal_runtime.c` — minimal C runtime for print builtins and runtime initialization.
 - `crates/tegal-fmt/` — canonical formatter baseline (AST-based, drops comments).
 - `crates/tegal-bench/` — deterministic frontend benchmark harness.
-- `docs/adr/` — architecture decision records, including the initial grammar subset.
-- `.github/workflows/ci.yml` — formatting, linting, tests, and a benchmark smoke run.
-- `docs/PRD.md` — detailed product requirements and acceptance criteria.
-- `docs/ROADMAP.md` — phased implementation and bootstrap plan.
-- `docs/LANGUAGE_SPEC.md` — Tegal language specification draft.
+- `docs/adr/` — architecture decision records (accepted decisions and proposed ecosystem scope).
+- `.github/workflows/ci.yml` — formatting, linting, tests, documentation-link check, and a benchmark smoke run.
+- `scripts/check_doc_links.py` — internal Markdown link and repository path checker.
+- `docs/PRD.md` — detailed functional requirements, proposed ecosystem FRs, and release-gate status.
+- `docs/ROADMAP.md` — phased implementation and bootstrap plan (canonical roadmap; no root `ROADMAP.md`).
+- `docs/LANGUAGE_SPEC.md` — Tegal language specification draft, including §15 proposed ecosystem primitives.
 - `docs/GETTING_STARTED.md` — proposed user-facing language guide.
 - `docs/PROJECT_STRUCTURE.md` — source/project layout conventions.
 - `docs/GRESIK.md` — build system and package manager design.
@@ -84,7 +101,8 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 
 ## Development commands (available now)
 
-These commands run the implemented Phase 0–3 workspace:
+These commands run the implemented Phase 0–3 workspace (paths below assume a project with
+the standard layout from `docs/PROJECT_STRUCTURE.md`; no example project is committed):
 
 ```bash
 cargo build --workspace
@@ -98,11 +116,15 @@ cargo run -p tegalc -- fmt --check src/main/tegal/com/example/Main.tgl
 cargo run --release -p tegal-bench -- --classes 20 --iterations 200
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+python3 scripts/check_doc_links.py
 ```
 
 `tegalc build` requires a system C compiler driver (`clang`, `cc`, or `gcc`, or the `CC`
 environment variable) on `PATH`. Without `-o`, the executable is written to
-`build/<stem>[.exe]` in the current working directory.
+`build/<stem of the first file>[.exe]` in the current working directory. Source files
+passed to one command are checked together as one program: each file is a module with its
+own package and imports, for example `tegalc build Main.tgl Math.tgl -o build/Main`
+(ADR 0006).
 
 Regenerate parser golden expectations after an intentional change:
 

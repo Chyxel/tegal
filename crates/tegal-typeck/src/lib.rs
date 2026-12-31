@@ -1,10 +1,12 @@
 //! Name resolution, type checking, and lowering to typed HIR.
 //!
-//! The checker operates on one parsed compilation unit. It resolves types,
-//! fields, methods, local variables, and calls within that unit, checks the
-//! initial typed language subset defined in
-//! `docs/adr/0004-typed-language-core.md`, and produces [`tegal_hir::HirUnit`]
-//! alongside diagnostic errors. No code generation happens here.
+//! The checker operates on one parsed compilation unit with [`check`] or on a
+//! program of several units with [`check_program`]. It resolves types, fields,
+//! methods, local variables, and calls, checks the initial typed language
+//! subset defined in `docs/adr/0004-typed-language-core.md`, and produces
+//! [`tegal_hir::HirUnit`] alongside diagnostic errors. Cross-module resolution
+//! and visibility follow `docs/adr/0006-multi-file-modules.md`. No code
+//! generation happens here.
 //!
 //! Semantic diagnostic codes:
 //!
@@ -25,6 +27,9 @@
 //! - `TGL-E2012`: nullability error.
 //! - `TGL-E2013`: invalid or out-of-range literal.
 //! - `TGL-E2015`: static-context rule violation.
+//! - `TGL-E2016`: unresolved import.
+//! - `TGL-E2017`: duplicate or conflicting import.
+//! - `TGL-E2018`: access to a type that is not public across modules.
 
 use std::collections::HashMap;
 
@@ -37,8 +42,8 @@ use tegal_ast::{
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity};
 use tegal_hir::{
     BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirExpr, HirExprKind, HirField,
-    HirFunction, HirLocal, HirParameter, HirStatement, HirType, HirUnit, LocalId, Type, TypeDefId,
-    TypeKind,
+    HirFunction, HirLocal, HirModule, HirParameter, HirStatement, HirType, HirUnit, LocalId,
+    ModuleId, Type, TypeDefId, TypeKind,
 };
 use tegal_source::SourceSpan;
 
@@ -84,8 +89,18 @@ impl CheckResult {
 /// Resolves names, checks types, and lowers `unit` to typed HIR.
 #[must_use]
 pub fn check(unit: &CompilationUnit) -> CheckResult {
+    check_program(std::slice::from_ref(unit))
+}
+
+/// Resolves names, checks types, and lowers a program of source units to one
+/// typed HIR unit.
+///
+/// Units are checked together so that types can be imported and referenced
+/// across files; see `docs/adr/0006-multi-file-modules.md`.
+#[must_use]
+pub fn check_program(units: &[CompilationUnit]) -> CheckResult {
     let mut checker = Checker::new();
-    checker.run(unit);
+    checker.run(units);
     let mut diagnostics = checker.diagnostics;
     diagnostics.sort_by_key(|diagnostic| {
         diagnostic
@@ -104,17 +119,29 @@ struct Checker {
     hir: HirUnit,
     diagnostics: Vec<Diagnostic>,
     types: Vec<TypeInfo>,
-    type_names: HashMap<String, TypeDefId>,
+    qualified_types: HashMap<String, TypeDefId>,
+    type_ids_by_module: Vec<Vec<TypeDefId>>,
+    type_names_by_module: Vec<HashMap<String, TypeDefId>>,
+    imports_by_module: Vec<HashMap<String, ImportBinding>>,
     next_field: u32,
     next_function: u32,
     next_local: u32,
 }
 
 #[derive(Clone, Debug)]
+struct ImportBinding {
+    type_id: TypeDefId,
+    import_name: String,
+    span: SourceSpan,
+}
+
+#[derive(Clone, Debug)]
 struct TypeInfo {
+    module: ModuleId,
     name: String,
     kind: TypeDeclKind,
     is_abstract: bool,
+    is_public: bool,
     type_params: Vec<String>,
     fields: HashMap<String, FieldId>,
     methods: HashMap<String, FunctionId>,
@@ -207,110 +234,217 @@ impl Checker {
     fn new() -> Self {
         Self {
             hir: HirUnit {
-                package: None,
-                imports: Vec::new(),
+                modules: Vec::new(),
                 types: Vec::new(),
                 functions: Vec::new(),
             },
             diagnostics: Vec::new(),
             types: Vec::new(),
-            type_names: HashMap::new(),
+            qualified_types: HashMap::new(),
+            type_ids_by_module: Vec::new(),
+            type_names_by_module: Vec::new(),
+            imports_by_module: Vec::new(),
             next_field: 0,
             next_function: 0,
             next_local: 0,
         }
     }
 
-    fn run(&mut self, ast: &CompilationUnit) {
-        self.hir.package = ast
-            .package
-            .as_ref()
-            .map(|package| qualified_name(&package.name));
-        self.hir.imports = ast
-            .imports
-            .iter()
-            .map(|import| qualified_name(&import.name))
-            .collect();
-        self.register_types(ast);
-        self.register_members(ast);
-        self.lower_bodies(ast);
+    fn run(&mut self, units: &[CompilationUnit]) {
+        self.register_types(units);
+        self.resolve_imports(units);
+        self.register_members(units);
+        self.lower_bodies(units);
     }
 
     // ------------------------------------------------------------------
     // Pass A: type declarations
     // ------------------------------------------------------------------
 
-    fn register_types(&mut self, ast: &CompilationUnit) {
-        for (index, declaration) in ast.declarations.iter().enumerate() {
-            self.check_annotations(&declaration.annotations);
-            let id = TypeDefId::new(index as u32);
-            if let Some(first) = self.type_names.get(&declaration.name.name).copied() {
-                let first_span = self.type_span(first);
-                self.error_related(
-                    "TGL-E2003",
-                    format!("duplicate type declaration '{}'", declaration.name.name),
-                    declaration.name.span,
-                    "first declared here",
-                    first_span,
-                );
-            } else {
-                self.type_names.insert(declaration.name.name.clone(), id);
-            }
-
-            let type_params: Vec<String> = declaration
-                .type_parameters
+    fn register_types(&mut self, units: &[CompilationUnit]) {
+        for (module_index, ast) in units.iter().enumerate() {
+            let module = ModuleId::new(module_index as u32);
+            let package = ast
+                .package
+                .as_ref()
+                .map(|package| qualified_name(&package.name));
+            let imports = ast
+                .imports
                 .iter()
-                .map(|parameter| parameter.name.name.clone())
+                .map(|import| qualified_name(&import.name))
                 .collect();
-            if let Some(first_param) = declaration.type_parameters.first() {
-                self.error(
-                    "TGL-E2002",
-                    format!(
-                        "generic type declaration '{}' is not supported yet",
-                        declaration.name.name
-                    ),
-                    first_param.span,
-                );
-            }
-            if !declaration.extends.is_empty() || !declaration.implements.is_empty() {
-                let span = declaration
-                    .extends
-                    .first()
-                    .or_else(|| declaration.implements.first())
-                    .map_or(declaration.span, |ty| ty.span);
-                self.error(
-                    "TGL-E2002",
-                    format!(
-                        "inheritance on '{}' is not supported yet",
-                        declaration.name.name
-                    ),
-                    span,
-                );
-            }
+            self.hir.modules.push(HirModule {
+                id: module,
+                file: ast.span.file(),
+                package: package.clone(),
+                imports,
+            });
+            self.type_names_by_module.push(HashMap::new());
+            self.imports_by_module.push(HashMap::new());
+            let mut declaration_ids = Vec::with_capacity(ast.declarations.len());
 
-            let is_abstract = declaration.modifiers.contains(&Modifier::Abstract);
-            self.hir.types.push(HirType {
-                id,
-                name: declaration.name.name.clone(),
-                kind: declaration.kind,
-                is_abstract,
-                type_parameters: type_params.clone(),
-                extends: Vec::new(),
-                implements: Vec::new(),
-                fields: Vec::new(),
-                functions: Vec::new(),
-                span: declaration.span,
-            });
-            self.types.push(TypeInfo {
-                name: declaration.name.name.clone(),
-                kind: declaration.kind,
-                is_abstract,
-                type_params,
-                fields: HashMap::new(),
-                methods: HashMap::new(),
-                constructor: None,
-                members: Vec::new(),
-            });
+            for declaration in &ast.declarations {
+                self.check_annotations(&declaration.annotations);
+                let id = TypeDefId::new(self.hir.types.len() as u32);
+                declaration_ids.push(id);
+                let qualified = match &package {
+                    Some(package) => format!("{package}.{}", declaration.name.name),
+                    None => declaration.name.name.clone(),
+                };
+                if let Some(first) = self.qualified_types.get(&qualified).copied() {
+                    let first_span = self.type_span(first);
+                    self.error_related(
+                        "TGL-E2003",
+                        format!("duplicate type declaration '{}'", declaration.name.name),
+                        declaration.name.span,
+                        "first declared here",
+                        first_span,
+                    );
+                } else {
+                    self.qualified_types.insert(qualified, id);
+                    self.type_names_by_module[module_index]
+                        .insert(declaration.name.name.clone(), id);
+                }
+
+                let type_params: Vec<String> = declaration
+                    .type_parameters
+                    .iter()
+                    .map(|parameter| parameter.name.name.clone())
+                    .collect();
+                if let Some(first_param) = declaration.type_parameters.first() {
+                    self.error(
+                        "TGL-E2002",
+                        format!(
+                            "generic type declaration '{}' is not supported yet",
+                            declaration.name.name
+                        ),
+                        first_param.span,
+                    );
+                }
+                if !declaration.extends.is_empty() || !declaration.implements.is_empty() {
+                    let span = declaration
+                        .extends
+                        .first()
+                        .or_else(|| declaration.implements.first())
+                        .map_or(declaration.span, |ty| ty.span);
+                    self.error(
+                        "TGL-E2002",
+                        format!(
+                            "inheritance on '{}' is not supported yet",
+                            declaration.name.name
+                        ),
+                        span,
+                    );
+                }
+
+                let is_abstract = declaration.modifiers.contains(&Modifier::Abstract);
+                let is_public = declaration.modifiers.contains(&Modifier::Public);
+                self.hir.types.push(HirType {
+                    id,
+                    module,
+                    name: declaration.name.name.clone(),
+                    kind: declaration.kind,
+                    is_abstract,
+                    is_public,
+                    type_parameters: type_params.clone(),
+                    extends: Vec::new(),
+                    implements: Vec::new(),
+                    fields: Vec::new(),
+                    functions: Vec::new(),
+                    span: declaration.span,
+                });
+                self.types.push(TypeInfo {
+                    module,
+                    name: declaration.name.name.clone(),
+                    kind: declaration.kind,
+                    is_abstract,
+                    is_public,
+                    type_params,
+                    fields: HashMap::new(),
+                    methods: HashMap::new(),
+                    constructor: None,
+                    members: Vec::new(),
+                });
+            }
+            self.type_ids_by_module.push(declaration_ids);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Pass A2: imports
+    // ------------------------------------------------------------------
+
+    fn resolve_imports(&mut self, units: &[CompilationUnit]) {
+        for (module_index, ast) in units.iter().enumerate() {
+            let module = ModuleId::new(module_index as u32);
+            for import in &ast.imports {
+                let import_name = qualified_name(&import.name);
+                let Some(type_id) = self.qualified_types.get(&import_name).copied() else {
+                    self.error(
+                        "TGL-E2016",
+                        format!("unresolved import '{import_name}'"),
+                        import.span,
+                    );
+                    continue;
+                };
+                // The import is still bound after reporting so a single bad
+                // import does not cascade into unresolved-type errors at uses.
+                let _ = self.require_accessible_type(module, type_id, import.span);
+                let simple_name = self.hir.types[type_id.raw() as usize].name.clone();
+                if let Some(local_id) = self.type_names_by_module[module_index]
+                    .get(&simple_name)
+                    .copied()
+                {
+                    if local_id == type_id {
+                        continue;
+                    }
+                    let local_span = self.type_span(local_id);
+                    self.error_related(
+                        "TGL-E2017",
+                        format!(
+                            "import '{import_name}' conflicts with type '{simple_name}' declared in this file"
+                        ),
+                        import.span,
+                        "declared here",
+                        local_span,
+                    );
+                    continue;
+                }
+                if let Some(existing) = self.imports_by_module[module_index]
+                    .get(&simple_name)
+                    .cloned()
+                {
+                    if existing.type_id == type_id {
+                        self.error_related(
+                            "TGL-E2017",
+                            format!("duplicate import '{import_name}'"),
+                            import.span,
+                            "first imported here",
+                            existing.span,
+                        );
+                    } else {
+                        self.error_related(
+                            "TGL-E2017",
+                            format!(
+                                "import '{import_name}' conflicts with import '{}' for type name '{simple_name}'",
+                                existing.import_name
+                            ),
+                            import.span,
+                            "first imported here",
+                            existing.span,
+                        );
+                    }
+                    continue;
+                }
+                self.imports_by_module[module_index].insert(
+                    simple_name,
+                    ImportBinding {
+                        type_id,
+                        import_name,
+                        span: import.span,
+                    },
+                );
+            }
         }
     }
 
@@ -318,61 +452,64 @@ impl Checker {
     // Pass B: member signatures
     // ------------------------------------------------------------------
 
-    fn register_members(&mut self, ast: &CompilationUnit) {
-        for (type_index, declaration) in ast.declarations.iter().enumerate() {
-            let owner = TypeDefId::new(type_index as u32);
-            let owner_name = declaration.name.name.clone();
-            let kind = declaration.kind;
-            let type_params = self.types[type_index].type_params.clone();
-            let mut slots = Vec::with_capacity(declaration.members.len());
-            let mut saw_abstract_method = false;
+    fn register_members(&mut self, units: &[CompilationUnit]) {
+        for (module_index, ast) in units.iter().enumerate() {
+            for (declaration_index, declaration) in ast.declarations.iter().enumerate() {
+                let owner = self.type_ids_by_module[module_index][declaration_index];
+                let type_index = owner.raw() as usize;
+                let owner_name = declaration.name.name.clone();
+                let kind = declaration.kind;
+                let type_params = self.types[type_index].type_params.clone();
+                let mut slots = Vec::with_capacity(declaration.members.len());
+                let mut saw_abstract_method = false;
 
-            for member in &declaration.members {
-                match member {
-                    Member::Field(field) => {
-                        self.check_annotations(&field.annotations);
-                        let slot = self.register_field(
-                            type_index,
-                            owner,
-                            &owner_name,
-                            field,
-                            &type_params,
-                        );
-                        slots.push(MemberSlot::Field(slot));
-                    }
-                    Member::Constructor(constructor) => {
-                        self.check_annotations(&constructor.annotations);
-                        let id = self.register_constructor(
-                            type_index,
-                            owner,
-                            &owner_name,
-                            kind,
-                            constructor,
-                            &type_params,
-                        );
-                        slots.push(MemberSlot::Function(id));
-                    }
-                    Member::Method(method) => {
-                        self.check_annotations(&method.annotations);
-                        let (id, is_abstract) =
-                            self.register_method(type_index, owner, kind, method, &type_params);
-                        if is_abstract && kind == TypeDeclKind::Class {
-                            saw_abstract_method = true;
+                for member in &declaration.members {
+                    match member {
+                        Member::Field(field) => {
+                            self.check_annotations(&field.annotations);
+                            let slot = self.register_field(
+                                type_index,
+                                owner,
+                                &owner_name,
+                                field,
+                                &type_params,
+                            );
+                            slots.push(MemberSlot::Field(slot));
                         }
-                        slots.push(MemberSlot::Function(id));
+                        Member::Constructor(constructor) => {
+                            self.check_annotations(&constructor.annotations);
+                            let id = self.register_constructor(
+                                type_index,
+                                owner,
+                                &owner_name,
+                                kind,
+                                constructor,
+                                &type_params,
+                            );
+                            slots.push(MemberSlot::Function(id));
+                        }
+                        Member::Method(method) => {
+                            self.check_annotations(&method.annotations);
+                            let (id, is_abstract) =
+                                self.register_method(type_index, owner, kind, method, &type_params);
+                            if is_abstract && kind == TypeDeclKind::Class {
+                                saw_abstract_method = true;
+                            }
+                            slots.push(MemberSlot::Function(id));
+                        }
                     }
                 }
-            }
 
-            self.types[type_index].members = slots;
-            if saw_abstract_method && !self.types[type_index].is_abstract {
-                self.error(
-                    "TGL-E2004",
-                    format!(
-                        "class '{owner_name}' declares abstract methods and must be declared abstract"
-                    ),
-                    declaration.name.span,
-                );
+                self.types[type_index].members = slots;
+                if saw_abstract_method && !self.types[type_index].is_abstract {
+                    self.error(
+                        "TGL-E2004",
+                        format!(
+                            "class '{owner_name}' declares abstract methods and must be declared abstract"
+                        ),
+                        declaration.name.span,
+                    );
+                }
             }
         }
     }
@@ -388,7 +525,8 @@ impl Checker {
         let field_id = FieldId::new(self.next_field);
         self.next_field += 1;
 
-        let mut ty = self.resolve_type(&field.ty, type_params);
+        let module = self.types[type_index].module;
+        let mut ty = self.resolve_type(module, &field.ty, type_params);
         if is_void_type(&ty) {
             self.error(
                 "TGL-E2005",
@@ -488,7 +626,8 @@ impl Checker {
             );
         }
 
-        let parameters = self.register_parameters(&constructor.parameters, type_params);
+        let module = self.types[type_index].module;
+        let parameters = self.register_parameters(module, &constructor.parameters, type_params);
         if let Some(first) = self.types[type_index].constructor {
             let first_span = self
                 .hir
@@ -564,8 +703,9 @@ impl Checker {
             );
         }
 
-        let return_type = self.resolve_type(&method.return_type, type_params);
-        let parameters = self.register_parameters(&method.parameters, type_params);
+        let module = self.types[type_index].module;
+        let return_type = self.resolve_type(module, &method.return_type, type_params);
+        let parameters = self.register_parameters(module, &method.parameters, type_params);
 
         if let Some(existing) = self.types[type_index]
             .methods
@@ -610,13 +750,14 @@ impl Checker {
 
     fn register_parameters(
         &mut self,
+        module: ModuleId,
         parameters: &[Parameter],
         type_params: &[String],
     ) -> Vec<HirParameter> {
         let mut seen: HashMap<String, SourceSpan> = HashMap::new();
         let mut lowered = Vec::with_capacity(parameters.len());
         for parameter in parameters {
-            let mut ty = self.resolve_type(&parameter.ty, type_params);
+            let mut ty = self.resolve_type(module, &parameter.ty, type_params);
             if is_void_type(&ty) {
                 self.error(
                     "TGL-E2005",
@@ -650,44 +791,50 @@ impl Checker {
     // Pass C: field initializers and function bodies
     // ------------------------------------------------------------------
 
-    fn lower_bodies(&mut self, ast: &CompilationUnit) {
-        for (type_index, declaration) in ast.declarations.iter().enumerate() {
-            let owner = TypeDefId::new(type_index as u32);
-            let owner_name = self.types[type_index].name.clone();
-            let type_params = self.types[type_index].type_params.clone();
-            let slots = self.types[type_index].members.clone();
+    fn lower_bodies(&mut self, units: &[CompilationUnit]) {
+        for (module_index, ast) in units.iter().enumerate() {
+            for (declaration_index, declaration) in ast.declarations.iter().enumerate() {
+                let owner = self.type_ids_by_module[module_index][declaration_index];
+                let type_index = owner.raw() as usize;
+                let owner_name = self.types[type_index].name.clone();
+                let type_params = self.types[type_index].type_params.clone();
+                let slots = self.types[type_index].members.clone();
 
-            for (member, slot) in declaration.members.iter().zip(slots) {
-                match (member, slot) {
-                    (Member::Field(field_ast), MemberSlot::Field(field_id)) => {
-                        self.lower_field_initializer(
-                            type_index,
-                            owner,
-                            &owner_name,
-                            &type_params,
-                            field_ast,
-                            field_id,
-                        );
+                for (member, slot) in declaration.members.iter().zip(slots) {
+                    match (member, slot) {
+                        (Member::Field(field_ast), MemberSlot::Field(field_id)) => {
+                            self.lower_field_initializer(
+                                type_index,
+                                owner,
+                                &owner_name,
+                                &type_params,
+                                field_ast,
+                                field_id,
+                            );
+                        }
+                        (
+                            Member::Constructor(constructor_ast),
+                            MemberSlot::Function(function_id),
+                        ) => {
+                            self.lower_constructor_body(
+                                owner,
+                                &owner_name,
+                                &type_params,
+                                constructor_ast,
+                                function_id,
+                            );
+                        }
+                        (Member::Method(method_ast), MemberSlot::Function(function_id)) => {
+                            self.lower_method_body(
+                                owner,
+                                &owner_name,
+                                &type_params,
+                                method_ast,
+                                function_id,
+                            );
+                        }
+                        _ => {}
                     }
-                    (Member::Constructor(constructor_ast), MemberSlot::Function(function_id)) => {
-                        self.lower_constructor_body(
-                            owner,
-                            &owner_name,
-                            &type_params,
-                            constructor_ast,
-                            function_id,
-                        );
-                    }
-                    (Member::Method(method_ast), MemberSlot::Function(function_id)) => {
-                        self.lower_method_body(
-                            owner,
-                            &owner_name,
-                            &type_params,
-                            method_ast,
-                            function_id,
-                        );
-                    }
-                    _ => {}
                 }
             }
         }
@@ -823,7 +970,7 @@ impl Checker {
     // Type resolution
     // ------------------------------------------------------------------
 
-    fn resolve_type(&mut self, ty: &TypeRef, type_params: &[String]) -> Type {
+    fn resolve_type(&mut self, module: ModuleId, ty: &TypeRef, type_params: &[String]) -> Type {
         match &ty.kind {
             TypeRefKind::Primitive(primitive) => {
                 if ty.nullable {
@@ -860,14 +1007,27 @@ impl Checker {
                     );
                 }
                 if named.name.segments.len() != 1 {
-                    self.error(
-                        "TGL-E2001",
-                        format!(
-                            "unresolved type '{name_text}'; qualified and imported type resolution is not implemented yet"
-                        ),
-                        named.name.span,
-                    );
-                    return Type::error();
+                    let Some(id) = self.qualified_types.get(&name_text).copied() else {
+                        self.error(
+                            "TGL-E2001",
+                            format!("unresolved type '{name_text}'"),
+                            named.name.span,
+                        );
+                        return Type::error();
+                    };
+                    if !self.require_accessible_type(module, id, named.name.span) {
+                        return Type::error();
+                    }
+                    let name = self.hir.types[id.raw() as usize].name.clone();
+                    return Type {
+                        kind: TypeKind::Named {
+                            definition: Some(id),
+                            name,
+                            arguments: Vec::new(),
+                        },
+                        nullable: ty.nullable,
+                        array_dimensions: ty.array_dimensions,
+                    };
                 }
                 let name = named
                     .name
@@ -877,7 +1037,12 @@ impl Checker {
                 if type_params.contains(&name) {
                     return Type::error();
                 }
-                let definition = if let Some(id) = self.type_names.get(&name).copied() {
+                let definition = if let Some(id) = self.lookup_type_name(module, &name) {
+                    if !self.is_imported_binding(module, &name, id)
+                        && !self.require_accessible_type(module, id, named.name.span)
+                    {
+                        return Type::error();
+                    }
                     Some(id)
                 } else if name == "String" {
                     None
@@ -900,6 +1065,65 @@ impl Checker {
                 }
             }
         }
+    }
+
+    fn lookup_type_name(&self, module: ModuleId, name: &str) -> Option<TypeDefId> {
+        let index = module.raw() as usize;
+        if let Some(id) = self
+            .type_names_by_module
+            .get(index)
+            .and_then(|names| names.get(name))
+        {
+            return Some(*id);
+        }
+        if let Some(binding) = self
+            .imports_by_module
+            .get(index)
+            .and_then(|imports| imports.get(name))
+        {
+            return Some(binding.type_id);
+        }
+        let qualified = match self.hir.modules.get(index).and_then(|m| m.package.as_ref()) {
+            Some(package) => format!("{package}.{name}"),
+            None => name.to_owned(),
+        };
+        self.qualified_types.get(&qualified).copied()
+    }
+
+    fn is_imported_binding(&self, module: ModuleId, name: &str, type_id: TypeDefId) -> bool {
+        self.imports_by_module
+            .get(module.raw() as usize)
+            .and_then(|imports| imports.get(name))
+            .is_some_and(|binding| binding.type_id == type_id)
+    }
+
+    /// Reports `TGL-E2018` and returns `false` when `type_id` is declared in
+    /// another module and is not `public`.
+    fn require_accessible_type(
+        &mut self,
+        module: ModuleId,
+        type_id: TypeDefId,
+        span: SourceSpan,
+    ) -> bool {
+        let (owner_module, is_public, name) = {
+            let info = &self.types[type_id.raw() as usize];
+            (info.module, info.is_public, info.name.clone())
+        };
+        if owner_module == module || is_public {
+            return true;
+        }
+        self.error(
+            "TGL-E2018",
+            format!("type '{name}' is not public and cannot be referenced from another module"),
+            span,
+        );
+        false
+    }
+
+    fn module_of(&self, owner: TypeDefId) -> ModuleId {
+        self.types
+            .get(owner.raw() as usize)
+            .map_or(ModuleId::new(0), |info| info.module)
     }
 
     // ------------------------------------------------------------------
@@ -1012,7 +1236,8 @@ impl Checker {
         let has_explicit_type = local.ty.is_some();
         let ty = match &local.ty {
             Some(type_ref) => {
-                let mut resolved = self.resolve_type(type_ref, &ctx.type_params);
+                let module = self.module_of(ctx.owner);
+                let mut resolved = self.resolve_type(module, type_ref, &ctx.type_params);
                 if is_void_type(&resolved) {
                     self.error(
                         "TGL-E2005",
@@ -1660,7 +1885,8 @@ impl Checker {
         ty_ref: &TypeRef,
         arguments: &[Expression],
     ) -> HirExpr {
-        let ty = self.resolve_type(ty_ref, &ctx.type_params);
+        let module = self.module_of(ctx.owner);
+        let ty = self.resolve_type(module, ty_ref, &ctx.type_params);
         if ty.is_error() {
             let _ = self.check_call_arguments(ctx, arguments, None, expression.span);
             return HirExpr::error(expression.span);
@@ -2326,7 +2552,10 @@ impl Checker {
         {
             return ResolvedName::Field(field_id);
         }
-        if self.type_names.contains_key(name) {
+        if self
+            .lookup_type_name(self.module_of(ctx.owner), name)
+            .is_some()
+        {
             return ResolvedName::Type;
         }
         ResolvedName::Unresolved
@@ -2341,7 +2570,7 @@ impl Checker {
         None
     }
 
-    fn type_receiver(&self, ctx: &FnContext, expression: &Expression) -> Option<TypeDefId> {
+    fn type_receiver(&mut self, ctx: &FnContext, expression: &Expression) -> Option<TypeDefId> {
         let ExpressionKind::Identifier(ident) = &expression.kind else {
             return None;
         };
@@ -2354,7 +2583,14 @@ impl Checker {
         {
             return None;
         }
-        self.type_names.get(&ident.name).copied()
+        let module = self.module_of(ctx.owner);
+        let type_id = self.lookup_type_name(module, &ident.name)?;
+        if !self.is_imported_binding(module, &ident.name, type_id) {
+            // Report the visibility error but keep resolving so the caller does
+            // not emit a misleading "type used as a value" follow-up error.
+            let _ = self.require_accessible_type(module, type_id, expression.span);
+        }
+        Some(type_id)
     }
 
     fn field_info(&self, id: FieldId) -> Option<FieldInfo> {

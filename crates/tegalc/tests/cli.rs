@@ -50,7 +50,7 @@ fn help_lists_the_check_command() {
     assert!(stdout.contains("check <FILE>..."));
     assert!(stdout.contains("hir <FILE>..."));
     assert!(stdout.contains("mir <FILE>..."));
-    assert!(stdout.contains("build <FILE>"));
+    assert!(stdout.contains("build <FILE>..."));
     assert!(stdout.contains("fmt [--check | --write] <FILE>..."));
 }
 
@@ -600,4 +600,121 @@ fn build_without_source_reports_usage() {
             .unwrap()
             .contains("'build' requires a source file")
     );
+}
+
+const MATH_SOURCE: &str = "package app;\n\npublic class Math {\n    public static int add(int left, int right) {\n        return left + right;\n    }\n}\n";
+const MULTI_FILE_MAIN: &str = "package app;\n\nimport app.Math;\n\npublic class Main {\n    public static void main(String[] args) {\n        int sum = Math.add(20, 22);\n        System.out.println(sum);\n    }\n}\n";
+
+#[test]
+fn check_hir_and_mir_resolve_imports_across_files() {
+    let dir = temp_dir("multi-check");
+    let math = dir.join("Math.tgl");
+    let main = dir.join("Main.tgl");
+    std::fs::write(&math, MATH_SOURCE).unwrap();
+    std::fs::write(&main, MULTI_FILE_MAIN).unwrap();
+
+    let success = tegalc()
+        .arg("check")
+        .arg(&main)
+        .arg(&math)
+        .output()
+        .unwrap();
+    assert!(
+        success.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&success.stderr)
+    );
+
+    let single = tegalc().arg("check").arg(&main).output().unwrap();
+    assert_eq!(single.status.code(), Some(1));
+    let stderr = String::from_utf8(single.stderr).unwrap();
+    assert!(stderr.contains("TGL-E2016"), "stderr: {stderr}");
+    assert!(stderr.contains("app.Math"), "stderr: {stderr}");
+
+    let hir = tegalc().arg("hir").arg(&math).arg(&main).output().unwrap();
+    assert!(
+        hir.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&hir.stderr)
+    );
+    let dump = String::from_utf8(hir.stdout).unwrap();
+    assert!(dump.contains("module #0 package app\n"));
+    assert!(dump.contains("module #1 package app\n"));
+    assert!(dump.contains("  import app.Math\n"));
+    assert!(dump.contains("class Math #0 public\n"));
+    assert!(dump.contains("class Main #1 public\n"));
+
+    let mir = tegalc().arg("mir").arg(&math).arg(&main).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        mir.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&mir.stderr)
+    );
+    let dump = String::from_utf8(mir.stdout).unwrap();
+    assert!(dump.contains("function #0 tegal_fn_0 Math.add"), "{dump}");
+    assert!(dump.contains("Main.main"), "{dump}");
+    assert!(dump.contains("<entry wrapper>"), "{dump}");
+}
+
+#[test]
+fn check_reports_non_public_types_across_files() {
+    let dir = temp_dir("multi-visibility");
+    let hidden = dir.join("Hidden.tgl");
+    let main = dir.join("Main.tgl");
+    std::fs::write(
+        &hidden,
+        "package app;\n\nclass Hidden {\n    static int secret() {\n        return 7;\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "package app;\n\nclass Main {\n    int run() {\n        return Hidden.secret();\n    }\n}\n",
+    )
+    .unwrap();
+
+    let output = tegalc()
+        .arg("check")
+        .arg(&hidden)
+        .arg(&main)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("TGL-E2018"), "stderr: {stderr}");
+    assert!(stderr.contains("Hidden"), "stderr: {stderr}");
+}
+
+#[test]
+fn build_compiles_and_runs_a_multi_file_program() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-multi");
+    let math = dir.join("Math.tgl");
+    let main = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("multi"));
+    std::fs::write(&math, MATH_SOURCE).unwrap();
+    std::fs::write(&main, MULTI_FILE_MAIN).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&main)
+        .arg(&math)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
 }

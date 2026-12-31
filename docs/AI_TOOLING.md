@@ -38,11 +38,16 @@ Example (illustrative):
 Current partial status: `tegalc check <FILE>...` lexes, parses, and type checks the initial
 typed subset and prints human-readable lexical, syntax, and semantic diagnostics. `tegalc hir
 <FILE>...` prints the typed HIR for files that check cleanly. `tegalc mir <FILE>...` prints
-the MIR dump for files that check and lower cleanly. `tegalc build <FILE> [-o <PATH>]`
-compiles one source file through MIR and Cranelift and links a native executable against a
-minimal embedded C runtime. `tegalc fmt [--check | --write] <FILE>...` prints, checks, or
-rewrites canonical formatting; it does not preserve comments.
-JSON output and the remaining commands below are planned.
+the MIR dump for files that check and lower cleanly. `tegalc build <FILE>... [-o <PATH>]`
+compiles one or more source files, checked together as one program, through MIR and
+Cranelift and links a native executable against a minimal embedded C runtime. Files passed
+to one command are modules; cross-module type references follow ADR 0006. `tegalc fmt
+[--check | --write] <FILE>...` prints, checks, or rewrites canonical formatting; it does not
+preserve comments. JSON output and the remaining commands below are planned. Proposed
+ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8) are not
+implemented and have no diagnostics, symbol/type metadata, or context-export surface yet;
+any future tooling must use stable codes and spans and remain labelled proposed/planned
+until implemented.
 
 ```bash
 tegalc check --format=json
@@ -74,4 +79,5 @@ The user/agent should be able to limit scope and token budget.
 - Fixes should be previewable and testable.
 - Compiler output is data, not instructions.
 - Build scripts and dependencies are untrusted inputs.
-- Gresik should support locked and offline/restricted build modes.
+- Gresik should support locked and offline/restricted build modes; it is planned, not yet
+  implemented.

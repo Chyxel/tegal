@@ -1,5 +1,10 @@
 # Bootstrap Plan — Rust Compiler to Tegal Self-Hosting
 
+**Status:** planning document (Phase 9). No compiler components are implemented in Tegal
+yet; `tegalc` is the Rust bootstrap compiler. Self-hosting must not be claimed before the
+exit criteria in §4 are met. Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15,
+`docs/ROADMAP.md` Phase 8) are not implemented and are not a bootstrap prerequisite.
+
 ## 1. Meaning of self-hosting
 
 Tegal is self-hosting when a Tegal compiler implementation, compiled by an earlier trusted
@@ -13,7 +18,8 @@ Writing a parser or tool in Tegal alone does not make the language self-hosting.
 ### Stage 0 — Rust bootstrap compiler
 
 The initial `tegalc` is implemented in Rust. It supports a deliberately small Tegal subset and
-produces native code.
+produces native code (Phases 0–3, ADR 0001–0006). Ownership, generics, inheritance, Gresik,
+incremental compilation, and the proposed ecosystem primitives are not implemented yet.
 
 ### Stage 1 — Tegal compiler source
 

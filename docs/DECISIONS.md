@@ -52,6 +52,23 @@ validated by implementation and tests.
 8. **The Phase 3 runtime boundary is not memory safety.** The initial code-generation subset
    links a minimal C runtime and supports no heap allocation; it is not verified no-heap and
    does not justify memory-safety claims until Phase 5.
+9. **Multi-file builds use explicit source lists, not source paths.** Each source file passed
+   to a `tegalc` command is a module; type identity is `<package>.<Name>`, imports are
+   single-type, and non-public top-level types cannot be referenced across modules
+   (`docs/adr/0006-multi-file-modules.md`). Source-set and dependency discovery from project
+   layout belongs to Gresik.
+10. **Proposed ecosystem primitives are coverage-first and unimplemented.** The Phase 8
+   primitives recorded in `docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`, and proposed ADR
+   0007 (layout/allocators, packet/networking, window/graphics, numeric and formal-proof
+   math, general ecosystem basics) are **proposed / planned**, not implemented, mature, or
+   audited. They preserve the no-GC, no-implicit-reference-counting, explicit-`unsafe`/C-ABI
+   boundary, and `@NoHeap` rules and must stay labelled proposed/planned in every document.
+11. **Explicit ARC needs an ADR before implementation.** `docs/LANGUAGE_SPEC.md` §11 and
+   `docs/PRD.md` FR-MEM-004 describe explicit `shared`/`weak` ARC as a design target, while
+   `AGENTS.md` rule 6 forbids implicit or hot-path reference-counting overhead. These are
+   not yet reconciled by an accepted ADR: no runtime ARC/refcounting implementation is
+   authorized, and any future exception requires an explicit ADR that keeps refcounting off
+   hot paths (still subject to Phase 5 safety verification).
 
 ## Open decisions
 
@@ -61,7 +78,8 @@ validated by implementation and tests.
 - Destructor protocol and panic behavior.
 - Nullability representation and flow narrowing.
 - Generic constraints, variance, and specialization.
-- Exception/result model.
+- Exception/result model, including proposed composable `Result`/error values rather than
+  hidden null/panic (not implemented).
 - Thread-safe versus local ARC types.
 - Async state allocation model.
 - YAML schema and configuration precedence finalization.
@@ -80,6 +98,40 @@ validated by implementation and tests.
 - Debug information and source-mapping format for native builds.
 - Platform newline policy and standard library print formatting (the Phase 3 runtime
   currently writes `\n` deterministically on every platform and uses C `%g` for floats).
-- Multi-file linking and module resolution policy (Phase 3 builds a single source file).
+- Import path resolution from project layout and package roots (Gresik source sets; the
+  compiler currently resolves imports against the source files listed on the command line).
+- Member-level visibility enforcement (`public`/`private`/`protected` on methods and fields)
+  and re-exports; top-level `public` types are enforced across modules.
 - Runtime allocation/ownership interface and how the C runtime boundary evolves once
   ownership and ARC exist.
+- Explicit ARC/weak runtime design and hot-path refcount budget (see clarification 11).
+
+### Open decisions for proposed ecosystem primitives (Phase 8)
+
+All topics below are **proposed / planned**; none is implemented or audited.
+
+- Struct layout controls (`packed`/C-compatible layout), alignment rules, and `ptr + len`
+  slice/view syntax and safety rules.
+- Pluggable allocator interfaces (arena/bump, pool, global) and how `@NoHeap` verification
+  treats allocator calls.
+- Endianness and bit-level view syntax plus safe bitfield/masking rules.
+- Zero-copy buffer model: ring buffers, scatter-gather/vectored I/O, and async-safe slices.
+- Evented I/O abstraction across `epoll`/`kqueue`/`IOCP`/`io_uring`, and raw socket/`pcap`/
+  TUN-TAP boundary policy.
+- Monotonic clock, deadlines/timeouts, bounded channels, backpressure, and cancellation APIs.
+- Enum + pattern matching versus coroutines/generators for incremental protocol state
+  machines.
+- Protocol and TLS policy: HTTP/1.1 first; TLS 1.2/1.3 and HTTP/3/QUIC may use FFI/native
+  bindings rather than hand-rolled crypto; deprecated TLS 1.0/1.1 is legacy-note only.
+- Numeric/scientific track semantics: complex numbers, arbitrary precision (`BigInt`,
+  `BigDecimal`, rational), operator overloading, multidimensional slicing/indexing,
+  broadcasting, mutable-view vs copy, and SIMD/BLAS/GPU FFI hooks.
+- Formal verification/proof track scope (dependent or refinement types, small deterministic
+  proof-checker kernel, tactic/elaborator/metaprogramming DSL) and its impact on the type
+  checker; long-term post-core track.
+- Window event loop/message bus, surface/swapchain handle contract, core graphics math, and
+  layered rasterizer versus FFI-backed graphics (Vulkan/Metal/WebGPU/SDL/GLFW).
+- Text/UTF-8 validation, string slices, formatting, regex/lexer helpers, filesystem/process
+  APIs, concurrency/tasks/structured concurrency, and minimal reflection/derive/macros.
+- Standard-library packaging and ownership per ecosystem track (bundled stdlib versus
+  Gresik packages).

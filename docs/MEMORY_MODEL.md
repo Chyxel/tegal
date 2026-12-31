@@ -64,6 +64,10 @@ strong cycles can leak and must be broken using weak references or explicit desi
 The language must distinguish thread-safe shared ownership from non-thread-safe local shared
 ownership. Atomic reference counts have different costs and semantics.
 
+Status: explicit `shared`/`weak` ARC is a design target and is not implemented. `AGENTS.md`
+rule 6 forbids implicit or hot-path reference-counting overhead, so any concrete ARC runtime
+requires an explicit ADR; the hot-path budget remains open in `docs/DECISIONS.md`.
+
 ## 7. Destruction and failure
 
 Specify drop order for fields and locals, partial initialization cleanup, destructor restrictions,
@@ -94,3 +98,47 @@ Must accept:
 - Valid inline aggregate storage.
 - Valid static immutable data.
 - Explicit shared ownership with weak-cycle breaking.
+
+### Proposed additions for ecosystem primitives (not implemented)
+
+Must reject once the corresponding proposed features exist:
+- Borrowed view/span or `ptr + len` slice outliving its backing storage or escaping across an
+  unsafe boundary without a documented contract.
+- Access violating declared alignment or packed/C-compatible layout rules.
+- Any allocating call (including through a pluggable allocator) in a verified no-heap
+  function.
+- Unsafe FFI call outside an explicit `unsafe` boundary.
+
+## 10. Layout and representation foundations (proposed)
+
+Status: **proposed / planned** — not implemented, not audited. Exact syntax and attributes are
+open decisions in `docs/DECISIONS.md` and are not in the frozen grammar of ADR 0002.
+
+- Explicit layout control: `packed` or C-compatible struct layout, alignment, and explicit
+  field/object representation where it affects FFI, serialization, or code generation.
+- `ptr + len` slices and non-allocating views/spans over existing storage. Safe views carry
+  lifetime/region bounds, cannot outlive their backing storage, and do not silently allocate.
+- Layout directives are part of the ABI and must be documented when crossing an FFI boundary.
+
+## 11. Pluggable allocators (proposed)
+
+Status: **proposed / planned** — not implemented, not audited.
+
+- Allocator interfaces: arena/bump allocators for frame and packet workloads, pool
+  allocators, and a global allocator.
+- Allocator use is explicit and visible to `@NoHeap` verification. A verified no-heap
+  function cannot call an operation that may allocate through an allocator; using
+  stack/inline/static storage through a non-allocating view can remain no-heap.
+- No hidden allocation and no implicit reference counting (`AGENTS.md` rules 5–6). Arena and
+  pool reclamation must be deterministic and documented; allocator/OS boundaries stay inside
+  `unsafe`.
+
+## 12. Unsafe and C ABI FFI boundary (proposed)
+
+Status: **proposed / planned** — not implemented, not audited.
+
+- Explicit `unsafe` blocks and C ABI annotations delimit OS and hardware interop.
+- Data crossing the boundary uses documented C-compatible layout and ABI; pointer validity,
+  alignment, ownership, and error conventions are documented by the safe wrapper.
+- Raw socket/`pcap`/TUN-TAP access, graphics command buffers, and GPU/OS bindings use this
+  boundary rather than weakening safe code.

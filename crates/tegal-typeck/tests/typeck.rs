@@ -2,10 +2,12 @@
 
 use tegal_ast::PrimitiveType;
 use tegal_diagnostics::Diagnostic;
-use tegal_hir::{BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, Type, TypeKind};
+use tegal_hir::{
+    BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, ModuleId, Type, TypeKind,
+};
 use tegal_parser::parse;
 use tegal_source::FileId;
-use tegal_typeck::check;
+use tegal_typeck::{check, check_program};
 
 fn check_source(source: &str) -> (HirUnit, Vec<Diagnostic>) {
     let (ast, parse_diagnostics) = parse(FileId::new(0), source).into_parts();
@@ -76,7 +78,8 @@ public class Main {
 "#,
     );
 
-    assert_eq!(unit.package.as_deref(), Some("com.example"));
+    assert_eq!(unit.modules.len(), 1);
+    assert_eq!(unit.modules[0].package.as_deref(), Some("com.example"));
     assert_eq!(unit.types.len(), 1);
     assert_eq!(unit.types[0].name, "Main");
 
@@ -1154,6 +1157,43 @@ fn error_codes_for(diagnostics: &[Diagnostic]) -> Vec<String> {
     diagnostic_codes(diagnostics)
 }
 
+fn check_program_sources(sources: &[&str]) -> (HirUnit, Vec<Diagnostic>) {
+    let mut units = Vec::with_capacity(sources.len());
+    let mut parse_diagnostics = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let (ast, diagnostics) = parse(FileId::new(index as u32), source).into_parts();
+        parse_diagnostics.extend(diagnostics);
+        units.push(ast);
+    }
+    assert!(
+        parse_diagnostics.is_empty(),
+        "unexpected parse diagnostics: {:?}",
+        parse_diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+    check_program(&units).into_parts()
+}
+
+fn program_error_codes(sources: &[&str]) -> Vec<String> {
+    let (_, diagnostics) = check_program_sources(sources);
+    diagnostic_codes(&diagnostics)
+}
+
+fn check_program_ok(sources: &[&str]) -> HirUnit {
+    let (unit, diagnostics) = check_program_sources(sources);
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected semantic diagnostics: {:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+    unit
+}
+
 #[test]
 fn hir_dump_is_deterministic_and_contains_resolved_types() {
     let source = r#"package app;
@@ -1211,4 +1251,302 @@ fn type_display_formats_nullable_arrays_and_named_types() {
         Type::external("String").kind,
         TypeKind::Named { .. }
     ));
+}
+
+#[test]
+fn cross_module_imports_resolve_types_and_static_calls() {
+    const MATH: &str = r#"package app;
+
+public class Math {
+    public static int add(int left, int right) {
+        return left + right;
+    }
+}
+"#;
+    const MAIN: &str = r#"package app;
+
+import app.Math;
+
+public class Main {
+    public static void main(String[] args) {
+        int sum = Math.add(1, 2);
+        System.out.println(sum);
+    }
+}
+"#;
+    let unit = check_program_ok(&[MATH, MAIN]);
+
+    assert_eq!(unit.modules.len(), 2);
+    assert_eq!(unit.modules[0].package.as_deref(), Some("app"));
+    assert!(unit.modules[0].imports.is_empty());
+    assert_eq!(unit.modules[1].package.as_deref(), Some("app"));
+    assert_eq!(unit.modules[1].imports, vec!["app.Math".to_owned()]);
+    assert_eq!(unit.types.len(), 2);
+    assert_eq!(unit.types[0].module, ModuleId::new(0));
+    assert_eq!(unit.types[1].module, ModuleId::new(1));
+    assert!(unit.types[0].is_public);
+    assert!(unit.types[1].is_public);
+
+    let main = method(&unit, 1, "main");
+    let body = main.body.as_ref().expect("main body");
+    let HirStatement::Local { initializer, .. } = &body.statements[0] else {
+        panic!("expected local");
+    };
+    let initializer = initializer.as_ref().expect("initializer");
+    let HirExprKind::Call { target, .. } = &initializer.kind else {
+        panic!("expected call");
+    };
+    let CallTarget::Function(callee_id) = target else {
+        panic!("expected function call");
+    };
+    let callee = unit.function(*callee_id).expect("callee");
+    assert_eq!(callee.name, "add");
+    assert_eq!(callee.owner, unit.types[0].id);
+
+    let dumped = tegal_hir::dump::unit(&unit);
+    assert!(dumped.contains("module #0 package app\n"));
+    assert!(dumped.contains("module #1 package app\n"));
+    assert!(dumped.contains("  import app.Math\n"));
+    assert!(dumped.contains("class Math #0 public\n"));
+    assert!(dumped.contains("class Main #1 public\n"));
+}
+
+#[test]
+fn same_package_and_qualified_type_names_resolve_across_modules() {
+    const HELPER: &str = r#"package app;
+
+public class Helper {
+    static int answer() {
+        return 42;
+    }
+}
+"#;
+    const SAME_PACKAGE: &str = r#"package app;
+
+class Caller {
+    int run() {
+        return Helper.answer();
+    }
+}
+"#;
+    const QUALIFIED: &str = r#"package client;
+
+class Client {
+    app.Helper helper;
+}
+"#;
+    let unit = check_program_ok(&[HELPER, SAME_PACKAGE, QUALIFIED]);
+
+    assert_eq!(unit.types.len(), 3);
+    let client = &unit.types[2];
+    assert_eq!(client.module, ModuleId::new(2));
+    let field = &client.fields[0];
+    assert_eq!(field.name, "helper");
+    assert_eq!(field.ty.definition(), Some(unit.types[0].id));
+    assert_eq!(field.ty.to_string(), "Helper");
+
+    let run = method(&unit, 1, "run");
+    let body = run.body.as_ref().expect("run body");
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &body.statements[0]
+    else {
+        panic!("expected return");
+    };
+    let HirExprKind::Call { target, .. } = &value.kind else {
+        panic!("expected call");
+    };
+    assert!(
+        matches!(target, CallTarget::Function(id) if unit.function(*id).is_some_and(|function| function.name == "answer"))
+    );
+}
+
+#[test]
+fn non_public_types_are_rejected_across_modules() {
+    const HIDDEN: &str = r#"package app;
+
+class Hidden {
+    static int secret() {
+        return 7;
+    }
+}
+"#;
+    assert_eq!(
+        program_error_codes(&[
+            HIDDEN,
+            r#"package app;
+
+class Main {
+    int run() {
+        return Hidden.secret();
+    }
+}
+"#,
+        ]),
+        vec!["TGL-E2018".to_owned()]
+    );
+    assert_eq!(
+        program_error_codes(&[
+            HIDDEN,
+            r#"package client;
+
+class Main {
+    app.Hidden hidden;
+}
+"#,
+        ]),
+        vec!["TGL-E2018".to_owned()]
+    );
+    assert_eq!(
+        program_error_codes(&[
+            HIDDEN,
+            r#"package client;
+
+import app.Hidden;
+
+class Main {
+    Hidden hidden;
+}
+"#,
+        ]),
+        vec!["TGL-E2018".to_owned()]
+    );
+}
+
+#[test]
+fn import_errors_are_reported() {
+    assert_eq!(
+        program_error_codes(&[
+            r#"package app;
+
+class Main {
+}
+"#,
+            r#"package app;
+
+import app.Missing;
+
+class Other {
+}
+"#,
+        ]),
+        vec!["TGL-E2016".to_owned()]
+    );
+
+    const MATH: &str = r#"package app;
+
+public class Math {
+}
+"#;
+    assert_eq!(
+        program_error_codes(&[
+            MATH,
+            r#"package app;
+
+import app.Math;
+import app.Math;
+
+class Main {
+}
+"#,
+        ]),
+        vec!["TGL-E2017".to_owned()]
+    );
+
+    assert_eq!(
+        program_error_codes(&[
+            r#"package a;
+
+public class User {
+}
+"#,
+            r#"package b;
+
+public class User {
+}
+"#,
+            r#"package client;
+
+import a.User;
+import b.User;
+
+class Main {
+    User user;
+}
+"#,
+        ]),
+        vec!["TGL-E2017".to_owned()]
+    );
+
+    assert_eq!(
+        program_error_codes(&[
+            r#"package a;
+
+public class User {
+}
+"#,
+            r#"package app;
+
+import a.User;
+
+class User {
+}
+"#,
+        ]),
+        vec!["TGL-E2017".to_owned()]
+    );
+}
+
+#[test]
+fn duplicate_qualified_types_are_rejected_across_modules() {
+    assert_eq!(
+        program_error_codes(&[
+            r#"package a;
+
+public class User {
+}
+"#,
+            r#"package a;
+
+public class User {
+}
+"#,
+        ]),
+        vec!["TGL-E2003".to_owned()]
+    );
+    let unit = check_program_ok(&[
+        r#"package a;
+
+class User {
+}
+"#,
+        r#"package b;
+
+class User {
+}
+"#,
+    ]);
+    assert_eq!(unit.types.len(), 2);
+    assert_eq!(unit.types[0].module, ModuleId::new(0));
+    assert_eq!(unit.types[1].module, ModuleId::new(1));
+}
+
+#[test]
+fn unimported_types_from_other_packages_are_unresolved() {
+    assert_eq!(
+        program_error_codes(&[
+            r#"package a;
+
+public class User {
+}
+"#,
+            r#"package b;
+
+class Main {
+    User user;
+}
+"#,
+        ]),
+        vec!["TGL-E2001".to_owned()]
+    );
 }

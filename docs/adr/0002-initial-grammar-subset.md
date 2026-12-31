@@ -92,3 +92,14 @@ The initial lexer and parser support the following subset.
   silently accepted.
 - Type checking, name resolution, and code generation are separate later
   phases; this ADR does not claim semantic validity for a parsed tree.
+
+## Later updates
+
+- ADR 0004 added typed HIR and type checking for this initial subset; ADR 0005
+  added MIR, Cranelift code generation, and linking; ADR 0006 made single-type
+  imports resolve across explicitly listed source files. No new grammar was
+  added by those phases; the subset above remains the baseline.
+- The leading UTF-8 BOM decision remains open in `docs/DECISIONS.md` (currently
+  rejected as `TGL-E0001`).
+- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, ADR 0007) are not
+  part of this grammar and are not implemented.

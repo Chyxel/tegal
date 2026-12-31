@@ -3,6 +3,12 @@
 This document is a design baseline. Syntax and semantics marked **proposed** require
 implementation tests and may be refined before language stabilization.
 
+**Implementation status:** the executable subset is implemented through ADR 0006 and
+`docs/DECISIONS.md` is authoritative for accepted decisions. Sections 1–14 describe design
+targets unless a roadmap item or ADR records implementation. Section 15 is entirely
+**proposed / planned** coverage-first ecosystem scope: it is not implemented, mature, or
+audited, and its features are not part of the current grammar (ADR 0002).
+
 ## 1. Identity
 
 - Name: Tegal
@@ -30,6 +36,11 @@ public class Main {
 ```java
 import com.example.models.User;
 ```
+
+Single-type imports only (no wildcard or static imports in the current grammar). A type is
+visible from other modules only when declared `public`; a qualified name such as
+`com.example.models.User` also resolves without an import. The implemented multi-file
+resolution rules are recorded in `docs/adr/0006-multi-file-modules.md`.
 
 ## 3. Primitive types
 
@@ -257,7 +268,84 @@ Planned constructs include threads, async/await, structured concurrency, channel
 locks, and SIMD. Safe concurrency must prevent data races. Async state allocation must be
 explicitly understood; async must not silently violate no-heap guarantees.
 
-## 15. Compatibility and stabilization
+## 15. Proposed ecosystem primitives (coverage-first, not implemented)
+
+This section records coverage-first ecosystem primitives proposed for Phase 8 of
+`docs/ROADMAP.md`. They are **proposed / planned**, not implemented, not audited, and not
+approved for the current grammar (ADR 0002). Syntax, attributes, and library APIs described
+here are illustrative only and must not be treated as implemented or stable. Related open
+decisions are tracked in `docs/DECISIONS.md`.
+
+### 15.1 Memory management and layout foundations (proposed)
+
+- Compile-time ownership, move semantics, shared/exclusive borrowing, and region/lifetime
+  inference as defined in §10, extended with explicit region/lifetime tools only where
+  inference is insufficient.
+- Explicit layout control: `packed` and C-compatible struct layout, explicit alignment,
+  `ptr + len` slices, and non-allocating views/spans whose bounds are checked or governed
+  by a documented `unsafe` contract.
+- Pluggable allocators: arena/bump allocators for frame/packet workloads, pool allocators,
+  and a global allocator. Allocator use must stay explicit and visible to `@NoHeap`
+  verification; safe code must not silently acquire heap allocation.
+- Explicit `unsafe` and C ABI FFI boundary for OS and hardware interop (§13), with safe
+  wrappers documenting invariants and no hidden reference counting.
+- No garbage collector and no implicit `Rc`/`Arc`/`Weak` reference counting; shared
+  ownership remains explicit and subject to the hot-path rules in `AGENTS.md` and
+  `docs/DECISIONS.md`.
+
+### 15.2 Packet and networking primitives (proposed)
+
+- Explicit endianness and bit-level views: big- and little-endian read/write, safe
+  bitfields and bit masking.
+- Zero-copy buffers: ring buffers, scatter-gather/vectored I/O, and async-safe slices.
+- Non-blocking sockets and evented I/O abstractions over `epoll`, `kqueue`, `IOCP`, and
+  `io_uring`, plus optional raw socket, `pcap`, and TUN-TAP boundaries for L2/L3 packets.
+- Time and backpressure primitives: monotonic clock, deadlines/timeouts, bounded channels,
+  and cancellation.
+- State-machine ergonomics: enums + pattern matching or coroutines/generators for
+  incremental protocol parsers. Enums, pattern matching, and coroutines/generators are not
+  in the current grammar (ADR 0002; see `docs/ROADMAP.md`).
+- Protocol priority: HTTP/1.1 first in Tegal. TLS 1.2/1.3 (and HTTP/3/QUIC initially) may
+  use FFI/native bindings instead of mandating hand-rolled cryptography. Deprecated TLS
+  1.0/1.1 belongs only in isolated legacy notes and is not a target for new APIs.
+
+### 15.3 Advanced math (proposed)
+
+- **Numeric and scientific track (proposed):** fixed-width integers and floats, complex
+  numbers, arbitrary precision (`BigInt`, `BigDecimal`, rational numbers), operator
+  overloading, multidimensional slicing/indexing, broadcasting rules, mutable-view vs copy
+  semantics, and SIMD/BLAS/GPU FFI hooks.
+- **Formal verification / proof track (long-term, proposed):** dependent or refinement types
+  (for example length-indexed vectors or predicate-constrained integers), a small
+  deterministic proof-checker kernel, and a tactic/elaborator/metaprogramming DSL. This is
+  a later post-core track because it significantly changes the type checker and is not
+  planned for the initial compiler milestones.
+
+### 15.4 Window building and graphic drawing foundations (proposed)
+
+- Event loop and callback/message bus for keyboard, mouse, and touch input, resize, DPI
+  scaling, and redraw cycles.
+- Surface/swapchain handle contract connecting OS windows to CPU framebuffers or GPU
+  contexts.
+- Core graphics math: 2D–4D vectors, matrices, quaternions, transforms, viewport, and
+  clipping.
+- Layered drawing primitives: (a) a minimal software rasterizer (lines, polygons, blending,
+  bitmap text) for fallback and testing; (b) thin FFI-backed command-buffer/shader
+  abstractions (for example Vulkan, Metal, WebGPU, SDL, or GLFW).
+
+### 15.5 General ecosystem basics (proposed)
+
+- Text and encoding: UTF-8 validation, string slices, formatting, and basic regex/lexer
+  helpers.
+- Filesystem and process: file I/O, cross-OS paths, environment variables, process spawn,
+  and pipes.
+- Concurrency and synchronization: threads/tasks, structured concurrency, atomics, mutexes,
+  and channels (safe concurrency must still prevent data races).
+- Minimal reflection/derive/macros: serialization such as JSON/binary, debug printing, and
+  a built-in test harness.
+- Composable error/result handling: `Result`/error values rather than hidden null or panic.
+
+## 16. Compatibility and stabilization
 
 This document is not a finalized grammar. Before language 1.0, publish:
 - Complete grammar.
@@ -269,3 +357,5 @@ This document is not a finalized grammar. Before language 1.0, publish:
 - Concurrency memory model.
 - FFI rules.
 - Versioning and compatibility policy.
+- Stability criteria for any ecosystem primitive (layout/allocator, networking, graphics, or
+  math track) only after it is implemented and audited.
