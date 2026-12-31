@@ -1,0 +1,10 @@
+[package]
+name = "tegal-source"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Source identities, spans, and source text management for Tegal"
+
+[lints]
+workspace = true

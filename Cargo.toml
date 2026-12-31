@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/tegalc",
+    "crates/tegal-ast",
+    "crates/tegal-diagnostics",
+    "crates/tegal-lexer",
+    "crates/tegal-parser",
+    "crates/tegal-source",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+tegal-ast = { path = "crates/tegal-ast" }
+tegal-diagnostics = { path = "crates/tegal-diagnostics" }
+tegal-lexer = { path = "crates/tegal-lexer" }
+tegal-parser = { path = "crates/tegal-parser" }
+tegal-source = { path = "crates/tegal-source" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"

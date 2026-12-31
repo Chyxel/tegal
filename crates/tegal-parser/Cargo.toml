@@ -1,0 +1,16 @@
+[package]
+name = "tegal-parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Recursive-descent parser for Tegal source files"
+
+[dependencies]
+tegal-ast.workspace = true
+tegal-diagnostics.workspace = true
+tegal-lexer.workspace = true
+tegal-source.workspace = true
+
+[lints]
+workspace = true

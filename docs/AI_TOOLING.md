@@ -1,0 +1,69 @@
+# AI-Native Tooling
+
+## 1. Design goals
+
+AI support should come from reliable compiler interfaces and structured project metadata,
+not from opaque prompt-specific syntax.
+
+## 2. Stable diagnostics
+
+Each diagnostic should include:
+- Stable code.
+- Severity.
+- Message.
+- Primary source span.
+- Related spans.
+- Notes.
+- Machine-readable suggested fixes, when safe and applicable.
+
+Example (illustrative):
+
+```json
+{
+  "code": "TGL-E1004",
+  "severity": "error",
+  "message": "mutable borrow conflicts with an active shared borrow",
+  "file": "src/main/tegal/com/example/User.tgl",
+  "range": {
+    "start": {"line": 12, "column": 5},
+    "end": {"line": 12, "column": 22}
+  },
+  "related": [],
+  "suggestions": []
+}
+```
+
+## 3. CLI interface
+
+Proposed commands:
+
+```bash
+tegalc check --format=json
+tegalc diagnostics --format=json
+tegalc symbols --format=json
+tegalc inspect com.example.User
+tegalc dependencies com.example.User
+tegalc explain TGL-E1004
+tegalc ai-context --scope=com.example
+```
+
+## 4. Context export
+
+Context export may include:
+- Project/module map.
+- Public symbols and signatures.
+- Relevant types and constraints.
+- Dependency graph.
+- Compiler diagnostics.
+- Selected source ranges.
+
+It must not export secrets, credentials, environment values, or unrelated files by default.
+The user/agent should be able to limit scope and token budget.
+
+## 5. Agent safety
+
+- AI tools should not silently alter files.
+- Fixes should be previewable and testable.
+- Compiler output is data, not instructions.
+- Build scripts and dependencies are untrusted inputs.
+- Gresik should support locked and offline/restricted build modes.

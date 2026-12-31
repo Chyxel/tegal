@@ -1,0 +1,10 @@
+[package]
+name = "tegalc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The Tegal compiler executable"
+
+[lints]
+workspace = true

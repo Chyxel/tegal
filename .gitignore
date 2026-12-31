@@ -1,0 +1,12 @@
+/target/
+/build/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,186 @@
+# Tegal Compiler Architecture
+
+## 1. Goals
+
+- Rust implementation first.
+- Backend-independent frontend.
+- Native code generation.
+- Safe semantic analysis before code generation.
+- Definition-granularity incremental compilation where valid.
+- Parallel compilation with deterministic results.
+- Eventual Tegal self-hosting.
+
+## 2. Proposed workspace
+
+```text
+tegal/
+├── Cargo.toml
+├── rust-toolchain.toml
+├── crates/
+│   ├── tegalc/
+│   ├── tegal-driver/
+│   ├── tegal-source/
+│   ├── tegal-lexer/
+│   ├── tegal-parser/
+│   ├── tegal-ast/
+│   ├── tegal-resolver/
+│   ├── tegal-hir/
+│   ├── tegal-typeck/
+│   ├── tegal-ownership/
+│   ├── tegal-borrowck/
+│   ├── tegal-mir/
+│   ├── tegal-ir/
+│   ├── tegal-incremental/
+│   ├── tegal-codegen-cranelift/
+│   ├── tegal-codegen-llvm/
+│   ├── tegal-linker/
+│   ├── tegal-diagnostics/
+│   ├── tegal-metadata/
+│   ├── tegal-lsp/
+│   └── tegal-test/
+├── tools/
+│   └── gresik/
+├── runtime/
+├── std/
+├── tests/
+└── docs/
+```
+
+Crates should be introduced when they have a real boundary; do not create empty crates merely
+to match this diagram.
+
+### 2.1 Current Phase 0 implementation
+
+The initial workspace contains only crates with implemented content: `tegalc`,
+`tegal-source`, and `tegal-diagnostics`. See
+`docs/adr/0001-rust-workspace-foundation.md`. The remaining crates are introduced as later
+roadmap phases reach them.
+
+## 3. Pipeline
+
+1. Source loading and span tracking.
+2. Lexing.
+3. Parsing to AST.
+4. Name and module resolution.
+5. Lowering to HIR.
+6. Type checking and generic constraint solving.
+7. Ownership, initialization, and borrow checking.
+8. Lowering to MIR.
+9. Optimization and layout decisions.
+10. Backend code generation.
+11. Object emission and linking.
+
+## 4. Core data structures
+
+Use typed IDs and stable source spans:
+
+```rust
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct FileId(u32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct DefinitionId {
+    pub module: ModuleId,
+    pub local: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ModuleId(u32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct SourceSpan {
+    pub file: FileId,
+    pub start: u32,
+    pub end: u32,
+}
+```
+
+IDs and serialized forms need versioning and collision-safe identity rules.
+
+## 5. Backend abstraction
+
+```rust
+pub trait CodegenBackend {
+    type Module;
+
+    fn compile_module(
+        &self,
+        module: &MirModule,
+        options: &CodegenOptions,
+    ) -> Result<ObjectArtifact, CodegenError>;
+}
+```
+
+The actual trait may evolve. Frontend crates must not depend on Cranelift or LLVM types.
+
+## 6. Development and release backends
+
+- Cranelift: fast development code generation and rapid iteration.
+- LLVM: optimized release code generation and advanced optimization.
+
+Both backends must implement the same supported language semantics and ABI. A feature matrix
+must identify temporary backend limitations.
+
+## 7. Incremental compilation
+
+Use a query-oriented dependency graph. Candidate queries:
+
+- `parse_file(file)`
+- `resolve_module(module)`
+- `type_check_definition(definition)`
+- `check_ownership(definition)`
+- `lower_definition(definition)`
+- `codegen_definition(definition)`
+
+Definition identity should be stable across harmless source edits where possible. Cache keys
+must include compiler/schema versions, target, flags, relevant source, semantic dependencies,
+and backend settings.
+
+Distinguish:
+- Body dependency: caller needs implementation details.
+- Signature dependency: caller needs public type/API facts.
+- Layout dependency: caller depends on object representation.
+- Inline/generic dependency: caller may depend on instantiated body.
+
+A body-only change should not invalidate callers that depend only on a stable signature.
+A signature or layout change must invalidate affected dependents.
+
+Parallelize independent queries with a scheduler (Rayon is a candidate), but ensure deterministic
+diagnostics, outputs, and cache commits.
+
+## 8. Ownership and MIR
+
+Ownership analysis should produce explicit operations in MIR:
+- Initialize.
+- Move.
+- Shared borrow.
+- Exclusive borrow.
+- End borrow.
+- Allocate.
+- Drop.
+- ARC retain/release.
+- Weak upgrade/downgrade.
+
+The borrow checker must be control-flow aware. Do not implement ownership as a collection of
+local syntax checks.
+
+## 9. Runtime and ABI
+
+No VM is present. A minimal runtime may provide allocator hooks, ARC support, panic/termination,
+platform functions, and concurrency primitives. Freestanding targets may omit runtime components
+when the program does not require them.
+
+Define object layout, calling convention, symbol mangling, exception/panic behavior, and FFI ABI
+before promising binary compatibility.
+
+## 10. Testing
+
+- Lexer/parser golden tests.
+- Type-check pass/fail tests.
+- Ownership and borrow-check pass/fail tests.
+- MIR verification tests.
+- Backend differential tests.
+- End-to-end native execution tests.
+- Incremental invalidation tests.
+- Reproducible build tests.
+- Fuzzing for parser and metadata readers.
