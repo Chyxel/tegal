@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="../resources/assets/icons/svg/tegal-ikon.svg" alt="Tegal" width="40" height="40">
+  <img src="../resources/assets/icons/svg/gresik-ikon.svg" alt="Gresik" width="40" height="40">
+</p>
+
 # Tegal Project Structure
 
 ## Standard application layout
@@ -39,6 +44,12 @@ MyApplication/
 - `settings.yaml` contains project and module settings.
 - `gresik.lock` pins resolved dependencies.
 - No `.grsk` files and no `gradle.properties`.
+
+## Repository brand assets
+
+The Tegal and Gresik icons and logos for this repository live in `resources/assets/icons/`
+(SVG under `resources/assets/icons/svg`, PNG under `resources/assets/icons/png`), outside the
+`src/main/resources` layout above. See [`BRANDING.md`](BRANDING.md) for the file list and naming rules.
 
 ## Proposed ecosystem package layout (not implemented)
 

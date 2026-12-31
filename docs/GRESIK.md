@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../resources/assets/icons/svg/gresik-logo-latar-gelap.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../resources/assets/icons/svg/gresik-logo-latar-terang.svg">
+    <img src="../resources/assets/icons/svg/gresik-logo-latar-terang.svg" alt="Gresik" height="56">
+  </picture>
+</p>
+
 # Gresik — Build System and Package Manager
 
 **Status:** planned design (Phase 6). Gresik is not implemented yet; no Gresik

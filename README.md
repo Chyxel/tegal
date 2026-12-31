@@ -1,3 +1,17 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/assets/icons/svg/tegal-logo-latar-gelap.svg">
+    <source media="(prefers-color-scheme: light)" srcset="resources/assets/icons/svg/tegal-logo-latar-terang.svg">
+    <img src="resources/assets/icons/svg/tegal-logo-latar-terang.svg" alt="Tegal" height="64">
+  </picture>
+  &nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/assets/icons/svg/gresik-logo-latar-gelap.svg">
+    <source media="(prefers-color-scheme: light)" srcset="resources/assets/icons/svg/gresik-logo-latar-terang.svg">
+    <img src="resources/assets/icons/svg/gresik-logo-latar-terang.svg" alt="Gresik" height="64">
+  </picture>
+</p>
+
 # Tegal + Gresik
 
 Native, memory-safe systems programming with familiar Java-inspired syntax—no VM, no GC, and zero runtime reference-counting overhead.
@@ -85,6 +99,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `crates/tegal-backend-cranelift/` — Cranelift native object-file backend for MIR.
 - `crates/tegal-linker/` — native linker driver for emitted objects and the embedded runtime.
 - `runtime/tegal_runtime.c` — minimal C runtime for print builtins and runtime initialization.
+- `resources/assets/icons/` — official Tegal and Gresik icons and logos (SVG and PNG); see `docs/BRANDING.md`.
 - `crates/tegal-fmt/` — canonical formatter baseline (AST-based, drops comments).
 - `crates/tegal-bench/` — deterministic frontend benchmark harness.
 - `docs/adr/` — architecture decision records (accepted decisions and proposed ecosystem scope).
@@ -102,6 +117,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `docs/BENCHMARKS.md` — benchmark harness methodology and recorded measurements.
 - `docs/BOOTSTRAP.md` — staged transition from Rust implementation to Tegal self-hosting.
 - `docs/DECISIONS.md` — accepted decisions and unresolved design questions.
+- `docs/BRANDING.md` — brand asset inventory, naming, palette, and Markdown usage.
 
 ## Development commands (available now)
 

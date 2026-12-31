@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../resources/assets/icons/svg/tegal-ikon.svg" alt="Tegal" width="40" height="40">
+</p>
+
 # Bootstrap Plan — Rust Compiler to Tegal Self-Hosting
 
 **Status:** planning document (Phase 9). No compiler components are implemented in Tegal

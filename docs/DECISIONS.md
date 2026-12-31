@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="../resources/assets/icons/svg/tegal-ikon.svg" alt="Tegal" width="40" height="40">
+  <img src="../resources/assets/icons/svg/gresik-ikon.svg" alt="Gresik" width="40" height="40">
+</p>
+
 # Architecture and Product Decisions
 
 This document records the current design baseline. Items marked “proposed” remain open until
@@ -17,6 +22,7 @@ validated by implementation and tests.
 | Lockfile | `gresik.lock` |
 | `.grsk` extension | Explicitly rejected |
 | `gradle.properties` | Not used |
+| Brand assets | `resources/assets/icons/` — SVG masters and PNG exports (`docs/BRANDING.md`) |
 
 ## Language decisions
 

@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../resources/assets/icons/svg/tegal-logo-latar-gelap.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../resources/assets/icons/svg/tegal-logo-latar-terang.svg">
+    <img src="../resources/assets/icons/svg/tegal-logo-latar-terang.svg" alt="Tegal" height="56">
+  </picture>
+</p>
+
 # Getting Started with Tegal
 
 **Status:** proposed user guide for the planned language. Examples may not compile until

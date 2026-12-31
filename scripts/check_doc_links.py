@@ -16,6 +16,7 @@ SKIPPED_DIRS = {".git", "target", "build", "__pycache__"}
 REPO_PATH_PREFIXES = (
     "crates/",
     "docs/",
+    "resources/",
     "runtime/",
     "scripts/",
     ".github/",

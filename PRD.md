@@ -1,3 +1,17 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/assets/icons/svg/tegal-logo-latar-gelap.svg">
+    <source media="(prefers-color-scheme: light)" srcset="resources/assets/icons/svg/tegal-logo-latar-terang.svg">
+    <img src="resources/assets/icons/svg/tegal-logo-latar-terang.svg" alt="Tegal" height="56">
+  </picture>
+  &nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/assets/icons/svg/gresik-logo-latar-gelap.svg">
+    <source media="(prefers-color-scheme: light)" srcset="resources/assets/icons/svg/gresik-logo-latar-terang.svg">
+    <img src="resources/assets/icons/svg/gresik-logo-latar-terang.svg" alt="Gresik" height="56">
+  </picture>
+</p>
+
 # Product Requirements Document — Tegal and Gresik
 
 **Status:** Draft baseline v0.1  

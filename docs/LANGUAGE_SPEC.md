@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../resources/assets/icons/svg/tegal-ikon.svg" alt="Tegal" width="40" height="40">
+</p>
+
 # Tegal Language Specification — Draft 0.1
 
 This document is a design baseline. Syntax and semantics marked **proposed** require
