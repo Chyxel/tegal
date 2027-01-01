@@ -42,7 +42,11 @@ files passed together as one program (each file is a module; see ADR 0006):
 ```bash
 cargo run -p tegalc -- check src/main/tegal/com/example/Main.tgl
 cargo run -p tegalc -- build src/main/tegal/com/example/Main.tgl -o build/Main
+cargo run -p tegalc -- build -g src/main/tegal/com/example/Main.tgl -o build/Main
 ```
+
+`build -g` (or `--debug`) writes DWARF 4 source-line and function debug sections into the
+emitted object file; see ADR 0010 for the supported subset and current limitations.
 
 See `README.md` for the full set of implemented `tegalc` commands and the linker
 driver requirement (`clang`, `cc`, `gcc`, or `CC`).

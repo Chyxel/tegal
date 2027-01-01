@@ -112,8 +112,10 @@ rejected with diagnostics rather than compiled incorrectly.
   that parameters reference declared non-void locals before code generation.
 - Each function is lowered into a Cranelift function with SSA variables for
   every MIR local and a Cranelift block for every MIR basic block.
-- The backend uses Cranelift's default settings; no explicit optimization
-  pipeline, debug information, or source mapping is emitted yet.
+- The backend uses Cranelift's default settings; no explicit optimization pipeline is
+  used. `emit_object` emits no debug information; `emit_object_with_debug` (and
+  `tegalc build -g`) appends DWARF 4 line-table and subprogram debug sections as
+  specified in ADR 0010.
 - Emitted object bytes are deterministic for the same MIR unit (covered by a
   test).
 
@@ -142,8 +144,9 @@ rejected with diagnostics rather than compiled incorrectly.
 - No code generation for instance methods, fields, constructors, objects,
   arrays, inheritance, interfaces, generics, exceptions, or `String` operations
   beyond printing. Those constructs are rejected with `TGL-E3001`.
-- No optimization pipeline, debug symbols, source-level debug locations, or
-  target selection beyond the host.
+- No optimization pipeline or target selection beyond the host. Debug information
+  is limited to the DWARF 4 line-table and subprogram subset in ADR 0010 (no
+  local variables, types, unwind tables, or PDB output).
 - No ownership, borrow, initialization, or no-heap verification. No generated
   code allocates on the heap in this subset. The C runtime is a minimal support
   boundary and is not verified no-heap; memory safety is not claimed until
@@ -175,5 +178,5 @@ rejected with diagnostics rather than compiled incorrectly.
   library defines a platform newline policy; changing it is a runtime change
   covered by the end-to-end tests.
 - Multi-file builds (the Phase 3 exit gate) are implemented in ADR 0006;
-  debug symbols and source mapping remain open, so Phase 3 remains partial on
-  that item.
+  debug symbols and source mapping are implemented for the initial subset in
+  ADR 0010.

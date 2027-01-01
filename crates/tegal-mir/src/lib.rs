@@ -362,6 +362,22 @@ pub enum MirInstruction {
     },
 }
 
+impl MirInstruction {
+    /// Returns the originating source span of this instruction.
+    #[must_use]
+    pub const fn span(&self) -> SourceSpan {
+        match self {
+            Self::Const { span, .. }
+            | Self::Copy { span, .. }
+            | Self::Cast { span, .. }
+            | Self::Unary { span, .. }
+            | Self::Binary { span, .. }
+            | Self::Call { span, .. }
+            | Self::Print { span, .. } => *span,
+        }
+    }
+}
+
 /// A MIR basic-block terminator.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MirTerminator {
@@ -395,6 +411,19 @@ pub enum MirTerminator {
         /// The originating source span.
         span: SourceSpan,
     },
+}
+
+impl MirTerminator {
+    /// Returns the originating source span of this terminator.
+    #[must_use]
+    pub const fn span(&self) -> SourceSpan {
+        match self {
+            Self::Return { span, .. }
+            | Self::Jump { span, .. }
+            | Self::Branch { span, .. }
+            | Self::Trap { span, .. } => *span,
+        }
+    }
 }
 
 /// A MIR basic block.

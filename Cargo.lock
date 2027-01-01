@@ -417,6 +417,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
+ "gimli",
  "object",
  "tegal-mir",
  "tegal-parser",

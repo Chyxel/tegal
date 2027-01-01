@@ -484,6 +484,37 @@ fn build_compiles_and_runs_a_program_with_helper_calls_and_loops() {
 }
 
 #[test]
+fn build_with_debug_flag_links_and_runs_a_debug_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-debug");
+    let source = dir.join("DebugFlag.tgl");
+    let executable = dir.join(exe_name("debug-flag"));
+    std::fs::write(&source, HELLO_PROGRAM).unwrap();
+
+    for flag in ["-g", "--debug"] {
+        let output = tegalc()
+            .arg("build")
+            .arg(flag)
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{flag} stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run = Command::new(&executable).output().unwrap();
+        assert!(run.status.success());
+        assert_eq!(run.stdout, b"Hello, Tegal!\n");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn build_defaults_to_the_build_directory() {
     if !tegal_linker::linker_available() {
         return;

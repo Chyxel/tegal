@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tegal_backend_cranelift::emit_object;
+use tegal_backend_cranelift::{emit_object, emit_object_with_debug};
 use tegal_fmt::format_source;
 use tegal_hir::HirUnit;
 use tegal_hir::dump as hir_dump;
@@ -31,7 +31,7 @@ USAGE:
     tegalc hir <FILE>...
     tegalc mir <FILE>...
     tegalc fmt [--check | --write] <FILE>...
-    tegalc build <FILE>... [-o <OUTPUT>]
+    tegalc build <FILE>... [-o <OUTPUT>] [-g | --debug]
     tegalc --help
     tegalc --version
 
@@ -47,6 +47,8 @@ COMMANDS:
         -o, --output <PATH>
                        Write the executable to PATH (default:
                        build/<stem of first file>[.exe])
+        -g, --debug    Emit DWARF debug information (source-line tables and
+                       function DIEs; no local-variable or type info yet)
 
 OPTIONS:
     -h, --help         Print this help message
@@ -82,6 +84,7 @@ enum Command {
 struct BuildOptions {
     sources: Vec<PathBuf>,
     output: Option<PathBuf>,
+    debug: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -196,6 +199,7 @@ fn parse_fmt_args(rest: &[String]) -> Result<Command, String> {
 fn parse_build_args(rest: &[String]) -> Result<Command, String> {
     let mut sources: Vec<PathBuf> = Vec::new();
     let mut output: Option<PathBuf> = None;
+    let mut debug = false;
     let mut index = 0;
     while index < rest.len() {
         let argument = &rest[index];
@@ -216,6 +220,10 @@ fn parse_build_args(rest: &[String]) -> Result<Command, String> {
                 output = Some(PathBuf::from(value));
                 index += 2;
             }
+            "-g" | "--debug" => {
+                debug = true;
+                index += 1;
+            }
             other if other.starts_with('-') => {
                 return Err(format!(
                     "error: unrecognized option '{other}' for 'build'\n\n{}",
@@ -234,7 +242,11 @@ fn parse_build_args(rest: &[String]) -> Result<Command, String> {
             HELP.trim_end()
         ));
     }
-    Ok(Command::Build(BuildOptions { sources, output }))
+    Ok(Command::Build(BuildOptions {
+        sources,
+        output,
+        debug,
+    }))
 }
 
 fn build_command(options: &BuildOptions) -> ExitCode {
@@ -261,7 +273,12 @@ fn build_file(options: &BuildOptions) -> Result<bool, String> {
             return Ok(true);
         }
     };
-    let object = emit_object(&mir).map_err(|error| format!("code generation failed: {error}"))?;
+    let object = if options.debug {
+        emit_object_with_debug(&mir, &sources)
+    } else {
+        emit_object(&mir)
+    }
+    .map_err(|error| format!("code generation failed: {error}"))?;
     let output = options
         .output
         .clone()
@@ -619,6 +636,7 @@ mod tests {
             Command::Build(BuildOptions {
                 sources: vec![PathBuf::from("Main.tgl")],
                 output: None,
+                debug: false,
             })
         );
         assert_eq!(
@@ -626,6 +644,7 @@ mod tests {
             Command::Build(BuildOptions {
                 sources: vec![PathBuf::from("Main.tgl"), PathBuf::from("Math.tgl")],
                 output: None,
+                debug: false,
             })
         );
         assert_eq!(
@@ -633,6 +652,7 @@ mod tests {
             Command::Build(BuildOptions {
                 sources: vec![PathBuf::from("Main.tgl")],
                 output: Some(PathBuf::from("out/Main.exe")),
+                debug: false,
             })
         );
         assert_eq!(
@@ -640,6 +660,23 @@ mod tests {
             Command::Build(BuildOptions {
                 sources: vec![PathBuf::from("Main.tgl"), PathBuf::from("Math.tgl")],
                 output: Some(PathBuf::from("app")),
+                debug: false,
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["build", "-g", "Main.tgl"])).unwrap(),
+            Command::Build(BuildOptions {
+                sources: vec![PathBuf::from("Main.tgl")],
+                output: None,
+                debug: true,
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["build", "--debug", "Main.tgl", "-o", "app"])).unwrap(),
+            Command::Build(BuildOptions {
+                sources: vec![PathBuf::from("Main.tgl")],
+                output: Some(PathBuf::from("app")),
+                debug: true,
             })
         );
     }

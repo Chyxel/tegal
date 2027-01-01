@@ -27,9 +27,13 @@ cranelift-frontend = "0.135.12"
 cranelift-module = "0.135.12"
 cranelift-native = "0.135.12"
 cranelift-object = "0.135.12"
-# Used directly by backend object-file symbol tests (Apache-2.0/MIT).
-# Only read support is enabled; compression features are not needed.
-object = { version = "0.39.1", default-features = false, features = ["read", "std"] }
+# DWARF debug-information writer for the Phase 3 debug-symbols subset
+# (MIT/Apache-2.0). Only the write feature is enabled; compression is not needed.
+gimli = { version = "0.33.0", default-features = false, features = ["write"] }
+# Used by the backend for object emission and DWARF sections, and by backend
+# object-file tests for parsing (Apache-2.0/MIT).
+# Compression features are not needed.
+object = { version = "0.39.1", default-features = false, features = ["read", "write", "std"] }
 tegal-ast = { path = "crates/tegal-ast" }
 tegal-backend-cranelift = { path = "crates/tegal-backend-cranelift" }
 tegal-diagnostics = { path = "crates/tegal-diagnostics" }

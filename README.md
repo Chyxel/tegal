@@ -32,13 +32,15 @@ compilation for single- and multi-file programs (see
 `docs/adr/0004-typed-language-core.md`,
 `docs/adr/0005-mir-cranelift-codegen-and-linker.md`,
 `docs/adr/0006-multi-file-modules.md`,
-`docs/adr/0008-member-visibility.md`, and
-`docs/adr/0009-struct-and-enum-value-types.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0008-member-visibility.md`,
+`docs/adr/0009-struct-and-enum-value-types.md`, and
+`docs/adr/0010-dwarf-debug-information.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
-`tegalc build <FILE>... [-o <PATH>]` (Cranelift object emission plus a system C compiler
-driver linking a minimal C runtime), and canonically formats source through `tegalc fmt`
+`tegalc build <FILE>... [-o <PATH>] [-g | --debug]` (Cranelift object emission plus a system
+C compiler driver linking a minimal C runtime; `-g` adds DWARF 4 line-table and function
+debug information to the object), and canonically formats source through `tegalc fmt`
 (comments are not preserved yet). Source files passed to one command form one program:
 each file is a module with its own package and imports, cross-module type references
 require a `public` declaration, and member-level visibility is enforced in the type checker
@@ -46,8 +48,9 @@ require a `public` declaration, and member-level visibility is enforced in the t
 across modules; `TGL-E2019`). A benchmark harness (`tegal-bench`) and golden parser
 tests are in place. Code generation covers an initial subset only (static methods,
 primitives, enums, control flow, calls, printing); instance members, objects, structs, and
-arrays are rejected with diagnostics. Debug symbols, ownership checking, memory-safety
-claims, and
+arrays are rejected with diagnostics. DWARF debug information is emitted for the code-generation
+subset when `-g`/`--debug` is passed (source-line tables and function DIEs only; no local
+variables, types, or PDB). Ownership checking, memory-safety claims, and
 Gresik are not implemented yet; all Gresik commands and configuration schemas are planned
 interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
 and must not be claimed until the Tegal compiler can build a reproducible compiler release
@@ -56,7 +59,8 @@ from Tegal source.
 Roadmap status: Phase 0 is complete, Phases 1–2 are implemented for the initial grammar and
 typed subsets (including `struct`/`enum` declarations and integer-ordinal enum values;
 ADR 0009), Phase 3 is implemented for the initial native code-generation subset
-(debug symbols remain open), Phase 4 has only a type-checking access-control slice
+(including DWARF line-table debug information for that subset; ADR 0010), Phase 4 has only a
+type-checking access-control slice
 (ADR 0008), Phases 5–7 are not started, Phase 8's ecosystem primitives are
 **proposed / planned** coverage-first scope, and Phase 9 self-hosting is not started (see
 `docs/ROADMAP.md`). The proposed ecosystem scope covers memory/layout/allocator foundations,
@@ -135,6 +139,7 @@ cargo run -p tegalc -- check src/main/tegal/com/example/Main.tgl
 cargo run -p tegalc -- hir src/main/tegal/com/example/Main.tgl
 cargo run -p tegalc -- mir src/main/tegal/com/example/Main.tgl
 cargo run -p tegalc -- build src/main/tegal/com/example/Main.tgl -o build/Main
+cargo run -p tegalc -- build -g src/main/tegal/com/example/Main.tgl -o build/Main
 cargo run -p tegalc -- fmt --check src/main/tegal/com/example/Main.tgl
 cargo run --release -p tegal-bench -- --classes 20 --iterations 200
 cargo fmt --all -- --check

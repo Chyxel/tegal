@@ -72,7 +72,7 @@ The workspace contains only crates with implemented content so far:
 - Phase 3 partial native backend subset: `tegal-mir`, `tegal-backend-cranelift`,
   `tegal-linker`, and `runtime/tegal_runtime.c` (ADR
   `docs/adr/0005-mir-cranelift-codegen-and-linker.md`, ADR
-  `docs/adr/0006-multi-file-modules.md`).
+  `docs/adr/0006-multi-file-modules.md`, ADR `docs/adr/0010-dwarf-debug-information.md`).
 
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
 formatting, structural AST dumping, whole-program name resolution across one or more
@@ -80,9 +80,10 @@ source modules (imports, same-package lookup, type visibility per ADR 0006, and 
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
 values per ADR 0009), type checking, lowering to typed HIR, lowering to backend-neutral MIR, Cranelift object-file
 code generation for an initial subset, native linking with a system C compiler driver and
-a minimal C runtime, and lexical/syntax/semantic/code-generation diagnostics.
+a minimal C runtime, optional DWARF 4 line-table and function debug information for that
+subset (ADR 0010), and lexical/syntax/semantic/code-generation diagnostics.
 Ownership/borrow checking, the LLVM backend, optimization passes, incremental compilation,
-debug information, and the standard library are not yet implemented. The remaining crates
+local-variable/type debug information, and the standard library are not yet implemented. The remaining crates
 are introduced as later roadmap phases reach them. Phase 8 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
@@ -145,8 +146,9 @@ pub trait CodegenBackend {
 
 The actual trait may evolve. Frontend crates must not depend on Cranelift or LLVM types.
 
-Phase 3 implements a concrete entry point, `tegal_backend_cranelift::emit_object(&MirUnit)`,
-rather than this trait. Introducing a backend-abstraction trait remains a target design and
+Phase 3 implements concrete entry points, `tegal_backend_cranelift::emit_object(&MirUnit)` and
+`tegal_backend_cranelift::emit_object_with_debug(&MirUnit, &SourceMap)` (DWARF 4 line tables and
+subprogram DIEs; ADR 0010), rather than this trait. Introducing a backend-abstraction trait remains a target design and
 must keep Cranelift/LLVM types out of `tegal-mir` and earlier crates.
 
 ## 6. Development and release backends

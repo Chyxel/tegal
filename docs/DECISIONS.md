@@ -85,6 +85,12 @@ validated by implementation and tests.
    runtime representation is an integer ordinal in declaration order; they are not
    interchangeable with `int` (`TGL-E2006`). Enum payloads, explicit discriminants,
    `switch`/pattern matching, and enum printing are not implemented.
+13. **Native debug information is DWARF 4 in the object file.** `tegalc build -g` /
+   `--debug` emits `.debug_abbrev`, `.debug_info`, and `.debug_line` with a source-line
+   program and one `DW_TAG_subprogram` DIE per lowered function (ADR 0010). Local-variable
+   and parameter locations, type DIEs, inline scopes, unwind tables, and CodeView/PDB
+   output are not implemented; on Windows the default MSVC-style linker may drop the DWARF
+   sections from the final PE although they are present in the object.
 
 ## Open decisions
 
@@ -111,7 +117,6 @@ validated by implementation and tests.
   (they are currently resolved as external names and checker builtins respectively).
 - Final object layout, symbol mangling, and calling convention beyond the Phase 3 subset ABI
   documented in `docs/adr/0005-mir-cranelift-codegen-and-linker.md`.
-- Debug information and source-mapping format for native builds.
 - Platform newline policy and standard library print formatting (the Phase 3 runtime
   currently writes `\n` deterministically on every platform and uses C `%g` for floats).
 - Import path resolution from project layout and package roots (Gresik source sets; the

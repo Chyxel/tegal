@@ -10,16 +10,18 @@ description = "Cranelift native object-file backend for Tegal MIR"
 # Cranelift 0.135 is the selected native code generator for Phase 3
 # (Apache-2.0 WITH LLVM-exception; maintained by the Bytecode Alliance).
 tegal-mir.workspace = true
+tegal-source.workspace = true
 cranelift-codegen.workspace = true
 cranelift-frontend.workspace = true
 cranelift-module.workspace = true
 cranelift-native.workspace = true
 cranelift-object.workspace = true
+gimli.workspace = true
+object.workspace = true
 
 [dev-dependencies]
-object.workspace = true
+gimli = { workspace = true, features = ["read"] }
 tegal-parser.workspace = true
-tegal-source.workspace = true
 tegal-typeck.workspace = true
 
 [lints]

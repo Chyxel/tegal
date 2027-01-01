@@ -1,13 +1,13 @@
 //! Integration tests for Cranelift object-file emission.
 
 use object::{Object, ObjectSection, ObjectSymbol};
-use tegal_backend_cranelift::emit_object;
+use tegal_backend_cranelift::{emit_object, emit_object_with_debug};
 use tegal_mir::{
     MirBlock, MirBlockId, MirConst, MirFunction, MirFunctionId, MirInstruction, MirLocal,
     MirLocalId, MirTerminator, MirType, MirUnit,
 };
 use tegal_parser::parse;
-use tegal_source::{FileId, SourceSpan};
+use tegal_source::{FileId, SourceMap, SourceSpan};
 use tegal_typeck::check;
 
 fn span() -> SourceSpan {
@@ -15,6 +15,10 @@ fn span() -> SourceSpan {
 }
 
 fn handcrafted_unit() -> MirUnit {
+    handcrafted_unit_with_span(span())
+}
+
+fn handcrafted_unit_with_span(span: SourceSpan) -> MirUnit {
     let local = MirLocalId::new(0);
     MirUnit {
         functions: vec![MirFunction {
@@ -34,14 +38,14 @@ fn handcrafted_unit() -> MirUnit {
                 instructions: vec![MirInstruction::Const {
                     dest: local,
                     value: MirConst::Integer(7),
-                    span: span(),
+                    span,
                 }],
                 terminator: MirTerminator::Return {
                     value: Some(local),
-                    span: span(),
+                    span,
                 },
             }],
-            span: span(),
+            span,
         }],
     }
 }
@@ -198,5 +202,214 @@ fn non_sequential_block_ids_are_rejected() {
     assert!(
         error.to_string().contains("non-sequential block ID"),
         "{error}"
+    );
+}
+
+const DEBUG_SAMPLE: &str = "class Main {\n    public static void main(String[] args) {\n        int x = 1;\n        System.out.println(x + 2);\n    }\n}\n";
+
+fn debug_mir(source: &str) -> (MirUnit, SourceMap) {
+    let mut sources = SourceMap::new();
+    let file = sources
+        .add_file("Sample.tgl", source)
+        .expect("source file fits in the source map");
+    let (ast, parse_diagnostics) = parse(file, source).into_parts();
+    assert!(
+        parse_diagnostics.is_empty(),
+        "unexpected parse diagnostics: {parse_diagnostics:?}"
+    );
+    let (hir, diagnostics) = check(&ast).into_parts();
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected semantic diagnostics: {diagnostics:?}"
+    );
+    let unit = tegal_mir::lower(&hir).unwrap_or_else(|diagnostics| {
+        panic!("unexpected MIR diagnostics: {diagnostics:?}");
+    });
+    (unit, sources)
+}
+
+fn section_names(bytes: &[u8]) -> Vec<String> {
+    let file = object::File::parse(bytes).expect("emitted object must parse");
+    file.sections()
+        .filter_map(|section| section.name().ok().map(str::to_owned))
+        .collect()
+}
+
+fn load_dwarf<'a>(
+    file: &object::File<'a>,
+) -> gimli::Dwarf<gimli::EndianSlice<'a, gimli::LittleEndian>> {
+    let load = |id: gimli::SectionId|
+        -> Result<gimli::EndianSlice<'a, gimli::LittleEndian>, gimli::Error> {
+        let data = file
+            .section_by_name(id.name())
+            .and_then(|section| section.data().ok())
+            .unwrap_or(&[]);
+        Ok(gimli::EndianSlice::new(data, gimli::LittleEndian))
+    };
+    gimli::Dwarf::load(load).expect("DWARF sections must load")
+}
+
+fn line_rows(bytes: &[u8]) -> Vec<(String, Option<u64>, u64)> {
+    let file = object::File::parse(bytes).expect("emitted object must parse");
+    let dwarf = load_dwarf(&file);
+    let mut rows = Vec::new();
+    let mut units = dwarf.units();
+    while let Some(header) = units.next().expect("unit header") {
+        let unit = dwarf.unit(header).expect("unit parses");
+        let Some(program) = unit.line_program.clone() else {
+            continue;
+        };
+        let mut line_rows = program.rows();
+        while let Some((header, row)) = line_rows.next_row().expect("line row") {
+            if row.end_sequence() {
+                continue;
+            }
+            let path = row
+                .file(header)
+                .and_then(|file| dwarf.attr_string(&unit, file.path_name()).ok())
+                .map_or_else(String::new, |name| {
+                    String::from_utf8_lossy(name.slice()).into_owned()
+                });
+            let line = row.line().map(std::num::NonZeroU64::get);
+            let column = match row.column() {
+                gimli::ColumnType::Column(value) => value.get(),
+                gimli::ColumnType::LeftEdge => 0,
+            };
+            rows.push((path, line, column));
+        }
+    }
+    rows
+}
+
+fn subprogram_dies(bytes: &[u8]) -> Vec<(String, Option<u64>)> {
+    let file = object::File::parse(bytes).expect("emitted object must parse");
+    let dwarf = load_dwarf(&file);
+    let mut result = Vec::new();
+    let mut units = dwarf.units();
+    while let Some(header) = units.next().expect("unit header") {
+        let unit = dwarf.unit(header).expect("unit parses");
+        let mut entries = unit.entries();
+        while let Some(entry) = entries.next_dfs().expect("DIE") {
+            if entry.tag() != gimli::DW_TAG_subprogram {
+                continue;
+            }
+            let name = entry
+                .attr_value(gimli::DW_AT_name)
+                .and_then(|value| dwarf.attr_string(&unit, value).ok())
+                .map_or_else(String::new, |name| {
+                    String::from_utf8_lossy(name.slice()).into_owned()
+                });
+            let decl_line = entry.attr(gimli::DW_AT_decl_file).and_then(|_| {
+                entry
+                    .attr_value(gimli::DW_AT_decl_line)
+                    .and_then(|value| match value {
+                        gimli::AttributeValue::Udata(line) => Some(line),
+                        gimli::AttributeValue::Data1(line) => Some(u64::from(line)),
+                        gimli::AttributeValue::Data2(line) => Some(u64::from(line)),
+                        gimli::AttributeValue::Data4(line) => Some(u64::from(line)),
+                        gimli::AttributeValue::Data8(line) => Some(line),
+                        _ => None,
+                    })
+            });
+            result.push((name, decl_line));
+        }
+    }
+    result
+}
+
+#[test]
+fn debug_object_contains_dwarf_line_table_and_function_dies() {
+    let (unit, sources) = debug_mir(DEBUG_SAMPLE);
+    let bytes = emit_object_with_debug(&unit, &sources).expect("debug emission");
+    let names = section_names(&bytes);
+    for expected in [".debug_abbrev", ".debug_info", ".debug_line"] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "missing {expected}; sections: {names:?}"
+        );
+    }
+
+    let file = object::File::parse(bytes.as_slice()).expect("object parses");
+    let debug_line = file
+        .section_by_name(".debug_line")
+        .expect("debug_line section");
+    assert!(
+        debug_line.relocations().count() > 0,
+        "expected function-address relocations in .debug_line"
+    );
+    let debug_info = file
+        .section_by_name(".debug_info")
+        .expect("debug_info section");
+    assert!(
+        debug_info.relocations().count() > 0,
+        "expected function-address relocations in .debug_info"
+    );
+
+    let rows = line_rows(&bytes);
+    assert!(!rows.is_empty(), "expected line-table rows");
+    assert!(
+        rows.iter().all(|(path, _, _)| path.ends_with("Sample.tgl")),
+        "rows: {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|(_, line, column)| *line == Some(4) && *column >= 1),
+        "expected a row for line 4; rows: {rows:?}"
+    );
+
+    let dies = subprogram_dies(&bytes);
+    assert!(
+        dies.iter()
+            .any(|(name, decl_line)| name.contains("Main.main") && *decl_line == Some(2)),
+        "subprogram DIEs: {dies:?}"
+    );
+    assert!(
+        dies.iter().any(|(name, _)| name == "<entry wrapper>"),
+        "subprogram DIEs: {dies:?}"
+    );
+}
+
+#[test]
+fn debug_object_skips_unresolved_source_locations() {
+    let bytes =
+        emit_object_with_debug(&handcrafted_unit(), &SourceMap::new()).expect("debug emission");
+    assert!(
+        line_rows(&bytes).is_empty(),
+        "unresolved files must not produce rows"
+    );
+    let dies = subprogram_dies(&bytes);
+    assert_eq!(dies.len(), 1);
+    assert_eq!(dies[0].1, None, "unexpected declaration line: {dies:?}");
+
+    let mut sources = SourceMap::new();
+    let file = sources
+        .add_file("a.tgl", "x")
+        .expect("source file fits in the source map");
+    let out_of_range = SourceSpan::new(file, 10, 10).expect("valid span");
+    let bytes = emit_object_with_debug(&handcrafted_unit_with_span(out_of_range), &sources)
+        .expect("debug emission");
+    assert!(
+        line_rows(&bytes).is_empty(),
+        "out-of-range offsets must not produce rows"
+    );
+    let dies = subprogram_dies(&bytes);
+    assert_eq!(dies[0].1, None, "unexpected declaration line: {dies:?}");
+}
+
+#[test]
+fn debug_emission_is_deterministic_for_the_same_unit() {
+    let (unit, sources) = debug_mir(DEBUG_SAMPLE);
+    let first = emit_object_with_debug(&unit, &sources).expect("first debug emission");
+    let second = emit_object_with_debug(&unit, &sources).expect("second debug emission");
+    assert_eq!(first, second);
+}
+
+#[test]
+fn plain_objects_do_not_include_debug_sections() {
+    let bytes = emit_object(&handcrafted_unit()).expect("object emission");
+    let names = section_names(&bytes);
+    assert!(
+        !names.iter().any(|name| name.starts_with(".debug")),
+        "unexpected debug sections: {names:?}"
     );
 }

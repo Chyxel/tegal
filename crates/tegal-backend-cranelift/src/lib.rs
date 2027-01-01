@@ -20,8 +20,12 @@
 //! on every platform. The linker driver links that runtime source with the
 //! generated object file.
 //!
-//! Debug information, source-level variable locations, and object-file
-//! metadata beyond the function symbols are not emitted yet.
+//! [`emit_object_with_debug`] additionally writes a DWARF 4 compilation
+//! unit with a source-line table and one `DW_TAG_subprogram` DIE per lowered
+//! function. Local-variable and parameter locations, type DIEs, and unwind
+//! information are not emitted yet.
+
+mod debug;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -29,7 +33,7 @@ use std::fmt;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
 use cranelift_codegen::ir::{
-    AbiParam, InstBuilder, Signature, TrapCode, Type as ClType, Value, types,
+    AbiParam, InstBuilder, Signature, SourceLoc, TrapCode, Type as ClType, Value, types,
 };
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_codegen::settings;
@@ -40,6 +44,7 @@ use tegal_mir::{
     MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirInstruction, MirLocalId,
     MirTerminator, MirType, MirUnaryOp, MirUnit,
 };
+use tegal_source::{SourceMap, SourceSpan};
 
 /// A code-generation error reported by the Cranelift backend.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,7 +72,8 @@ impl std::error::Error for BackendError {}
 ///
 /// The returned bytes are the object file contents. Linking the object with
 /// `runtime/tegal_runtime.c` produces an executable whose exported `main`
-/// symbol runs the Tegal entry wrapper.
+/// symbol runs the Tegal entry wrapper. No debug sections are written; use
+/// [`emit_object_with_debug`] when source mapping is needed.
 ///
 /// # Errors
 ///
@@ -75,6 +81,30 @@ impl std::error::Error for BackendError {}
 /// with its declared locals, blocks, or functions, or when Cranelift reports
 /// a target, module, or object-emission failure.
 pub fn emit_object(unit: &MirUnit) -> Result<Vec<u8>, BackendError> {
+    emit_object_internal(unit, None)
+}
+
+/// Emits a native relocatable object file with DWARF debug information.
+///
+/// `sources` resolves MIR source spans into file paths, lines, and columns for
+/// the emitted `.debug_line` table and `DW_TAG_subprogram` DIEs. Spans whose
+/// file or offset is not present in `sources` are emitted without a source
+/// location instead of producing a bogus row.
+///
+/// # Errors
+///
+/// Returns the same errors as [`emit_object`], plus DWARF assembly failures.
+pub fn emit_object_with_debug(
+    unit: &MirUnit,
+    sources: &SourceMap,
+) -> Result<Vec<u8>, BackendError> {
+    emit_object_internal(unit, Some(sources))
+}
+
+fn emit_object_internal(
+    unit: &MirUnit,
+    sources: Option<&SourceMap>,
+) -> Result<Vec<u8>, BackendError> {
     validate_unit(unit)?;
 
     let isa_builder = cranelift_native::builder()
@@ -117,11 +147,13 @@ pub fn emit_object(unit: &MirUnit) -> Result<Vec<u8>, BackendError> {
     let runtime = declare_runtime(&mut module, pointer_type)?;
     let target_config = module.target_config();
 
+    let mut debug_functions = Vec::with_capacity(unit.functions.len());
     for (index, function) in unit.functions.iter().enumerate() {
         let mut context = module.make_context();
         context.func.signature = signatures[index].clone();
         let mut builder_context = FunctionBuilderContext::new();
         let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let source_locations;
         {
             let mut emitter = FunctionEmitter {
                 module: &mut module,
@@ -133,8 +165,10 @@ pub fn emit_object(unit: &MirUnit) -> Result<Vec<u8>, BackendError> {
                 pointer_type,
                 variables: Vec::with_capacity(function.locals.len()),
                 blocks: Vec::with_capacity(function.blocks.len()),
+                debug: sources.map(FunctionDebug::new),
             };
             emitter.emit_body(builder, target_config)?;
+            source_locations = emitter.debug.map(|debug| debug.source_locations);
         }
         module
             .define_function(function_ids[index], &mut context)
@@ -144,9 +178,76 @@ pub fn emit_object(unit: &MirUnit) -> Result<Vec<u8>, BackendError> {
                     function.name
                 ))
             })?;
+        if let Some(sources) = sources {
+            let compiled = context.compiled_code().ok_or_else(|| {
+                BackendError::new(format!(
+                    "function '{}' produced no compiled code for debug information",
+                    function.name
+                ))
+            })?;
+            let buffer = &compiled.buffer;
+            let size = u64::try_from(buffer.data().len()).map_err(|_| {
+                BackendError::new(format!(
+                    "function '{}' is too large for debug information",
+                    function.name
+                ))
+            })?;
+            let source_locations = source_locations.unwrap_or_default();
+            let mut rows = Vec::new();
+            let mut last_offset = None;
+            for entry in buffer.get_srclocs_sorted() {
+                if entry.loc.is_default() {
+                    continue;
+                }
+                let location =
+                    source_locations
+                        .get(entry.loc.bits() as usize)
+                        .ok_or_else(|| {
+                            BackendError::new(format!(
+                                "function '{}' references unknown source location #{}",
+                                function.name,
+                                entry.loc.bits()
+                            ))
+                        })?;
+                let offset = u64::from(entry.start);
+                if last_offset == Some(offset) {
+                    continue;
+                }
+                last_offset = Some(offset);
+                rows.push(debug::DebugRow {
+                    offset,
+                    file: location.file,
+                    line: location.line,
+                    column: location.column,
+                });
+            }
+            debug_functions.push(debug::DebugFunction {
+                name: function.name.clone(),
+                symbol: function.symbol.clone(),
+                exported: function.exported,
+                declaration: debug::resolve_span(sources, function.span),
+                size,
+                rows,
+            });
+        }
     }
 
-    let product = module.finish();
+    let mut product = module.finish();
+    if let Some(sources) = sources {
+        let symbols = function_ids
+            .iter()
+            .map(|id| product.function_symbol(*id))
+            .collect::<Vec<_>>();
+        let address_size = u8::try_from(pointer_type.bits() / 8)
+            .map_err(|_| BackendError::new("pointer width cannot be represented in DWARF"))?;
+        debug::write_dwarf(
+            &mut product.object,
+            address_size,
+            sources,
+            &debug_functions,
+            &symbols,
+        )?;
+    }
     product
         .emit()
         .map_err(|error| BackendError::new(format!("failed to emit object file: {error}")))
@@ -340,6 +441,41 @@ fn mir_cl_type(ty: MirType, pointer_type: ClType) -> Result<ClType, BackendError
     }
 }
 
+struct FunctionDebug<'a> {
+    sources: &'a SourceMap,
+    locations: HashMap<SourceSpan, u32>,
+    source_locations: Vec<debug::SourceLocation>,
+}
+
+impl<'a> FunctionDebug<'a> {
+    fn new(sources: &'a SourceMap) -> Self {
+        Self {
+            sources,
+            locations: HashMap::new(),
+            source_locations: Vec::new(),
+        }
+    }
+
+    fn source_loc(&mut self, span: SourceSpan) -> SourceLoc {
+        if let Some(&index) = self.locations.get(&span) {
+            return SourceLoc::new(index);
+        }
+        let Some((file, line, column)) = debug::resolve_span(self.sources, span) else {
+            return SourceLoc::default();
+        };
+        let Ok(index) = u32::try_from(self.source_locations.len()) else {
+            return SourceLoc::default();
+        };
+        if index == u32::MAX {
+            return SourceLoc::default();
+        }
+        self.locations.insert(span, index);
+        self.source_locations
+            .push(debug::SourceLocation { file, line, column });
+        SourceLoc::new(index)
+    }
+}
+
 struct FunctionEmitter<'a> {
     module: &'a mut ObjectModule,
     unit: &'a MirUnit,
@@ -350,6 +486,7 @@ struct FunctionEmitter<'a> {
     pointer_type: ClType,
     variables: Vec<Variable>,
     blocks: Vec<cranelift_codegen::ir::Block>,
+    debug: Option<FunctionDebug<'a>>,
 }
 
 impl FunctionEmitter<'_> {
@@ -368,6 +505,8 @@ impl FunctionEmitter<'_> {
         }
 
         builder.switch_to_block(entry);
+        let declaration_span = self.function.span;
+        self.set_span_srcloc(&mut builder, declaration_span);
         if self.function.exported {
             self.call_runtime(&mut builder, self.runtime.init, &[]);
         }
@@ -398,14 +537,24 @@ impl FunctionEmitter<'_> {
                 builder.switch_to_block(self.blocks[index]);
             }
             for instruction in &block.instructions {
+                self.set_span_srcloc(&mut builder, instruction.span());
                 self.emit_instruction(&mut builder, instruction)?;
             }
+            self.set_span_srcloc(&mut builder, block.terminator.span());
             self.emit_terminator(&mut builder, &block.terminator)?;
         }
 
         builder.seal_all_blocks();
         builder.finalize(target_config);
         Ok(())
+    }
+
+    fn set_span_srcloc(&mut self, builder: &mut FunctionBuilder<'_>, span: SourceSpan) {
+        let Some(debug) = self.debug.as_mut() else {
+            return;
+        };
+        let srcloc = debug.source_loc(span);
+        builder.set_srcloc(srcloc);
     }
 
     fn declare_blocks(

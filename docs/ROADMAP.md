@@ -77,7 +77,8 @@ Implemented for the initial code-generation subset in ADR 0005 and ADR 0006:
 - [x] Cranelift backend (`tegal-backend-cranelift`).
 - [x] Object file emission.
 - [x] Native linker integration (`tegal-linker`, system C compiler driver).
-- [ ] Debug symbols and source mapping.
+- [x] Debug symbols and source mapping (DWARF 4 line table and subprogram DIEs for
+the initial subset; ADR 0010; no local-variable, type, or PDB information yet).
 - [x] Hello World and arithmetic integration tests.
 - [x] Multi-file builds (`tegalc build <FILE>...`; ADR 0006).
 
