@@ -1,8 +1,8 @@
 # 0028 — Address-of a dereference (`&*p` / `&mut *p`)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with address-of on a
-  dereference; address-of static fields, array types, and pointer lifetime tracking
-  remain unimplemented; no full memory-safety claim)
+  dereference; array types and pointer lifetime tracking remain unimplemented, and
+  address-of static fields is added by ADR 0030; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0025](0025-pointer-indexing.md),
@@ -67,7 +67,8 @@ is the pointer value itself with the requested constness; no memory is read or w
 
 ## Limitations (explicitly not implemented)
 
-- No address-of static fields (`&Type.field`) or extern data/globals.
+- No address-of static fields in this ADR (`&Type.field` is added by ADR 0030) and no
+  extern data/globals.
 - No address-of arbitrary expressions other than locals, parameters, pointer indices,
   instance fields, and dereferences (`&(a + b)`, `&call()`, `&(*p)` still report
   `TGL-E2034`).
@@ -108,6 +109,6 @@ is the pointer value itself with the requested constness; no memory is read or w
 - The slice adds no new MIR instructions or runtime support: it reuses the existing
   pointer representation and the existing `unsafe` gate, keeping the compiler crates
   free of `unsafe` Rust, hidden allocation, and reference counting.
-- The roadmap item stays partial/unchecked: address-of static fields, function
-  pointers, variadics, extern data, inline assembly, C layout rules, array types, and
-  pointer lifetime tracking remain open, and no full memory-safety claim is made.
+- The roadmap item stays partial/unchecked: function pointers, variadics, extern data,
+  inline assembly, C layout rules, array types, and pointer lifetime tracking remain
+  open, and no full memory-safety claim is made.

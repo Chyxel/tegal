@@ -2094,6 +2094,98 @@ fn build_runs_address_of_dereference_with_extern_c_object() {
     assert!(run.stderr.is_empty());
 }
 
+const STATIC_FIELD_ADDRESS_C_SOURCE: &str = r#"int tegal_bump_global(int *slot) {
+    *slot += 7;
+    return *slot;
+}
+"#;
+
+const STATIC_FIELD_ADDRESS_PROGRAM: &str = r#"class Counter {
+    static int count = 5;
+    static final int limit = 40;
+}
+
+class Native {
+    @Extern("tegal_bump_global")
+    static int bump(ptr<int> slot);
+}
+
+class Main {
+    public static void main(String[] args) {
+        unsafe {
+            ptr<int> slot = &mut Counter.count;
+            System.out.println(*slot);
+            *slot = 11;
+            System.out.println(Counter.count);
+            ptr<const int> peek = &Counter.count;
+            System.out.println(*peek);
+            ptr<const int> bound = &Counter.limit;
+            System.out.println(*bound);
+            System.out.println(Native.bump(slot));
+            System.out.println(Counter.count);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_static_field_address_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-static-field-address");
+    let c_source = dir.join("static_field_address.c");
+    let object = dir.join(if cfg!(windows) {
+        "static_field_address.obj"
+    } else {
+        "static_field_address.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("static-field-address"));
+    std::fs::write(&c_source, STATIC_FIELD_ADDRESS_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, STATIC_FIELD_ADDRESS_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"5\n11\n11\n40\n18\n18\n");
+    assert!(run.stderr.is_empty());
+}
+
 const FLOAT_CAST_C_SOURCE: &str = r#"double tegal_scale(double value) {
     return value * 2.0;
 }

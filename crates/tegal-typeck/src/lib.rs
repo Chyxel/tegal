@@ -4504,7 +4504,7 @@ impl Checker {
                     self.error(
                         "TGL-E2034",
                         format!(
-                            "taking the address of '{}' in this subset requires an instance field",
+                            "taking the address of '{}' in this subset requires a field access",
                             name.name
                         ),
                         expression.span,
@@ -4516,18 +4516,10 @@ impl Checker {
         let Some(info) = self.field_info(field_id) else {
             return HirExpr::error(expression.span);
         };
-        if info.is_static {
-            self.error(
-                "TGL-E2034",
-                format!(
-                    "cannot take the address of static field '{}' in this subset",
-                    name.name
-                ),
-                expression.span,
-            );
-            return HirExpr::error(expression.span);
-        }
-        if !has_receiver {
+        // Static fields (ADR 0030) and instance fields (ADR 0027) are both
+        // addressable; instance fields need an explicit receiver, while static
+        // fields may be addressed through the type name or an instance.
+        if !info.is_static && !has_receiver {
             return HirExpr::error(expression.span);
         }
         if mutable && info.is_final {

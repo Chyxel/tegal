@@ -125,6 +125,6 @@ rules.
   counting, or `unsafe` Rust; it reuses `MirInstruction::Cast` and the existing
   Cranelift instruction set.
 - The roadmap item stays partial/unchecked: boolean/reference casts, function pointers,
-  variadics, extern data, inline assembly, C layout/struct rules, array types,
-  address-of static fields, and pointer lifetime/validity tracking remain open, and no
-  full memory-safety claim is made.
+  variadics, extern data, inline assembly, C layout/struct rules, array types, and
+  pointer lifetime/validity tracking remain open, and no full memory-safety claim is
+  made.

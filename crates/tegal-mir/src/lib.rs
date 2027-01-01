@@ -576,6 +576,17 @@ pub enum MirInstruction {
         /// The originating source span.
         span: SourceSpan,
     },
+    /// Computes the raw address of a static-field global slot into `dest` (a
+    /// [`MirType::Pointer`] local; ADR 0030). The slot is neither loaded nor
+    /// stored.
+    GlobalAddress {
+        /// The destination local of type [`MirType::Pointer`].
+        dest: MirLocalId,
+        /// The static-field global whose slot is addressed.
+        global: MirGlobalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
     /// Loads a value of the destination local's type from the raw address
     /// held in `pointer`.
     LoadIndirect {
@@ -706,6 +717,7 @@ impl MirInstruction {
             | Self::StoreGlobal { span, .. }
             | Self::AddressOfLocal { span, .. }
             | Self::FieldAddress { span, .. }
+            | Self::GlobalAddress { span, .. }
             | Self::LoadIndirect { span, .. }
             | Self::StoreIndirect { span, .. }
             | Self::CheckNonNull { span, .. }
@@ -2926,13 +2938,6 @@ impl<'a> FnLower<'a> {
                 expression.span,
             ));
         };
-        if field.is_static {
-            return Err(LowerError::new(
-                "TGL-E3003",
-                "internal MIR lowering error: address of static field".to_owned(),
-                expression.span,
-            ));
-        }
         if map_type(unit, &field.ty).is_none() {
             return Err(LowerError::new(
                 "TGL-E3001",
@@ -2942,6 +2947,35 @@ impl<'a> FnLower<'a> {
                 ),
                 field.span,
             ));
+        }
+        let result_ty = self.value_type(expression)?;
+        if result_ty != MirType::Pointer {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: address-of result is not a pointer".to_owned(),
+                expression.span,
+            ));
+        }
+        if field.is_static {
+            if let Some(receiver) = receiver {
+                if !matches!(receiver.kind, HirExprKind::Super) {
+                    let _ = self.lower_value(receiver)?;
+                }
+            }
+            let Some(global) = self.context.static_fields.get(&field_id).copied() else {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: static field has no global".to_owned(),
+                    field.span,
+                ));
+            };
+            let dest = self.declare_local(None, result_ty);
+            self.emit(MirInstruction::GlobalAddress {
+                dest,
+                global,
+                span: expression.span,
+            });
+            return Ok(Some(dest));
         }
         let Some(receiver) = receiver else {
             return Err(LowerError::new(
@@ -2967,14 +3001,6 @@ impl<'a> FnLower<'a> {
                     field.span,
                 )
             })?;
-        let result_ty = self.value_type(expression)?;
-        if result_ty != MirType::Pointer {
-            return Err(LowerError::new(
-                "TGL-E3003",
-                "internal MIR lowering error: address-of result is not a pointer".to_owned(),
-                expression.span,
-            ));
-        }
         let dest = self.declare_local(None, result_ty);
         self.emit(MirInstruction::FieldAddress {
             dest,

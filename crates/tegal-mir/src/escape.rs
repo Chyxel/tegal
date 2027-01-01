@@ -104,9 +104,9 @@ fn is_reference(function: &MirFunction, local: MirLocalId) -> bool {
 
 /// Whether `function` performs a raw-pointer operation on an object reference
 /// (taking the address of a reference local, taking the address of an instance
-/// field of a reference, loading a reference through a pointer, or storing a
-/// reference through a pointer; ADR 0022, ADR 0027). Raw pointers are an
-/// `unsafe` boundary, so the analysis conservatively assumes that every
+/// or static field, loading a reference through a pointer, or storing a
+/// reference through a pointer; ADR 0022, ADR 0027, ADR 0030). Raw pointers are
+/// an `unsafe` boundary, so the analysis conservatively assumes that every
 /// reference in such a function may escape through the pointer.
 fn uses_reference_pointer(function: &MirFunction) -> bool {
     function.blocks.iter().any(|block| {
@@ -115,7 +115,7 @@ fn uses_reference_pointer(function: &MirFunction) -> bool {
             .iter()
             .any(|instruction| match instruction {
                 MirInstruction::AddressOfLocal { local, .. } => is_reference(function, *local),
-                MirInstruction::FieldAddress { .. } => true,
+                MirInstruction::FieldAddress { .. } | MirInstruction::GlobalAddress { .. } => true,
                 MirInstruction::LoadIndirect { dest, .. } => is_reference(function, *dest),
                 MirInstruction::StoreIndirect { value, .. } => is_reference(function, *value),
                 _ => false,

@@ -1,9 +1,9 @@
 # 0027 — Address-of an instance field (`&obj.field` / `&mut obj.field`)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0026 with
-  address-of on instance fields; address-of static fields, implicit `this` fields,
-  array types, and pointer lifetime tracking remain unimplemented, and `&*p` is
-  specified separately in ADR 0028; no full memory-safety claim)
+  address-of on instance fields; implicit `this` fields, array types, and pointer
+  lifetime tracking remain unimplemented, `&*p` is specified separately in ADR 0028,
+  and address-of static fields is added by ADR 0030; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0026](0026-address-of-pointer-index.md),
@@ -41,10 +41,9 @@ neither loaded nor stored when the address is formed.
 2. **Validation and diagnostics.** The operand goes through ordinary member access first
    (field lookup `TGL-E2007`, accessibility `TGL-E2006`/`TGL-E2008`, instance field
    through type name `TGL-E2015`), and then:
-   - only instance fields can be addressed; a static field (`&mut Type.field`) reports
-     `TGL-E2034` ("cannot take the address of static field '...' in this subset"), and
-     other member expressions such as enum constants report `TGL-E2034` ("taking the
-     address of '...' in this subset requires an instance field");
+   - only instance fields can be addressed in this ADR (address-of a static field is
+     added by ADR 0030); other member expressions such as enum constants report
+     `TGL-E2034` ("taking the address of '...' in this subset requires a field access");
    - `&mut` on a `final` field reports `TGL-E2008` ("cannot take a mutable address of
      final field '...'"); `&` on a `final` field is allowed and produces
      `ptr<const T>`;
@@ -89,8 +88,8 @@ neither loaded nor stored when the address is formed.
 
 ## Limitations (explicitly not implemented)
 
-- No address-of static fields (`&Type.field`) or extern data/globals; static object
-  storage remains unimplemented, and static field address-of reports `TGL-E2034`.
+- No address-of static fields in this ADR (`&Type.field` is added by ADR 0030) and no
+  extern data/globals; static object storage remains unimplemented.
 - No address-of an implicit `this` field through a bare name (`&field`); write
   `&this.field`. No address-of arbitrary expressions (`&(a + b)`, `&call()`), which
   still report `TGL-E2034`; `&*p` is specified in ADR 0028.
@@ -113,9 +112,9 @@ neither loaded nor stored when the address is formed.
   `ptr<T>`/`ptr<const T>` result types and the `Unary { AddressOf*, Field { receiver } }`
   HIR shape.
 - Type-checker test `address_of_field_validates_safety_context_modifiers_and_target`
-  covers safe-code `TGL-E2028`, `&mut` on a `final` field `TGL-E2008`, static fields,
-  enum constants, parenthesized operands, and bare implicit `this` field names
-  `TGL-E2034`, plus a positive case for `&` on a `final` field.
+  covers safe-code `TGL-E2028` for instance and static fields, `&mut` on a `final`
+  static field `TGL-E2008`, enum constants, parenthesized operands, and bare implicit
+  `this` field names `TGL-E2034`, plus a positive case for `&` on a `final` field.
 - Formatter test `formats_address_of_field` round-trips `&mut box.value`,
   `&box.value`, and `*&mut box.value`.
 - MIR test `address_of_field_lowers_to_field_address_without_indirect_access` checks the
@@ -135,6 +134,6 @@ neither loaded nor stored when the address is formed.
 - The new `FieldAddress` MIR instruction is the first raw-pointer operation whose
   address arithmetic is folded into MIR lowering rather than emitted as `Binary::Add`;
   it reuses the ADR 0024 pointer representation and needs no new runtime support.
-- The roadmap item stays partial/unchecked: address-of static fields, function
-  pointers, variadics, extern data, inline assembly, C layout rules, array types, and
-  pointer lifetime tracking remain open, and no full memory-safety claim is made.
+- The roadmap item stays partial/unchecked: function pointers, variadics, extern data,
+  inline assembly, C layout rules, array types, and pointer lifetime tracking remain
+  open, and no full memory-safety claim is made.

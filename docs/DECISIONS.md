@@ -163,17 +163,21 @@ validated by implementation and tests.
    `ptr<const T>`/`ptr<T>` element addresses without a load or store, gated by `unsafe`;
    `&mut` through `ptr<const T>` rejected with `TGL-E2034`). ADR 0027 adds address-of an
    instance field (`&obj.field`/`&mut obj.field` producing `ptr<const T>`/`ptr<T>` via a
-   new `FieldAddress` MIR instruction, gated by `unsafe`; static fields, implicit `this`
-   fields, and `&mut` on `final` fields rejected with `TGL-E2034`/`TGL-E2008`). ADR 0028
+   new `FieldAddress` MIR instruction, gated by `unsafe`; implicit `this`
+   fields rejected with `TGL-E2034` and `&mut` on `final` fields rejected with
+   `TGL-E2008`). ADR 0028
    adds address-of a dereference (`&*p`/`&mut *p` yielding the pointer value itself as
    `ptr<const T>`/`ptr<T>` with no load or store and no new MIR instructions, gated by
    `unsafe`; `&mut` through `ptr<const T>` and non-pointer dereference operands rejected
    with `TGL-E2034`). ADR 0029 adds explicit floating-point casts between the integer
    family and `float`/`double` and between `float` and `double` in safe code, with
    float-to-integer casts truncating toward zero and saturating (pointer-to-float and
-   float-to-pointer casts stay rejected). Boolean and reference casts, function pointers,
+   float-to-pointer casts stay rejected). ADR 0030 adds address-of a static field
+   (`&Type.field`/`&mut Type.field` producing `ptr<const T>`/`ptr<T>` through a new
+   `GlobalAddress` MIR instruction, gated by `unsafe`; `&mut` on `final` static fields
+   rejected with `TGL-E2008`). Boolean and reference casts, function pointers,
    variadic declarations, extern data, inline assembly, C layout/struct rules, array
-   types, address-of static fields, and pointer lifetime/validity tracking remain
+   types, and pointer lifetime/validity tracking remain
    unimplemented; raw pointers are unchecked boundary
    values that can dangle or go out of bounds, so this subset is not a full
    memory-safety claim. Full lifetime/region inference beyond last-use borrow regions,
@@ -219,7 +223,7 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029 subsets: function
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030 subsets: function
   pointers, variadic extern declarations, extern data/globals, C struct/layout ABI
   across FFI, pointer lifetime/validity tracking, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind

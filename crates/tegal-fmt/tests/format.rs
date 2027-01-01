@@ -455,6 +455,21 @@ fn formats_address_of_field() {
 }
 
 #[test]
+fn formats_address_of_static_field() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class Counter{static int count;}class A{static ptr<int> f(){unsafe{return &mut Counter.count;}}static ptr<const int> g(){unsafe{return &Counter.count;}}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class Counter {\n    static int count;\n}\n\nclass A {\n    static ptr<int> f() {\n        unsafe {\n            return &mut Counter.count;\n        }\n    }\n\n    static ptr<const int> g() {\n        unsafe {\n            return &Counter.count;\n        }\n    }\n}\n"
+    );
+    let reparsed = format_source(FileId::new(0), &formatted).unwrap();
+    assert_eq!(reparsed, formatted);
+}
+
+#[test]
 fn formats_address_of_dereference() {
     let formatted = format_source(
         FileId::new(0),

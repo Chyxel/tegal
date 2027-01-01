@@ -2549,6 +2549,68 @@ class Main {
 }
 
 #[test]
+fn address_of_static_field_lowers_to_global_address_without_load() {
+    const PROGRAM: &str = r#"class Counter {
+    static int count = 5;
+    static int total;
+
+    static ptr<int> mutableSlot() {
+        unsafe {
+            return &mut Counter.count;
+        }
+    }
+
+    static ptr<const int> readonlySlot() {
+        unsafe {
+            return &Counter.total;
+        }
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Counter.count);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    for (function_name, field_name) in [
+        ("Counter.mutableSlot", "Counter.count"),
+        ("Counter.readonlySlot", "Counter.total"),
+    ] {
+        let global_id = unit
+            .globals
+            .iter()
+            .find(|global| global.name == field_name)
+            .map(|global| global.id)
+            .unwrap_or_else(|| panic!("missing global for {field_name}"));
+        let pointer = function(&unit, function_name);
+        let mut addressed = None;
+        for block in &pointer.blocks {
+            for instruction in &block.instructions {
+                match instruction {
+                    MirInstruction::GlobalAddress { dest, global, .. } => {
+                        assert_eq!(local_type(pointer, *dest), MirType::Pointer);
+                        assert_eq!(*global, global_id);
+                        addressed = Some(*dest);
+                    }
+                    MirInstruction::LoadGlobal { .. }
+                    | MirInstruction::StoreGlobal { .. }
+                    | MirInstruction::LoadIndirect { .. }
+                    | MirInstruction::StoreIndirect { .. } => {
+                        panic!("address-of a static field must not load or store the field");
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            addressed.is_some(),
+            "{function_name} must emit GlobalAddress"
+        );
+    }
+    assert!(dump::unit(&unit).contains("= globaladdr global#"));
+}
+
+#[test]
 fn address_of_dereference_lowers_without_indirect_access() {
     const PROGRAM: &str = r#"class Main {
     static ptr<int> slot(ptr<int> values) {

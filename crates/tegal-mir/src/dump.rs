@@ -283,6 +283,17 @@ fn write_instruction(
                 object.raw()
             );
         }
+        MirInstruction::GlobalAddress { dest, global, .. } => {
+            let symbol = unit
+                .global(*global)
+                .map_or("<unknown>", |global| global.symbol.as_str());
+            let _ = writeln!(
+                out,
+                "      local#{} = globaladdr global#{} {symbol}",
+                dest.raw(),
+                global.raw()
+            );
+        }
         MirInstruction::LoadIndirect { dest, pointer, .. } => {
             let _ = writeln!(
                 out,

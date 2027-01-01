@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -205,14 +205,19 @@ pointer index (`&p[i]`/`&mut p[i]` as the computed element address `p + i`, prod
 `ptr<const T>` with `TGL-E2034`); ADR 0027 adds address-of an instance field
 (`&obj.field`/`&mut obj.field` producing `ptr<const T>`/`ptr<T>` from the field's
 layout offset through a `FieldAddress` MIR instruction, with no field load or store,
-rejecting static fields (`TGL-E2034`) and `&mut` on `final` fields (`TGL-E2008`)); ADR 0028
+rejecting bare implicit `this` field names (`TGL-E2034`) and `&mut` on `final` fields
+(`TGL-E2008`), with address-of static fields added by ADR 0030); ADR 0028
 adds address-of a dereference (`&*p`/`&mut *p` yielding the pointer value itself as
 `ptr<const T>`/`ptr<T>` with no load or store and no new MIR instructions, rejecting
 `&mut` through `ptr<const T>` and non-pointer dereference operands with `TGL-E2034`);
 ADR 0029 adds explicit floating-point casts between integer primitives and
 `float`/`double` and between `float` and `double` in safe code, with float-to-integer
 casts truncating toward zero and saturating, while pointer-to-float, float-to-pointer,
-boolean, and reference casts remain rejected (`TGL-E2034`).
+boolean, and reference casts remain rejected (`TGL-E2034`); ADR 0030 adds address-of a
+static field (`&Type.field`/`&mut Type.field` producing `ptr<const T>`/`ptr<T>` as the
+static field's global slot address through a `GlobalAddress` MIR instruction with no
+load or store, rejecting `&mut` on `final` static fields with `TGL-E2008` and
+non-field member operands with `TGL-E2034`).
 Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
@@ -276,14 +281,17 @@ ADR 0026 adds address-of a pointer index (`&p[i]`/`&mut p[i]` as pointer additio
 no indirect access, `&mut` through `ptr<const T>` rejected, `TGL-E2028`, `TGL-E2034`),
 and ADR 0027 adds address-of an instance field (`&obj.field`/`&mut obj.field` as a
 `FieldAddress` on the object reference plus the field layout offset, with no field
-access, static fields and bare implicit `this` field names rejected `TGL-E2034`, and
+access, bare implicit `this` field names rejected `TGL-E2034`, and
 `&mut` on `final` fields rejected `TGL-E2008`), and ADR 0028 adds address-of a
 dereference (`&*p`/`&mut *p` evaluating the pointer operand once and returning the same
 pointer value with no indirect access and no new MIR instructions, `&mut` through
 `ptr<const T>` and non-pointer dereference operands rejected `TGL-E2034`), and ADR 0029
 adds explicit floating-point casts (`int`-family to/from `float`/`double` and `float` to
 `double`/`double` to `float` in safe code, with float-to-integer truncation and
-saturation, rejecting pointer-to-float and float-to-pointer casts with `TGL-E2034`);
+saturation, rejecting pointer-to-float and float-to-pointer casts with `TGL-E2034`),
+and ADR 0030 adds address-of a static field (`&Type.field`/`&mut Type.field` as a
+`GlobalAddress` on the static field's global slot with no load or store, rejecting
+`&mut` on `final` static fields `TGL-E2008` and non-field member operands `TGL-E2034`);
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals and instance-field addresses are the current
 leak case: a function that

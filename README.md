@@ -43,8 +43,9 @@ compilation for single- and multi-file programs (see
 `docs/adr/0025-pointer-indexing.md`,
 `docs/adr/0026-address-of-pointer-index.md`,
 `docs/adr/0027-address-of-field.md`,
-`docs/adr/0028-address-of-dereference.md`, and
-`docs/adr/0029-explicit-floating-point-casts.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0028-address-of-dereference.md`,
+`docs/adr/0029-explicit-floating-point-casts.md`, and
+`docs/adr/0030-address-of-static-field.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -91,21 +92,24 @@ ADR 0026 adds address-of a pointer index (`&p[i]` producing `ptr<const T>` and
 `&mut p[i]` producing `ptr<T>` without a load or store, `unsafe`-gated; `TGL-E2028`,
 `TGL-E2034`). ADR 0027 adds address-of an instance field (`&obj.field` producing
 `ptr<const T>` and `&mut obj.field` producing `ptr<T>` from the field layout offset with
-no field load or store, `unsafe`-gated; static fields and bare implicit `this` names are
+no field load or store, `unsafe`-gated; bare implicit `this` names are
 rejected with `TGL-E2034` and `&mut` on a `final` field with `TGL-E2008`). ADR 0028 adds
 address-of a dereference (`&*p` producing `ptr<const T>` and `&mut *p` producing
 `ptr<T>` from the pointer value itself with no load or store, `unsafe`-gated; `&mut`
 through `ptr<const T>` and non-pointer dereference operands report `TGL-E2034`). ADR 0029 adds explicit floating-point casts (`int`-family to/from
 `float`/`double` and `float`/`double` narrowing/widening in safe code; float-to-integer
 casts truncate toward zero and saturate, while pointer-to-float, float-to-pointer,
-boolean, and reference casts are rejected).
+boolean, and reference casts are rejected). ADR 0030 adds address-of a static field
+(`&Type.field` producing `ptr<const T>` and `&mut Type.field` producing `ptr<T>` from
+the static field's global slot address with no load or store, `unsafe`-gated; `&mut`
+on a `final` static field reports `TGL-E2008` and non-field member operands report
+`TGL-E2034`).
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
 Full lifetime/region inference, complete ARC/weak coverage, remaining raw-pointer/FFI
 rules (function pointers, variadics, extern data, inline assembly, C layout rules,
-boolean/reference casts, array types, address-of static fields, and pointer
-lifetime tracking), and full memory-safety claims
+boolean/reference casts, array types, and pointer lifetime tracking), and full memory-safety claims
 are not implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
 and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
 schemas are planned interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
@@ -121,9 +125,10 @@ Phase 5 implements partial memory-safety slices: static analysis and the `@Unsaf
 boundary gate (ADR 0012), escape analysis and stack placement (ADR 0013), explicit
 storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bindings
 (ADR 0021), the initial raw-pointer/C ABI FFI subset with casts, pointer arithmetic,
-pointer indexing, address-of a pointer index, address-of an instance field, and
-address-of a dereference, and explicit floating-point casts (ADR 0022, ADR 0024, ADR 0025,
-ADR 0026, ADR 0027, ADR 0028, ADR 0029),
+pointer indexing, address-of a pointer index, address-of an instance field,
+address-of a dereference, address-of a static field, and explicit floating-point casts
+(ADR 0022, ADR 0024, ADR 0025,
+ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030),
 and whole-program
 no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
 ADR 0023); the Phase 5 exit

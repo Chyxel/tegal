@@ -67,8 +67,9 @@ Proposed types:
 
 Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only pointee)
 are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts (including
-floating-point casts in ADR 0029) and raw pointer arithmetic in ADR 0024 and raw-pointer
-indexing (`p[i]`) in ADR 0025; see §13.
+floating-point casts in ADR 0029), raw pointer arithmetic in ADR 0024, raw-pointer
+indexing (`p[i]`) in ADR 0025, and address-of a static field (`&Type.field`) in
+ADR 0030; see §13.
 
 Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
 rules must be specified before stabilization.
@@ -484,9 +485,14 @@ and C ABI FFI declarations to that gate:
   `&mut p[i]` through `ptr<const T>` is rejected (`TGL-E2034`), and no load or store is
   performed. `&obj.field` produces `ptr<const T>` and `&mut obj.field` produces `ptr<T>`
   for an instance field of a class object with an explicit receiver (`this.field`,
-  `super.field`, `box.field`); the field is neither loaded nor stored, static fields and
-  non-field member expressions report `TGL-E2034`, `&mut` on a `final` field reports
-  `TGL-E2008`, and a bare implicit `this` field name (`&field`) reports `TGL-E2034`.
+  `super.field`, `box.field`); the field is neither loaded nor stored, non-field member
+  expressions report `TGL-E2034`, `&mut` on a `final` field reports `TGL-E2008`, and a
+  bare implicit `this` field name (`&field`) reports `TGL-E2034`. `&Type.field` produces
+  `ptr<const T>` and `&mut Type.field` produces `ptr<T>` for a static field (ADR 0030);
+  the address is the static field's global slot without a load or store, a receiver
+  expression (`&counter.field`, `&this.field`) is evaluated for side effects only,
+  `&mut` on a `final` static field reports `TGL-E2008`, and other member expressions
+  report `TGL-E2034`.
   `&*p` produces `ptr<const T>` and `&mut *p` produces `ptr<T>` for a raw pointer `p` of
   type `ptr<T>` or `ptr<const T>` (ADR 0028); both evaluate the pointer operand once and
   yield the same address value with no load or store, `&mut *p` through `ptr<const T>`
@@ -542,7 +548,7 @@ and C ABI FFI declarations to that gate:
   `tegalc build --object <PATH>`.
 - **Limitations.** Boolean/reference casts (floating-point casts added by ADR 0029), function-pointer types,
   variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
-  rules, array types, address-of static fields, pointer arithmetic over
+  rules, array types, pointer arithmetic over
   non-C-ABI pointees, and pointer lifetime/validity tracking remain unimplemented. Raw
   pointers are not lifetime- or validity-checked; they may be null or dangle, pointer
   arithmetic may form out-of-bounds or dangling pointers, and `unsafe` code is

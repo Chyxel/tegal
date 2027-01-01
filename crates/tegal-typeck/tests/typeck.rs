@@ -6379,18 +6379,31 @@ class A {
         ),
         (
             r#"class Box {
-    static int count;
+    static final int fixed = 1;
 }
 
 class A {
     ptr<int> f() {
         unsafe {
-            return &mut Box.count;
+            return &mut Box.fixed;
         }
     }
 }
 "#,
-            "TGL-E2034",
+            "TGL-E2008",
+        ),
+        (
+            r#"class Box {
+    static int count;
+}
+
+class A {
+    ptr<const int> f() {
+        return &Box.count;
+    }
+}
+"#,
+            "TGL-E2028",
         ),
         (
             r#"enum Kind {
@@ -6455,6 +6468,117 @@ class A {
 }
 "#,
     );
+}
+
+#[test]
+fn address_of_static_field_lowers_to_field_pointer() {
+    let unit = check_ok(
+        r#"class Counter {
+    static int count = 1;
+    static final int limit = 10;
+    static int total;
+
+    static ptr<int> mutableOwn() {
+        unsafe {
+            return &mut Counter.count;
+        }
+    }
+
+    static ptr<const int> readonlyOwn() {
+        unsafe {
+            return &Counter.total;
+        }
+    }
+}
+
+class A {
+    ptr<int> mutableForeign() {
+        unsafe {
+            return &mut Counter.count;
+        }
+    }
+
+    ptr<const int> readonlyForeign() {
+        unsafe {
+            return &Counter.limit;
+        }
+    }
+
+    ptr<int> mutableThroughInstance(Counter counter) {
+        unsafe {
+            return &mut counter.total;
+        }
+    }
+}
+"#,
+    );
+
+    for (type_index, name, expected, operator, has_receiver) in [
+        (
+            0,
+            "mutableOwn",
+            "ptr<int>",
+            UnaryOperator::AddressOfMut,
+            false,
+        ),
+        (
+            0,
+            "readonlyOwn",
+            "ptr<const int>",
+            UnaryOperator::AddressOf,
+            false,
+        ),
+        (
+            1,
+            "mutableForeign",
+            "ptr<int>",
+            UnaryOperator::AddressOfMut,
+            false,
+        ),
+        (
+            1,
+            "readonlyForeign",
+            "ptr<const int>",
+            UnaryOperator::AddressOf,
+            false,
+        ),
+        (
+            1,
+            "mutableThroughInstance",
+            "ptr<int>",
+            UnaryOperator::AddressOfMut,
+            true,
+        ),
+    ] {
+        let function = method(&unit, type_index, name);
+        let HirStatement::Unsafe { block, .. } = &function.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("expected unsafe block");
+        };
+        let HirStatement::Return {
+            value: Some(value), ..
+        } = &block.statements[0]
+        else {
+            panic!("expected return");
+        };
+        assert_eq!(value.ty.to_string(), expected);
+        let HirExprKind::Unary {
+            operator: actual,
+            operand,
+        } = &value.kind
+        else {
+            panic!("expected address-of");
+        };
+        assert_eq!(*actual, operator);
+        let HirExprKind::Field { receiver, .. } = &operand.kind else {
+            panic!("address-of must operate on a field access");
+        };
+        assert_eq!(
+            receiver.is_some(),
+            has_receiver,
+            "receiver shape for {name}"
+        );
+    }
 }
 
 #[test]

@@ -25,8 +25,8 @@ static memory-safety analysis and the `@Unsafe`/`unsafe` boundary gate (ADR 0012
 analysis with automatic stack placement (ADR 0013), raw-pointer/C ABI FFI rules
 (ADR 0022), explicit casts and pointer arithmetic in `unsafe` (ADR 0024),
 raw-pointer indexing (ADR 0025), address-of a pointer index (ADR 0026), address-of an
-instance field (ADR 0027), address-of a dereference (ADR 0028), and explicit
-floating-point casts (ADR 0029). The
+instance field (ADR 0027), address-of a dereference (ADR 0028), explicit
+floating-point casts (ADR 0029), and address-of a static field (ADR 0030). The
 ecosystem primitives in §9 are **proposed / planned** and are not
 implemented, mature, or audited.
 
@@ -185,7 +185,7 @@ registry), and self-hosting are subsequent milestones; they must not be represen
 capabilities until implemented and tested. Phase 4 inheritance and the Phase 5 static
 memory-safety subset with the `@Unsafe`/`unsafe` boundary gate, stack placement, and
 raw-pointer/C ABI FFI rules are only the initial subsets recorded in ADR 0011, ADR 0012,
-ADR 0013, and ADR 0015–0029.
+ADR 0013, and ADR 0015–0030.
 
 ## 8. Success metrics
 

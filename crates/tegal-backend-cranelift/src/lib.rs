@@ -1108,6 +1108,9 @@ impl FunctionEmitter<'_> {
                 offset,
                 ..
             } => self.emit_field_address(builder, *dest, *object, *offset),
+            MirInstruction::GlobalAddress { dest, global, .. } => {
+                self.emit_global_address(builder, *dest, *global)
+            }
             MirInstruction::LoadIndirect { dest, pointer, .. } => {
                 let (address, pointer_type) = self.use_local(builder, *pointer)?;
                 if pointer_type != MirType::Pointer {
@@ -1408,6 +1411,20 @@ impl FunctionEmitter<'_> {
             .ins()
             .store(MemFlagsData::trusted(), stored, address, 0);
         Ok(())
+    }
+
+    /// Defines `dest` with the symbol address of a static-field global slot
+    /// (ADR 0030), without loading or storing the slot.
+    fn emit_global_address(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: MirLocalId,
+        global: MirGlobalId,
+    ) -> Result<(), BackendError> {
+        let data_id = self.global_data_id(global)?;
+        let data_ref = self.module.declare_data_in_func(data_id, builder.func);
+        let address = builder.ins().symbol_value(self.pointer_type, data_ref);
+        self.define_local(builder, dest, address)
     }
 
     fn global_data_id(&self, global: MirGlobalId) -> Result<DataId, BackendError> {

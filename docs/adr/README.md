@@ -45,6 +45,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0027 — Address-of an instance field (`&obj.field` / `&mut obj.field`)](0027-address-of-field.md)
 - [0028 — Address-of a dereference (`&*p` / `&mut *p`)](0028-address-of-dereference.md)
 - [0029 — Explicit floating-point casts (`int`-family to/from `float`/`double`)](0029-explicit-floating-point-casts.md)
+- [0030 – Address-of a static field (`&Type.field` / `&mut Type.field`)](0030-address-of-static-field.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -118,12 +119,16 @@ pointees, non-integer indices rejected); ADR 0026 adds address-of a pointer inde
 store, `unsafe`-gated, `&mut` through `ptr<const T>` rejected); ADR 0027 adds address-of
 an instance field (`&obj.field`/`&mut obj.field` as `ptr<const T>`/`ptr<T>` field
 addresses without a load or store through a new `FieldAddress` MIR instruction,
-`unsafe`-gated, `&mut` on `final` fields and static-field address-of rejected); ADR 0028
+`unsafe`-gated, `&mut` on `final` fields rejected, with static-field address-of added
+by ADR 0030); ADR 0028
 adds address-of a dereference (`&*p`/`&mut *p` yielding the pointer value itself as
 `ptr<const T>`/`ptr<T>` with no load or store and no new MIR instructions, `unsafe`-gated,
 `&mut` through `ptr<const T>` and non-pointer dereference operands rejected); ADR 0029
 adds explicit floating-point casts between the integer family and `float`/`double` and
 between `float` and `double` in safe code (float-to-integer casts truncate toward zero
 and saturate; pointer-to-float, float-to-pointer, boolean, and reference casts remain
-rejected); array
-types, address-of static fields, and pointer lifetime tracking remain unimplemented.
+rejected); ADR 0030 adds address-of a static field (`&Type.field`/`&mut Type.field`
+yielding the static field's global slot address as `ptr<const T>`/`ptr<T>` through a
+new `GlobalAddress` MIR instruction with no load or store, `unsafe`-gated, `&mut` on
+`final` static fields rejected `TGL-E2008`); array
+types and pointer lifetime tracking remain unimplemented.
