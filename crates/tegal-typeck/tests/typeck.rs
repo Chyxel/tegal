@@ -7094,3 +7094,208 @@ class Main {
 "#,
     );
 }
+
+#[test]
+fn returning_a_local_address_through_a_local_pointer_is_rejected() {
+    for source in [
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            return p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<const int> f() {
+        int value = 1;
+        unsafe {
+            ptr<const int> p = &value;
+            return p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(ptr<int> p) {
+        int value = 1;
+        unsafe {
+            p = &mut value;
+            return p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            ptr<int> q = p;
+            return q;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            ptr<int> q = p + 1;
+            return q;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            return p - 1;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static usize f() {
+        int value = 1;
+        unsafe {
+            usize address = &mut value as usize;
+            return address;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static usize f() {
+        int value = 1;
+        unsafe {
+            usize address = &mut value as usize;
+            usize offset = address + 4;
+            return offset;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(int value) {
+        unsafe {
+            ptr<int> p = &mut value;
+            return p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            ptr<int> q = &mut *p;
+            return q;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            return &mut *p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            ptr<int> p = &mut value;
+            ptr<int> q = &mut p[0];
+            return q;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2034");
+    }
+    assert_has_code(
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        ptr<int> p = &mut value;
+        return p;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    check_ok(
+        r#"class Box {
+    int value;
+}
+
+class Counter {
+    static int count = 1;
+}
+
+class Main {
+    static ptr<int> passthrough(ptr<int> p) {
+        return p;
+    }
+
+    static ptr<int> fromField(Box box) {
+        unsafe {
+            ptr<int> slot = &mut box.value;
+            return slot;
+        }
+    }
+
+    static ptr<int> fromStatic() {
+        unsafe {
+            ptr<int> slot = &mut Counter.count;
+            return slot;
+        }
+    }
+
+    static ptr<int> fromIndex(ptr<int> values) {
+        unsafe {
+            ptr<int> slot = &mut values[0];
+            return slot;
+        }
+    }
+
+    static ptr<int> fromDeref(ptr<int> p) {
+        unsafe {
+            ptr<int> slot = &mut *p;
+            return slot;
+        }
+    }
+
+    static ptr<int> fromParameter(ptr<int> p) {
+        unsafe {
+            ptr<int> slot = p;
+            return slot;
+        }
+    }
+
+    static int useLocal() {
+        int value = 1;
+        unsafe {
+            ptr<int> slot = &mut value;
+            *slot = 5;
+            ptr<int> alias = slot;
+            *alias = *slot + 1;
+            return value;
+        }
+    }
+}
+"#,
+    );
+}

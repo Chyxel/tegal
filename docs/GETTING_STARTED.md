@@ -220,8 +220,11 @@ type and no initializer imports the C data symbol instead of defining Tegal stor
 reads, writes, and address-of require `unsafe` (`TGL-E2028`; `final` writes and `&mut`
 report `TGL-E2008`; invalid declarations report `TGL-E2034`). ADR 0032 rejects returning
 the direct address of a local variable (`&local`/`&mut local`, including parameters and a
-value cast of the address) with `TGL-E2034` even inside `unsafe`; returning a pointer
-stored in a local remains unchecked.
+value cast of the address) with `TGL-E2034` even inside `unsafe`; ADR 0033 extends that
+rejection to a local address held in local variables, copies, casts, pointer arithmetic,
+and address-of a dereference or index over such a pointer, using a flow-insensitive
+per-function taint that never clears on reassignment and does not cross calls or memory
+stores.
 Raw pointers are
 unchecked and not
 lifetime-tracked; taking the address of a reference-typed local or of an instance field
@@ -230,13 +233,13 @@ automatic release/drop for reference allocations in that function, so explicit `
 objects there are never freed and leak in this subset. Boolean/reference casts,
 function pointers, variadics, extern data beyond C ABI-compatible scalar/pointer static
 fields, inline assembly, C layout rules, arrays,
-and pointer lifetime tracking beyond the direct returned-local-address rejection of
-ADR 0032 remain unimplemented.
+and pointer lifetime tracking beyond the returned-local-address rejections of
+ADR 0032/ADR 0033 remain unimplemented.
 
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0032, and current
+0008–0033, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
@@ -247,7 +250,7 @@ pointer arithmetic, pointer indexing, address-of a pointer index, address-of an 
 field, address-of a dereference, address-of a static field, extern data globals,
 returned-local-address rejection, and
 explicit floating-point casts (ADR 0022, ADR 0024,
-ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032). Structs,
+ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033). Structs,
 arrays, generics, overloading, and exceptions are still
 type-checking-only or unsupported.
 

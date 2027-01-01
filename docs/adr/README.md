@@ -48,6 +48,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0030 – Address-of a static field (`&Type.field` / `&mut Type.field`)](0030-address-of-static-field.md)
 - [0031 — Extern data globals (`@Extern("symbol")` static fields)](0031-extern-data-globals.md)
 - [0032 — Reject returning the address of a local variable](0032-reject-returned-local-address.md)
+- [0033 — Reject returning a local address held in a local variable](0033-reject-returned-local-address-through-locals.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -139,6 +140,8 @@ declared as imported C data symbols through `MirGlobal::extern_symbol` and
 global path, `unsafe`-gated, `final` writes and `&mut` rejected `TGL-E2008`, invalid
 declarations rejected `TGL-E2034`); ADR 0032 rejects returning the direct address of a
 local variable (`&local`/`&mut local`, including parameters and a value cast of the
-address) with `TGL-E2034` even inside `unsafe`, while returning a pointer stored in a
-local remains unchecked; arrays and pointer lifetime tracking beyond that direct-return
-rejection remain unimplemented.
+address) with `TGL-E2034` even inside `unsafe`; ADR 0033 extends that rejection to a
+local address held in local variables, copies, casts, and pointer arithmetic with a
+flow-insensitive taint that never clears on reassignment and does not cross function
+calls, field stores, or dereference stores; arrays and pointer lifetime tracking beyond
+these returned-local-address rejections remain unimplemented.

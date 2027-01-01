@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0024 with
   raw-pointer indexing; `&p[i]` address-of, array types, bounds/null checks, and pointer
-  lifetime tracking beyond the ADR 0032 direct returned-local-address rejection remain
+  lifetime tracking beyond the ADR 0032/ADR 0033 returned-local-address rejections remain
   unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),

@@ -56,7 +56,7 @@
 //! - `TGL-E2034`: invalid raw-pointer, cast, or `@Extern` declaration/use (pointer
 //!   type restrictions, address-of/dereference rules, invalid casts,
 //!   raw-pointer arithmetic and pointer indexing, returning the address of a local
-//!   variable, `@Extern` declaration shape, and C ABI signature
+//!   variable directly or through local variables, `@Extern` declaration shape, and C ABI signature
 //!   restrictions).
 
 use std::collections::{HashMap, HashSet};
@@ -157,6 +157,9 @@ struct Checker {
     next_function: u32,
     next_local: u32,
     final_methods: HashSet<FunctionId>,
+    /// Locals holding the address of a local variable slot, directly or through
+    /// casts and pointer arithmetic (ADR 0032, ADR 0033).
+    local_address_locals: HashSet<LocalId>,
 }
 
 #[derive(Clone, Debug)]
@@ -315,6 +318,7 @@ impl Checker {
             next_function: 0,
             next_local: 0,
             final_methods: HashSet::new(),
+            local_address_locals: HashSet::new(),
         }
     }
 
@@ -2973,6 +2977,11 @@ impl Checker {
         }
 
         let id = self.next_local();
+        if let Some(initial) = &initializer {
+            if self.is_local_address_derived(initial) {
+                self.local_address_locals.insert(id);
+            }
+        }
         let binding = LocalBinding {
             id,
             ty: ty.clone(),
@@ -5149,6 +5158,14 @@ impl Checker {
                 }
             }
         }
+        if operator == AssignmentOperator::Assign {
+            if let HirExprKind::Local(id) = &target.kind {
+                let id = *id;
+                if self.is_local_address_derived(&value) {
+                    self.local_address_locals.insert(id);
+                }
+            }
+        }
         let ty = target.ty.clone();
         HirExpr {
             ty,
@@ -5478,13 +5495,46 @@ impl Checker {
     }
 
     fn reject_returned_local_address(&mut self, expression: &HirExpr, span: SourceSpan) {
-        if returns_local_address(expression) {
+        if self.is_local_address_derived(expression) {
             self.error(
                 "TGL-E2034",
                 "cannot return the address of a local variable: the pointer would dangle after the function returns"
                     .to_owned(),
                 span,
             );
+        }
+    }
+
+    /// Whether `expression` evaluates to the address of a local variable slot:
+    /// `&local` / `&mut local`, `&`/`&mut` of a dereference of such a pointer, a
+    /// local variable holding such an address, or a cast, move,
+    /// pointer-arithmetic result, or assignment of one (ADR 0032, ADR 0033).
+    fn is_local_address_derived(&self, expression: &HirExpr) -> bool {
+        match &expression.kind {
+            HirExprKind::Unary {
+                operator: UnaryOperator::AddressOf | UnaryOperator::AddressOfMut,
+                operand,
+            } => match &operand.kind {
+                HirExprKind::Local(_) => true,
+                HirExprKind::Unary {
+                    operator: UnaryOperator::Dereference,
+                    operand,
+                } => self.is_local_address_derived(operand),
+                _ => false,
+            },
+            HirExprKind::Local(id) => self.local_address_locals.contains(id),
+            HirExprKind::Cast { expression, .. } | HirExprKind::Move(expression) => {
+                self.is_local_address_derived(expression)
+            }
+            HirExprKind::Binary {
+                left,
+                operator: BinaryOperator::Add | BinaryOperator::Subtract,
+                right,
+            } => self.is_local_address_derived(left) || self.is_local_address_derived(right),
+            HirExprKind::Assignment { target, value, .. } => {
+                self.is_local_address_derived(target) || self.is_local_address_derived(value)
+            }
+            _ => false,
         }
     }
 
@@ -6107,19 +6157,6 @@ fn upgrade_result(expression: &HirExpr) -> bool {
     match &expression.kind {
         HirExprKind::WeakUpgrade { .. } => true,
         HirExprKind::Move(inner) => upgrade_result(inner),
-        _ => false,
-    }
-}
-
-/// Whether `expression` evaluates to the address of a local variable slot
-/// (`&local` / `&mut local`), optionally wrapped in a value cast (ADR 0032).
-fn returns_local_address(expression: &HirExpr) -> bool {
-    match &expression.kind {
-        HirExprKind::Unary {
-            operator: UnaryOperator::AddressOf | UnaryOperator::AddressOfMut,
-            operand,
-        } => matches!(&operand.kind, HirExprKind::Local(_)),
-        HirExprKind::Cast { expression, .. } => returns_local_address(expression),
         _ => false,
     }
 }

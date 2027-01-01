@@ -69,8 +69,9 @@ Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only po
 are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts (including
 floating-point casts in ADR 0029), raw pointer arithmetic in ADR 0024, raw-pointer
 indexing (`p[i]`) in ADR 0025, address-of a static field (`&Type.field`) in
-ADR 0030, extern data globals (`@Extern("symbol")` static fields) in ADR 0031, and
-rejection of directly returned local addresses in ADR 0032;
+ADR 0030, extern data globals (`@Extern("symbol")` static fields) in ADR 0031,
+rejection of directly returned local addresses in ADR 0032, and rejection of local
+addresses returned through local variables in ADR 0033;
 see §13.
 
 Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
@@ -501,8 +502,15 @@ and C ABI FFI declarations to that gate:
   reports `TGL-E2034`, and a dereference of a non-pointer reports `TGL-E2034`.
   Returning the direct address of a local variable (`return &value;`, `return &mut value;`,
   including parameters and a value cast of the address such as `return &mut value as usize;`)
-  is rejected with `TGL-E2034` even inside `unsafe` (ADR 0032); other dangling-pointer
-  forms, such as returning a pointer stored in a local, remain unchecked.
+  is rejected with `TGL-E2034` even inside `unsafe` (ADR 0032). ADR 0033 extends that
+  rejection to a local variable holding the address of a local variable: a returned value
+  derived from a local address through local initializers or `=` assignments, copies,
+  casts, `+`/`-` pointer or integer arithmetic, or address-of a dereference or index over
+  such a pointer (`&mut *p`, `&mut p[0]`) is rejected with `TGL-E2034` as well.
+  The taint is intraprocedural and flow-insensitive (reassignment does not clear it) and
+  does not propagate through calls, comparisons, field or pointer-index stores, or
+  dereference reads, so returning an address stored in a field or memory location remains
+  unchecked.
   Every address-of, dereference, pointer index read or write, indirect
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
   pointer ordering comparison, extern field access, and `@Extern` call requires an
@@ -569,8 +577,8 @@ and C ABI FFI declarations to that gate:
   variadic C declarations, extern data beyond C ABI-compatible scalar/pointer static
   fields (ADR 0031), inline assembly, C layout/struct ABI
   rules, array types, pointer arithmetic over
-  non-C-ABI pointees, and pointer lifetime/validity tracking beyond the direct
-  returned-local-address rejection of ADR 0032 remain unimplemented. Raw
+  non-C-ABI pointees, and pointer lifetime/validity tracking beyond the
+  returned-local-address rejections of ADR 0032/ADR 0033 remain unimplemented. Raw
   pointers are not lifetime- or validity-checked; they may be null or dangle, pointer
   arithmetic may form out-of-bounds or dangling pointers, and `unsafe` code is
   responsible for upholding pointer and C ABI invariants. Escape analysis treats

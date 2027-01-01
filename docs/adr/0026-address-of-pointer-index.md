@@ -3,7 +3,7 @@
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022, ADR 0024, and ADR 0025
   with address-of on raw-pointer indices; address-of fields are specified in ADR 0027
   and `&*p` in ADR 0028; array types, bounds/null checks, and pointer lifetime tracking
-  beyond the ADR 0032 direct returned-local-address rejection
+  beyond the ADR 0032/ADR 0033 returned-local-address rejections
   remain unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),

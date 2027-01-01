@@ -4,8 +4,8 @@
   locals, and bodyless `@Extern` C function declarations only; no pointer arithmetic,
   pointer/integer casts, function pointers, variadics, extern data (data globals added by
   ADR 0031), inline assembly, C
-  layout/struct rules, or pointer lifetime tracking beyond the ADR 0032 direct
-  returned-local-address rejection; no full memory-safety claim)
+  layout/struct rules, or pointer lifetime tracking beyond the ADR 0032/ADR 0033
+  returned-local-address rejections; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0005](0005-mir-cranelift-codegen-and-linker.md),
   [0011](0011-oop-object-model.md),
@@ -146,7 +146,9 @@ limitations below remain open unless noted there.
   validity tracking for `ptr<T>`, no automatic null check on dereference (dereferencing
   null or a dangling pointer is undefined behavior at the native level). ADR 0032 rejects
   returning the direct address of a local variable (`return &local;`/`return &mut
-  local;`), but a pointer stored in a local, field, or static field may still be returned
+  local;`), and ADR 0033 rejects returning a local address held in local variables,
+  copies, casts, or pointer arithmetic; a pointer stored in a field, static field, or
+  memory location may still be returned
   or stored and later dangle. The compiler does not prevent use-after-free or dangling
   raw pointers.
 - No ownership/drop/ARC interaction with FFI: C code receiving a pointer to a Tegal local
@@ -197,6 +199,6 @@ limitations below remain open unless noted there.
 - The roadmap item stays partial/unchecked: pointer arithmetic, pointer/integer casts,
   function pointers, variadic declarations, extern data beyond ADR 0031 extern data
   globals, inline assembly, C layout
-  rules, and pointer lifetime tracking beyond the ADR 0032 direct returned-local-address
-  rejection remain Phase 5/7 work, and no full memory-safety
+  rules, and pointer lifetime tracking beyond the ADR 0032/ADR 0033 returned-local-address
+  rejections remain Phase 5/7 work, and no full memory-safety
   claim is made.

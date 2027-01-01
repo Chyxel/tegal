@@ -46,8 +46,9 @@ compilation for single- and multi-file programs (see
 `docs/adr/0028-address-of-dereference.md`,
 `docs/adr/0029-explicit-floating-point-casts.md`,
 `docs/adr/0030-address-of-static-field.md`,
-`docs/adr/0031-extern-data-globals.md`, and
-`docs/adr/0032-reject-returned-local-address.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0031-extern-data-globals.md`,
+`docs/adr/0032-reject-returned-local-address.md`, and
+`docs/adr/0033-reject-returned-local-address-through-locals.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -112,13 +113,15 @@ under the `unsafe` gate (`TGL-E2028`; `final` writes and `&mut` report `TGL-E200
 non-static, initialized, non-class, or non-C-ABI fields report `TGL-E2034`). ADR 0032
 rejects returning the direct address of a local variable (`&local`/`&mut local`,
 including parameters and a value cast of the address) with `TGL-E2034` even inside
-`unsafe`; returning a pointer stored in a local remains unchecked.
+`unsafe`; ADR 0033 extends that rejection to a local address held in local variables,
+copies, casts, and pointer arithmetic with a flow-insensitive per-function taint (it
+never clears on reassignment and does not cross calls or memory stores).
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
 Full lifetime/region inference, complete ARC/weak coverage, remaining raw-pointer/FFI
 rules (function pointers, variadics, extern data beyond ADR 0031 scalar/pointer globals, inline assembly, C layout rules,
-boolean/reference casts, array types, and pointer lifetime tracking beyond ADR 0032), and full memory-safety claims
+boolean/reference casts, array types, and pointer lifetime tracking beyond ADR 0032/ADR 0033), and full memory-safety claims
 are not implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
 and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
 schemas are planned interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
@@ -136,9 +139,9 @@ storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bi
 (ADR 0021), the initial raw-pointer/C ABI FFI subset with casts, pointer arithmetic,
 pointer indexing, address-of a pointer index, address-of an instance field,
 address-of a dereference, address-of a static field, extern data globals, direct
-returned-local-address rejection, and explicit
+and through-local returned-local-address rejection, and explicit
 floating-point casts (ADR 0022, ADR 0024, ADR 0025,
-ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032),
+ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033),
 and whole-program
 no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
 ADR 0023); the Phase 5 exit

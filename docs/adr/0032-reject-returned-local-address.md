@@ -1,8 +1,9 @@
 # 0032 — Reject returning the address of a local variable
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with a direct
-  dangling-pointer rejection; pointer lifetime/validity tracking beyond this
-  direct-return form, function pointers, variadics, inline assembly, C layout
+  dangling-pointer rejection, extended by ADR 0033 to local variables holding a
+  local address; pointer lifetime/validity tracking beyond these forms, function
+  pointers, variadics, inline assembly, C layout
   rules, and array types remain unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
@@ -12,6 +13,7 @@
   [0028](0028-address-of-dereference.md),
   [0030](0030-address-of-static-field.md),
   [0031](0031-extern-data-globals.md),
+  [0033](0033-reject-returned-local-address-through-locals.md),
   [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md),
   [`../COMPILER_ARCHITECTURE.md`](../COMPILER_ARCHITECTURE.md),
@@ -75,12 +77,13 @@ This ADR rejects returning the direct address of a local variable with `TGL-E203
 ## Limitations (explicitly not implemented)
 
 - No general pointer lifetime/validity tracking: returning a pointer stored in a local
-  (`ptr<int> p = &mut value; return p;`), a pointer derived by arithmetic or casts from a
-  local address in an intermediate local, or the same address stored into a field, static
-  field, extern variable, or array still compiles and can dangle.
+  (`ptr<int> p = &mut value; return p;`) or a pointer derived by arithmetic or casts from
+  a local address in an intermediate local is added by ADR 0033; storing the same
+  address into a field, static field, extern variable, or array and returning it later
+  still compiles and can dangle.
 - No interprocedural or escape analysis of local addresses passed to functions, captured
-  into objects, or returned through `ptr<ptr<T>>` dereferences; only the direct return
-  expression is checked.
+  into objects, or returned through `ptr<ptr<T>>` dereferences; only the return
+  expression and the ADR 0033 local-variable propagation are checked.
 - No bounds, null, alignment, aliasing, provenance, dangling-cross-frame-borrow, or
   use-after-free checks; raw pointers remain unchecked values in `unsafe` code, and
   data races and double destruction remain unverified.
@@ -107,5 +110,6 @@ This ADR rejects returning the direct address of a local variable with `TGL-E203
 - The change is limited to type checking of `return` values; MIR, Cranelift code
   generation, and the runtime are untouched.
 - The roadmap item stays partial/unchecked: pointer lifetime/validity tracking beyond
-  this direct-return rejection, function pointers, variadics, inline assembly, C layout
+  the ADR 0032 direct-return rejection and ADR 0033 local-variable propagation, function
+  pointers, variadics, inline assembly, C layout
   rules, and array types remain open, and no full memory-safety claim is made.

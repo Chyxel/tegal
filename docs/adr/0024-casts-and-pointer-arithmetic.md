@@ -3,8 +3,8 @@
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with `as` value casts,
   raw-pointer arithmetic, compound pointer assignment, and pointer ordering
   comparisons; reference/boolean casts (floating-point casts added by ADR 0029), function pointers, variadics, extern
-  data, inline assembly, C layout rules, and pointer lifetime tracking beyond the ADR 0032
-  direct returned-local-address rejection remain
+  data, inline assembly, C layout rules, and pointer lifetime tracking beyond the ADR 0032/ADR 0033
+  returned-local-address rejections remain
   unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
