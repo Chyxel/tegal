@@ -181,10 +181,13 @@ validated by implementation and tests.
    object) and read, written, and addressed through the existing static-field global
    path under the `unsafe` gate (`TGL-E2028`; `final` writes and `&mut` rejected with
    `TGL-E2008`; non-static/initialized/non-class/non-C-ABI fields rejected with
-   `TGL-E2034`). Boolean and reference casts, function pointers,
+   `TGL-E2034`). ADR 0032 rejects returning the direct address of a local variable
+   (`&local`/`&mut local`, optionally through a value cast) with `TGL-E2034` even inside
+   `unsafe`; a pointer stored in a local and returned later still dangles. Boolean and
+   reference casts, function pointers,
    variadic declarations, extern data beyond C ABI-compatible scalar/pointer static
    fields, inline assembly, C layout/struct rules, array
-   types, and pointer lifetime/validity tracking remain
+   types, and pointer lifetime/validity tracking beyond that direct-return rejection remain
    unimplemented; raw pointers are unchecked boundary
    values that can dangle or go out of bounds, so this subset is not a full
    memory-safety claim. Full lifetime/region inference beyond last-use borrow regions,
@@ -230,10 +233,11 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031 subsets: function
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032 subsets: function
   pointers, variadic extern declarations, extern data beyond C ABI-compatible
   scalar/pointer static fields, C struct/layout ABI
-  across FFI, pointer lifetime/validity tracking, and inline assembly.
+  across FFI, pointer lifetime/validity tracking beyond the ADR 0032 direct
+  returned-local-address rejection, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
   behavior, and partially initialized objects.
 - Nullability representation and flow narrowing.

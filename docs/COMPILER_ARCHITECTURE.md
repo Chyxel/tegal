@@ -97,13 +97,15 @@ The workspace contains only crates with implemented content so far:
   ADR `docs/adr/0027-address-of-field.md`,
   ADR `docs/adr/0028-address-of-dereference.md`,
   ADR `docs/adr/0029-explicit-floating-point-casts.md`,
-  ADR `docs/adr/0030-address-of-static-field.md`, and
-  ADR `docs/adr/0031-extern-data-globals.md`) are checked
+  ADR `docs/adr/0030-address-of-static-field.md`,
+  ADR `docs/adr/0031-extern-data-globals.md`, and
+  ADR `docs/adr/0032-reject-returned-local-address.md`) are checked
   in `tegal-typeck` (`ptr<T>`/`ptr<const T>`, `&`/`&mut`/`*`, `p[i]` indexing,
   address-of a pointer index, address-of an instance field, address-of a
   dereference, address-of a static field, extern data globals, numeric `as` casts
   (including floating-point casts), and pointer arithmetic under the `unsafe` gate,
-  `@Extern("symbol")` signature/symbol rules), lowered to pointer MIR instructions,
+  `@Extern("symbol")` signature/symbol rules, and the direct returned-local-address
+  rejection), lowered to pointer MIR instructions,
   `MirUnit::externals`, and `MirGlobal` extern data symbols with conservative escape
   handling, declared as imported C ABI functions/data in Cranelift (address-taken
   locals use stack slots), and linked from native
@@ -114,7 +116,7 @@ formatting, structural AST dumping, whole-program name resolution across one or 
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
 values per ADR 0009), type checking, lowering to typed HIR and static memory-safety
-analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031), lowering to backend-neutral MIR plus
+analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032), lowering to backend-neutral MIR plus
 escape analysis and automatic stack placement (Phase 5 per ADR 0013), Cranelift
 object-file code generation for the implemented Phase 3/Phase 4 subset (including the
 initial OOP object model per ADR 0011 and imported `@Extern` C ABI declarations per
@@ -127,7 +129,8 @@ objects, runtime ownership/borrow operations, the LLVM
 backend, optimization passes, incremental compilation, local-variable/type debug
 information, arrays/structs at runtime, the remaining raw-pointer/FFI rules (function
 pointers, variadics, extern data beyond C ABI-compatible scalar/pointer static fields,
-inline assembly, C layout),
+inline assembly, C layout, and pointer lifetime tracking beyond the direct
+returned-local-address rejection),
 and the standard library are not yet
 implemented (the Phase 5 subset covers definite assignment, explicit move, lexical
 borrows with last-use regions, the `@Unsafe`/`unsafe` boundary gate, `@NoHeap` including
@@ -139,10 +142,11 @@ exits, the `drop()` destructor protocol for non-escaping allocations, explicit
 `shared`/`weak` local bindings, and the initial raw-pointer/C ABI FFI subset,
 including pointer casts, pointer arithmetic, pointer indexing, address-of a pointer
 index, address-of an instance field, address-of a dereference, address-of a static
-field, extern data globals, and explicit floating-point casts;
+field, extern data globals, and explicit floating-point casts, plus the direct
+returned-local-address rejection;
 ADR 0012, ADR 0013, ADR 0015, ADR 0016, ADR 0017, ADR 0018, ADR 0019, ADR 0020,
 ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028,
-ADR 0029, ADR 0030, ADR 0031). The remaining crates
+ADR 0029, ADR 0030, ADR 0031, ADR 0032). The remaining crates
 are introduced as later roadmap phases reach them. Phase 7 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
@@ -346,10 +350,13 @@ which resolves the static field's `MirGlobalId` to its data symbol with
 with no load, store, or runtime helper. ADR 0031 adds `MirGlobal::extern_symbol`:
 extern static fields lower through the same `LoadGlobal`/`StoreGlobal`/`GlobalAddress`
 instructions over the imported C symbol, and the backend declares them with
-`Linkage::Import` without defining storage. Function
+`Linkage::Import` without defining storage. ADR 0032 rejects returning the direct
+address of a local variable (`&local`/`&mut local`, optionally cast) with `TGL-E2034`
+in type checking only, with no MIR or backend change. Function
 pointers, variadic declarations, extern data beyond C ABI-compatible scalar/pointer
 static fields, inline assembly, C layout/struct ABI
-rules, boolean/reference casts, array types, and pointer lifetime tracking remain
+rules, boolean/reference casts, array types, and pointer lifetime tracking beyond that
+direct-return rejection remain
 unimplemented; escape
 handling is conservative, so reference-typed address-of or indirect operations keep
 reference allocations on the heap and suppress `FreeObject`/`DropObject`, which can leak

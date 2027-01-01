@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0026 with
   address-of on instance fields; implicit `this` fields, array types, and pointer
-  lifetime tracking remain unimplemented, `&*p` is specified separately in ADR 0028,
+  lifetime tracking beyond the ADR 0032 direct returned-local-address rejection remain
+  unimplemented, `&*p` is specified separately in ADR 0028,
   address-of static fields is added by ADR 0030, and extern data globals by ADR 0031;
   no full memory-safety claim)
 - **Date:** Phase 5

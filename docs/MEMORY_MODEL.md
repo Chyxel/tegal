@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -223,7 +223,10 @@ no initializer are declared as imported C data symbols (`Linkage::Import`, never
 defined by the Tegal object) and read, written, and addressed through the existing
 static-field global path under the `unsafe` gate, rejecting `final` writes and `&mut`
 with `TGL-E2008`, and non-static, initialized, non-class, or non-C-ABI fields with
-`TGL-E2034`.
+`TGL-E2034`; ADR 0032 rejects returning the direct address of a local variable
+(`&local`/`&mut local`, including parameters and value casts of the address) with
+`TGL-E2034` even inside `unsafe`, while a pointer stored in a local and returned later
+remains unchecked.
 Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, extern field access, and
@@ -235,13 +238,15 @@ or `@Unsafe` method (`TGL-E2028`); `@Extern` is implicitly `@Unsafe` and rejecte
 an instance-field address conservatively disable
 automatic release/drop for reference allocations in the function, so explicit `heap`
 objects there are never freed and leak in this subset (see §9). Raw pointers are
-unchecked boundary values with no lifetime or validity tracking: they can be null,
+unchecked boundary values with no general lifetime or validity tracking beyond the
+ADR 0032 direct returned-local-address rejection: they can be null,
 dangle, be freed by C, or drift out of bounds through pointer arithmetic or indexing,
 and `unsafe` code owns those invariants. Boolean/reference casts (floating-point casts
 added by ADR 0029), array types
 and bounds-checked indexing, manual
 allocation APIs, inline assembly, function pointers, variadics, extern data beyond C
-ABI-compatible scalar/pointer static fields (ADR 0031), and C
+ABI-compatible scalar/pointer static fields (ADR 0031), pointer lifetime/validity
+tracking beyond the direct returned-local-address rejection of ADR 0032, and C
 layout/struct FFI rules remain unimplemented. `@Unsafe` cannot be combined with
 `@NoHeap` (`TGL-E2028`), a `@NoHeap` method rejects `unsafe` blocks (`TGL-E2027`), and
 all other semantic checks apply inside `@Unsafe` methods.
@@ -303,7 +308,9 @@ and ADR 0030 adds address-of a static field (`&Type.field`/`&mut Type.field` as 
 and ADR 0031 adds extern data globals (`@Extern("symbol")` static class fields with C
 ABI-compatible scalar/pointer types imported as undefined C data symbols, read, written,
 and addressed under the `unsafe` gate; `final` writes and `&mut` rejected `TGL-E2008`;
-invalid declarations rejected `TGL-E2034`);
+invalid declarations rejected `TGL-E2034`), and ADR 0032 rejects returning the direct
+address of a local variable (`&local`/`&mut local`, optionally cast) with `TGL-E2034`
+even in `unsafe`;
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals and instance-field addresses are the current
 leak case: a function that
@@ -316,7 +323,7 @@ this treatment. Raw pointers remain unchecked values without lifetime tracking: 
 double destruction, dangling cross-frame borrows, dangling raw pointers, data races, and
 the remaining raw-pointer/FFI rules (function pointers, variadics, extern data beyond C
 ABI-compatible scalar/pointer static fields, inline assembly, C layout rules,
-boolean/reference casts, and pointer lifetime tracking) remain
+boolean/reference casts, and pointer lifetime tracking beyond ADR 0032) remain
 unimplemented, so this is not full memory safety. Explicit `shared`/`weak` local bindings (ADR 0021) provide
 a partial ARC subset: opt-in non-atomic reference counts for `shared`/`weak` local
 bindings, deterministic release at scope exit, and `weak.upgrade()` null checks

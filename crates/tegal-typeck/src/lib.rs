@@ -55,7 +55,8 @@
 //!   return type) or a direct call to a destructor.
 //! - `TGL-E2034`: invalid raw-pointer, cast, or `@Extern` declaration/use (pointer
 //!   type restrictions, address-of/dereference rules, invalid casts,
-//!   raw-pointer arithmetic and pointer indexing, `@Extern` declaration shape, and C ABI signature
+//!   raw-pointer arithmetic and pointer indexing, returning the address of a local
+//!   variable, `@Extern` declaration shape, and C ABI signature
 //!   restrictions).
 
 use std::collections::{HashMap, HashSet};
@@ -3235,6 +3236,7 @@ impl Checker {
         let lowered_value = if let Some(expression) = value {
             let lowered = self.check_expr(ctx, expression);
             self.reject_ephemeral_upgrade(&lowered, "a return value");
+            self.reject_returned_local_address(&lowered, expression.span);
             if ctx.is_constructor {
                 self.error(
                     "TGL-E2011",
@@ -5475,6 +5477,17 @@ impl Checker {
         }
     }
 
+    fn reject_returned_local_address(&mut self, expression: &HirExpr, span: SourceSpan) {
+        if returns_local_address(expression) {
+            self.error(
+                "TGL-E2034",
+                "cannot return the address of a local variable: the pointer would dangle after the function returns"
+                    .to_owned(),
+                span,
+            );
+        }
+    }
+
     fn check_assignable(
         &mut self,
         expected: &Type,
@@ -6094,6 +6107,19 @@ fn upgrade_result(expression: &HirExpr) -> bool {
     match &expression.kind {
         HirExprKind::WeakUpgrade { .. } => true,
         HirExprKind::Move(inner) => upgrade_result(inner),
+        _ => false,
+    }
+}
+
+/// Whether `expression` evaluates to the address of a local variable slot
+/// (`&local` / `&mut local`), optionally wrapped in a value cast (ADR 0032).
+fn returns_local_address(expression: &HirExpr) -> bool {
+    match &expression.kind {
+        HirExprKind::Unary {
+            operator: UnaryOperator::AddressOf | UnaryOperator::AddressOfMut,
+            operand,
+        } => matches!(&operand.kind, HirExprKind::Local(_)),
+        HirExprKind::Cast { expression, .. } => returns_local_address(expression),
         _ => false,
     }
 }

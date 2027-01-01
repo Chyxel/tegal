@@ -7016,3 +7016,81 @@ class Main {
         "TGL-E2027",
     );
 }
+
+#[test]
+fn returning_the_address_of_a_local_is_rejected() {
+    for source in [
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            return &value;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            return &mut value;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(int value) {
+        unsafe {
+            return &mut value;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static usize f() {
+        int value = 1;
+        unsafe {
+            return &mut value as usize;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2034");
+    }
+    assert_has_code(
+        r#"class Main {
+    static ptr<int> f() {
+        int value = 1;
+        return &value;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    check_ok(
+        r#"class Box {
+    int value;
+}
+
+class Main {
+    static int f() {
+        int value = 1;
+        unsafe {
+            ptr<int> slot = &mut value;
+            *slot = 5;
+            return *slot;
+        }
+    }
+
+    static int g(Box box) {
+        unsafe {
+            ptr<int> slot = &mut box.value;
+            *slot = 2;
+            return *slot;
+        }
+    }
+}
+"#,
+    );
+}

@@ -15,7 +15,7 @@
 # Detailed Product Requirements — Tegal and Gresik
 
 **Status:** draft requirements baseline. The executable subset currently implemented is
-described in `../README.md` and ADR 0001–0006 and ADR 0008–0031; the root `../PRD.md` is the top-level
+described in `../README.md` and ADR 0001–0006 and ADR 0008–0032; the root `../PRD.md` is the top-level
 product summary. Features marked proposed/planned (including the ecosystem primitives in
 §3) are not implemented, mature, or audited.
 
@@ -215,7 +215,7 @@ Ownership, move, borrow, lifetime checking, deterministic destruction, and negat
 
 **Status:** partially met (Phase 5 subset, ADR 0012, ADR 0013, ADR 0015, ADR 0016,
 ADR 0017, ADR 0018, ADR 0019, ADR 0020, ADR 0021, ADR 0022, ADR 0023, ADR 0024,
-ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031):
+ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032):
 definite assignment, explicit `move` of locals, lexically scoped `borrow`/`borrow mut`
 with last-use regions, transitive and whole-program-inferred `@NoHeap` verification
 including unannotated abstract/interface declarations whose effective concrete
@@ -232,15 +232,16 @@ declarations linked with `--object`), the explicit cast and pointer-arithmetic s
 gated by `unsafe`), raw-pointer indexing `p[i]`, address-of a pointer index
 (`&p[i]`/`&mut p[i]`), address-of an instance field (`&obj.field`/`&mut obj.field`),
 address-of a dereference (`&*p`/`&mut *p`), address-of a static field
-(`&Type.field`/`&mut Type.field`), and extern data globals (`@Extern("symbol")` static
-class fields imported from C objects) are implemented and covered by
+(`&Type.field`/`&mut Type.field`), extern data globals (`@Extern("symbol")` static
+class fields imported from C objects), and rejection of directly returned local
+addresses (`&local`/`&mut local`, `TGL-E2034`) are implemented and covered by
 positive/negative tests. Full
 lifetime/region inference, runtime ownership checks, reclamation of escaping heap
 objects, inline aggregate embedding and static object storage, complete ARC/weak
 coverage, and the remaining raw-pointer/FFI rules (function pointers, variadics, extern
 data beyond C ABI-compatible scalar/pointer static fields, inline assembly, C
 layout/struct FFI, array types, and
-pointer lifetime tracking) are not implemented.
+pointer lifetime tracking beyond the direct returned-local-address rejection) are not implemented.
 
 ### MVP-4: Gresik local builds
 Project config, source discovery, build tasks, lockfile format, local path dependencies.

@@ -1,7 +1,8 @@
 # 0028 — Address-of a dereference (`&*p` / `&mut *p`)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with address-of on a
-  dereference; array types and pointer lifetime tracking remain unimplemented, and
+  dereference; array types and pointer lifetime tracking beyond the ADR 0032 direct
+  returned-local-address rejection remain unimplemented, and
   address-of static fields is added by ADR 0030, and extern data globals by ADR 0031;
   no full memory-safety claim)
 - **Date:** Phase 5

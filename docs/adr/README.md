@@ -47,6 +47,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0029 — Explicit floating-point casts (`int`-family to/from `float`/`double`)](0029-explicit-floating-point-casts.md)
 - [0030 – Address-of a static field (`&Type.field` / `&mut Type.field`)](0030-address-of-static-field.md)
 - [0031 — Extern data globals (`@Extern("symbol")` static fields)](0031-extern-data-globals.md)
+- [0032 — Reject returning the address of a local variable](0032-reject-returned-local-address.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -136,5 +137,8 @@ new `GlobalAddress` MIR instruction with no load or store, `unsafe`-gated, `&mut
 declared as imported C data symbols through `MirGlobal::extern_symbol` and
 `Linkage::Import`, read, written, and addressed through the existing static-field
 global path, `unsafe`-gated, `final` writes and `&mut` rejected `TGL-E2008`, invalid
-declarations rejected `TGL-E2034`); array
-types and pointer lifetime tracking remain unimplemented.
+declarations rejected `TGL-E2034`); ADR 0032 rejects returning the direct address of a
+local variable (`&local`/`&mut local`, including parameters and a value cast of the
+address) with `TGL-E2034` even inside `unsafe`, while returning a pointer stored in a
+local remains unchecked; arrays and pointer lifetime tracking beyond that direct-return
+rejection remain unimplemented.

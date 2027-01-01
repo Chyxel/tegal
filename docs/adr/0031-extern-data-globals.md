@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0030 with
   imported C data symbols; function pointers, variadics, inline assembly, C layout
-  rules, array types, and pointer lifetime tracking remain unimplemented; no full
+  rules, array types, and pointer lifetime tracking beyond the ADR 0032 direct
+  returned-local-address rejection remain unimplemented; no full
   memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
@@ -121,7 +122,8 @@ storage for it; the native linker resolves it from object files supplied through
   runtime initialization order or static object initialization syntax (`<clinit>`),
   and no destructor/cleanup for C globals.
 - No function pointers, variadic `@Extern` declarations, inline assembly, C
-  struct/union layout ABI rules, array types, or pointer lifetime/validity tracking;
+  struct/union layout ABI rules, array types, or pointer lifetime/validity tracking
+  beyond the ADR 0032 direct returned-local-address rejection;
   `@Extern` on fields of non-class types is rejected rather than given separate
   semantics.
 - No full memory-safety claim; this slice extends the existing partial Phase 5
@@ -164,4 +166,5 @@ storage for it; the native linker resolves it from object files supplied through
   declarations are new.
 - The roadmap item stays partial/unchecked: function pointers, variadics, inline
   assembly, C layout/struct rules, array types, and pointer lifetime/validity tracking
+  beyond the ADR 0032 direct returned-local-address rejection
   remain open, and no full memory-safety claim is made.
