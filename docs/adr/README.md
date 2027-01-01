@@ -46,6 +46,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0028 — Address-of a dereference (`&*p` / `&mut *p`)](0028-address-of-dereference.md)
 - [0029 — Explicit floating-point casts (`int`-family to/from `float`/`double`)](0029-explicit-floating-point-casts.md)
 - [0030 – Address-of a static field (`&Type.field` / `&mut Type.field`)](0030-address-of-static-field.md)
+- [0031 — Extern data globals (`@Extern("symbol")` static fields)](0031-extern-data-globals.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -130,5 +131,10 @@ and saturate; pointer-to-float, float-to-pointer, boolean, and reference casts r
 rejected); ADR 0030 adds address-of a static field (`&Type.field`/`&mut Type.field`
 yielding the static field's global slot address as `ptr<const T>`/`ptr<T>` through a
 new `GlobalAddress` MIR instruction with no load or store, `unsafe`-gated, `&mut` on
-`final` static fields rejected `TGL-E2008`); array
+`final` static fields rejected `TGL-E2008`); ADR 0031 adds extern data globals
+(`@Extern("symbol")` static class fields with C ABI-compatible scalar/pointer types
+declared as imported C data symbols through `MirGlobal::extern_symbol` and
+`Linkage::Import`, read, written, and addressed through the existing static-field
+global path, `unsafe`-gated, `final` writes and `&mut` rejected `TGL-E2008`, invalid
+declarations rejected `TGL-E2034`); array
 types and pointer lifetime tracking remain unimplemented.

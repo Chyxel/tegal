@@ -44,8 +44,9 @@ compilation for single- and multi-file programs (see
 `docs/adr/0026-address-of-pointer-index.md`,
 `docs/adr/0027-address-of-field.md`,
 `docs/adr/0028-address-of-dereference.md`,
-`docs/adr/0029-explicit-floating-point-casts.md`, and
-`docs/adr/0030-address-of-static-field.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0029-explicit-floating-point-casts.md`,
+`docs/adr/0030-address-of-static-field.md`, and
+`docs/adr/0031-extern-data-globals.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -103,12 +104,16 @@ boolean, and reference casts are rejected). ADR 0030 adds address-of a static fi
 (`&Type.field` producing `ptr<const T>` and `&mut Type.field` producing `ptr<T>` from
 the static field's global slot address with no load or store, `unsafe`-gated; `&mut`
 on a `final` static field reports `TGL-E2008` and non-field member operands report
-`TGL-E2034`).
+`TGL-E2034`). ADR 0031 adds extern data globals: `@Extern("symbol")` static class fields
+with C ABI-compatible scalar/pointer types and no initializer are declared as imported C
+data symbols (never defined by the Tegal object), and read, written, and addressed
+under the `unsafe` gate (`TGL-E2028`; `final` writes and `&mut` report `TGL-E2008`;
+non-static, initialized, non-class, or non-C-ABI fields report `TGL-E2034`).
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
 Full lifetime/region inference, complete ARC/weak coverage, remaining raw-pointer/FFI
-rules (function pointers, variadics, extern data, inline assembly, C layout rules,
+rules (function pointers, variadics, extern data beyond ADR 0031 scalar/pointer globals, inline assembly, C layout rules,
 boolean/reference casts, array types, and pointer lifetime tracking), and full memory-safety claims
 are not implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
 and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
@@ -126,9 +131,9 @@ boundary gate (ADR 0012), escape analysis and stack placement (ADR 0013), explic
 storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bindings
 (ADR 0021), the initial raw-pointer/C ABI FFI subset with casts, pointer arithmetic,
 pointer indexing, address-of a pointer index, address-of an instance field,
-address-of a dereference, address-of a static field, and explicit floating-point casts
-(ADR 0022, ADR 0024, ADR 0025,
-ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030),
+address-of a dereference, address-of a static field, extern data globals, and explicit
+floating-point casts (ADR 0022, ADR 0024, ADR 0025,
+ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031),
 and whole-program
 no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
 ADR 0023); the Phase 5 exit

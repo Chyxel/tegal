@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -217,10 +217,17 @@ boolean, and reference casts remain rejected (`TGL-E2034`); ADR 0030 adds addres
 static field (`&Type.field`/`&mut Type.field` producing `ptr<const T>`/`ptr<T>` as the
 static field's global slot address through a `GlobalAddress` MIR instruction with no
 load or store, rejecting `&mut` on `final` static fields with `TGL-E2008` and
-non-field member operands with `TGL-E2034`).
+non-field member operands with `TGL-E2034`); ADR 0031 adds extern data globals:
+`@Extern("symbol")` static class fields with C ABI-compatible scalar/pointer types and
+no initializer are declared as imported C data symbols (`Linkage::Import`, never
+defined by the Tegal object) and read, written, and addressed through the existing
+static-field global path under the `unsafe` gate, rejecting `final` writes and `&mut`
+with `TGL-E2008`, and non-static, initialized, non-class, or non-C-ABI fields with
+`TGL-E2034`.
 Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
-compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
+compound pointer assignment, pointer ordering comparison, extern field access, and
+`@Extern` call requires
 an `unsafe` block
 or `@Unsafe` method (`TGL-E2028`); `@Extern` is implicitly `@Unsafe` and rejected with
 `@NoHeap`. External symbols are linked from precompiled objects passed with
@@ -233,7 +240,8 @@ dangle, be freed by C, or drift out of bounds through pointer arithmetic or inde
 and `unsafe` code owns those invariants. Boolean/reference casts (floating-point casts
 added by ADR 0029), array types
 and bounds-checked indexing, manual
-allocation APIs, inline assembly, function pointers, variadics, extern data, and C
+allocation APIs, inline assembly, function pointers, variadics, extern data beyond C
+ABI-compatible scalar/pointer static fields (ADR 0031), and C
 layout/struct FFI rules remain unimplemented. `@Unsafe` cannot be combined with
 `@NoHeap` (`TGL-E2028`), a `@NoHeap` method rejects `unsafe` blocks (`TGL-E2027`), and
 all other semantic checks apply inside `@Unsafe` methods.
@@ -291,7 +299,11 @@ adds explicit floating-point casts (`int`-family to/from `float`/`double` and `f
 saturation, rejecting pointer-to-float and float-to-pointer casts with `TGL-E2034`),
 and ADR 0030 adds address-of a static field (`&Type.field`/`&mut Type.field` as a
 `GlobalAddress` on the static field's global slot with no load or store, rejecting
-`&mut` on `final` static fields `TGL-E2008` and non-field member operands `TGL-E2034`);
+`&mut` on `final` static fields `TGL-E2008` and non-field member operands `TGL-E2034`),
+and ADR 0031 adds extern data globals (`@Extern("symbol")` static class fields with C
+ABI-compatible scalar/pointer types imported as undefined C data symbols, read, written,
+and addressed under the `unsafe` gate; `final` writes and `&mut` rejected `TGL-E2008`;
+invalid declarations rejected `TGL-E2034`);
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals and instance-field addresses are the current
 leak case: a function that
@@ -302,8 +314,9 @@ there keep heap storage and their `FreeObject`/`DropObject` markers are removed;
 are never freed and leak in this subset. Address-of a primitive local does not trigger
 this treatment. Raw pointers remain unchecked values without lifetime tracking: use-after-free,
 double destruction, dangling cross-frame borrows, dangling raw pointers, data races, and
-the remaining raw-pointer/FFI rules (function pointers, variadics, extern data, inline
-assembly, C layout rules, boolean/reference casts, and pointer lifetime tracking) remain
+the remaining raw-pointer/FFI rules (function pointers, variadics, extern data beyond C
+ABI-compatible scalar/pointer static fields, inline assembly, C layout rules,
+boolean/reference casts, and pointer lifetime tracking) remain
 unimplemented, so this is not full memory safety. Explicit `shared`/`weak` local bindings (ADR 0021) provide
 a partial ARC subset: opt-in non-atomic reference counts for `shared`/`weak` local
 bindings, deterministic release at scope exit, and `weak.upgrade()` null checks

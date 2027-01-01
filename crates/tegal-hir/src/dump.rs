@@ -81,6 +81,9 @@ fn write_type(out: &mut String, unit: &HirUnit, type_decl: &HirType) {
         if field.is_final {
             out.push_str(" final");
         }
+        if let Some(symbol) = &field.extern_symbol {
+            let _ = write!(out, " extern({symbol})");
+        }
         out.push('\n');
         if let Some(initializer) = &field.initializer {
             let _ = writeln!(out, "      init {}", expression_text(unit, initializer));

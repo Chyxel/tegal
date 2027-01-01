@@ -13,15 +13,26 @@ use crate::{MirBlock, MirCallee, MirConst, MirFunction, MirInstruction, MirTermi
 pub fn unit(unit: &MirUnit) -> String {
     let mut out = String::from("mir\n");
     for global in &unit.globals {
-        let _ = writeln!(
-            out,
-            "  global #{} {} {}: {} = {}",
-            global.id.raw(),
-            global.symbol,
-            global.name,
-            global.ty,
-            constant_text(&global.initializer)
-        );
+        if global.extern_symbol.is_some() {
+            let _ = writeln!(
+                out,
+                "  global #{} {} {}: {} extern",
+                global.id.raw(),
+                global.symbol,
+                global.name,
+                global.ty
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  global #{} {} {}: {} = {}",
+                global.id.raw(),
+                global.symbol,
+                global.name,
+                global.ty,
+                constant_text(&global.initializer)
+            );
+        }
     }
     for external in &unit.externals {
         let parameters: Vec<String> = external

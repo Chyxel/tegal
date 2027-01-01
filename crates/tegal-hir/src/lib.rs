@@ -456,6 +456,9 @@ pub struct HirField {
     pub is_static: bool,
     /// Whether the field is `final`.
     pub is_final: bool,
+    /// The external C symbol for an `@Extern("symbol")` static field (ADR 0031);
+    /// `None` for every ordinary Tegal field.
+    pub extern_symbol: Option<String>,
     /// The lowered optional initializer.
     pub initializer: Option<HirExpr>,
     /// The field source span.

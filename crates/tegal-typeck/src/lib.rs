@@ -204,6 +204,7 @@ struct FieldInfo {
     ty: Type,
     is_static: bool,
     is_final: bool,
+    extern_symbol: Option<String>,
     span: SourceSpan,
 }
 
@@ -1639,7 +1640,6 @@ impl Checker {
                 for member in &declaration.members {
                     match member {
                         Member::Field(field) => {
-                            self.check_annotations(&field.annotations);
                             if kind == TypeDeclKind::Struct
                                 && field.modifiers.contains(&Modifier::Static)
                             {
@@ -1705,6 +1705,7 @@ impl Checker {
     ) -> FieldId {
         let field_id = FieldId::new(self.next_field);
         self.next_field += 1;
+        let extern_symbol = self.check_field_annotations(field);
 
         if self.types[type_index].kind == TypeDeclKind::Interface {
             self.error(
@@ -1752,6 +1753,45 @@ impl Checker {
 
         let is_static = field.modifiers.contains(&Modifier::Static);
         let is_final = field.modifiers.contains(&Modifier::Final);
+        if extern_symbol.is_some() {
+            if self.types[type_index].kind != TypeDeclKind::Class {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "extern field '{}' must be declared in a class",
+                        field.name.name
+                    ),
+                    field.name.span,
+                );
+            }
+            if !is_static {
+                self.error(
+                    "TGL-E2034",
+                    format!("extern field '{}' must be static", field.name.name),
+                    field.name.span,
+                );
+            }
+            if field.initializer.is_some() {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "extern field '{}' cannot have an initializer",
+                        field.name.name
+                    ),
+                    field.span,
+                );
+            }
+            if !ty.is_error() && !is_c_abi_type(&ty) {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "extern field '{}' cannot have type '{ty}': only C ABI-compatible types are allowed",
+                        field.name.name
+                    ),
+                    field.ty.span,
+                );
+            }
+        }
         let visibility = self.resolve_member_visibility(
             &field.modifiers,
             &format!("field '{}'", field.name.name),
@@ -1765,6 +1805,7 @@ impl Checker {
             visibility,
             is_static,
             is_final,
+            extern_symbol,
             initializer: None,
             span: field.span,
         });
@@ -3369,6 +3410,7 @@ impl Checker {
                         declaration_span: info.span,
                     },
                 );
+                self.require_extern_access(ctx, &info, &ident.name, ident.span);
                 let receiver = if info.is_static {
                     None
                 } else {
@@ -3486,6 +3528,7 @@ impl Checker {
                 declaration_span: info.span,
             },
         );
+        self.require_extern_access(ctx, &info, &name.name, name.span);
         let receiver_expr = if info.is_static {
             None
         } else {
@@ -3534,6 +3577,7 @@ impl Checker {
                 declaration_span: info.span,
             },
         );
+        self.require_extern_access(ctx, &info, &name.name, name.span);
         if info.is_final {
             self.error_related(
                 "TGL-E2008",
@@ -3749,6 +3793,7 @@ impl Checker {
                     declaration_span: info.span,
                 },
             );
+            self.require_extern_access(ctx, &info, &name.name, name.span);
             if !info.is_static {
                 self.error(
                     "TGL-E2015",
@@ -3808,6 +3853,7 @@ impl Checker {
                 declaration_span: info.span,
             },
         );
+        self.require_extern_access(ctx, &info, &name.name, name.span);
         HirExpr {
             ty: info.ty,
             kind: HirExprKind::Field {
@@ -4409,6 +4455,24 @@ impl Checker {
             return;
         }
         self.error("TGL-E2028", message.to_owned(), span);
+    }
+
+    fn require_extern_access(
+        &mut self,
+        ctx: &FnContext,
+        info: &FieldInfo,
+        name: &str,
+        span: SourceSpan,
+    ) {
+        if info.extern_symbol.is_some() {
+            self.require_unsafe_context(
+                ctx,
+                &format!(
+                    "accessing extern variable '{name}' requires an unsafe block or an @Unsafe method"
+                ),
+                span,
+            );
+        }
     }
 
     fn check_address_of(
@@ -5137,6 +5201,7 @@ impl Checker {
                             declaration_span: info.span,
                         },
                     );
+                    self.require_extern_access(ctx, &info, &ident.name, ident.span);
                     if info.is_final {
                         self.error_related(
                             "TGL-E2008",
@@ -5291,6 +5356,7 @@ impl Checker {
                     declaration_span: info.span,
                 },
             );
+            self.require_extern_access(ctx, &info, &name.name, name.span);
             if !info.is_static {
                 self.error(
                     "TGL-E2015",
@@ -5348,6 +5414,7 @@ impl Checker {
                 declaration_span: info.span,
             },
         );
+        self.require_extern_access(ctx, &info, &name.name, name.span);
         if info.is_final {
             self.error_related(
                 "TGL-E2008",
@@ -5640,6 +5707,7 @@ impl Checker {
             ty: field.ty.clone(),
             is_static: field.is_static,
             is_final: field.is_final,
+            extern_symbol: field.extern_symbol.clone(),
             span: field.span,
         })
     }
@@ -5700,6 +5768,55 @@ impl Checker {
                 annotation.span,
             );
         }
+    }
+
+    fn check_field_annotations(&mut self, field: &FieldDecl) -> Option<String> {
+        let mut extern_span: Option<SourceSpan> = None;
+        let mut extern_symbol: Option<String> = None;
+        for annotation in &field.annotations {
+            if qualified_name(&annotation.name) == "Extern" {
+                if let Some(first_span) = extern_span {
+                    self.error_related(
+                        "TGL-E2003",
+                        format!(
+                            "duplicate annotation '@Extern' on field '{}'",
+                            field.name.name
+                        ),
+                        annotation.span,
+                        "first declared here",
+                        first_span,
+                    );
+                    continue;
+                }
+                extern_span = Some(annotation.span);
+                match &annotation.value {
+                    Some(symbol) if is_c_identifier(symbol) => {
+                        extern_symbol = Some(symbol.clone());
+                    }
+                    Some(symbol) => self.error(
+                        "TGL-E2034",
+                        format!("invalid @Extern symbol '{symbol}': expected a C identifier"),
+                        annotation.span,
+                    ),
+                    None => self.error(
+                        "TGL-E2034",
+                        "@Extern requires a string literal symbol argument, for example @Extern(\"tegal_counter\")"
+                            .to_owned(),
+                        annotation.span,
+                    ),
+                }
+            } else {
+                self.error(
+                    "TGL-E2002",
+                    format!(
+                        "annotation '@{}' is not supported yet",
+                        qualified_name(&annotation.name)
+                    ),
+                    annotation.span,
+                );
+            }
+        }
+        extern_symbol
     }
 
     fn check_method_annotations(

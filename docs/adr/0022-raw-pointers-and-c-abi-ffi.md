@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (Phase 5 partial slice; raw-pointer types, address-of/dereference on
   locals, and bodyless `@Extern` C function declarations only; no pointer arithmetic,
-  pointer/integer casts, function pointers, variadics, extern data, inline assembly, C
+  pointer/integer casts, function pointers, variadics, extern data (data globals added by
+  ADR 0031), inline assembly, C
   layout/struct rules, or pointer lifetime tracking; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0005](0005-mir-cranelift-codegen-and-linker.md),
@@ -136,7 +137,8 @@ limitations below remain open unless noted there.
   ADR 0029; address-of a static field added by ADR 0030), and non-C-ABI pointee
   arithmetic remain unimplemented).
 - No function-pointer types, variadic `@Extern` declarations, extern global variables or
-  constants, inline assembly, or `@Extern` annotations on fields/types; no C struct/
+  constants (extern data globals on static fields are added by ADR 0031), inline assembly,
+  or `@Extern` annotations on types; no C struct/
   union layout, packing, alignment, or by-value aggregate FFI rules. Only scalar C ABI
   argument/return types and raw pointers are accepted.
 - Raw pointers are unchecked boundary values: there is no lifetime, region, aliasing, or
@@ -190,6 +192,7 @@ limitations below remain open unless noted there.
   values using `tegalc build --object <native-object>`, while compiler crates remain
   `#![forbid(unsafe_code)]` and the Rust side stays free of `unsafe`.
 - The roadmap item stays partial/unchecked: pointer arithmetic, pointer/integer casts,
-  function pointers, variadic declarations, extern data, inline assembly, C layout
+  function pointers, variadic declarations, extern data beyond ADR 0031 extern data
+  globals, inline assembly, C layout
   rules, and pointer lifetime tracking remain Phase 5/7 work, and no full memory-safety
   claim is made.

@@ -2723,3 +2723,96 @@ fn floating_point_casts_lower_to_typed_cast_instructions() {
     assert!(text.contains(" -> double)"));
     assert!(text.contains(" -> float)"));
 }
+
+#[test]
+fn extern_static_fields_lower_to_extern_globals() {
+    const PROGRAM: &str = r#"class Native {
+    @Extern("tegal_counter")
+    static int counter;
+
+    @Extern("tegal_ratio")
+    static double ratio;
+
+    @Extern("tegal_bump")
+    static int bump(ptr<int> slot);
+}
+
+class Main {
+    public static void main(String[] args) {
+        unsafe {
+            int before = Native.counter;
+            Native.counter = before + 1;
+            ptr<int> slot = &mut Native.counter;
+            int bumped = Native.bump(slot);
+            double scaled = Native.ratio;
+            System.out.println(bumped);
+            System.out.println(scaled);
+        }
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    assert_eq!(unit.externals.len(), 1);
+    assert_eq!(unit.externals[0].symbol, "tegal_bump");
+    assert_eq!(unit.externals[0].name, "Native.bump");
+
+    let counter = unit
+        .globals
+        .iter()
+        .find(|global| global.name == "Native.counter")
+        .expect("missing global for Native.counter");
+    assert_eq!(counter.symbol, "tegal_counter");
+    assert_eq!(counter.extern_symbol.as_deref(), Some("tegal_counter"));
+    assert_eq!(counter.ty, MirType::Int);
+    assert!(matches!(counter.initializer, MirConst::Integer(0)));
+
+    let ratio = unit
+        .globals
+        .iter()
+        .find(|global| global.name == "Native.ratio")
+        .expect("missing global for Native.ratio");
+    assert_eq!(ratio.symbol, "tegal_ratio");
+    assert_eq!(ratio.extern_symbol.as_deref(), Some("tegal_ratio"));
+    assert_eq!(ratio.ty, MirType::Double);
+
+    let main = function(&unit, "Main.main");
+    let mut loaded = false;
+    let mut stored = false;
+    let mut addressed = false;
+    for block in &main.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                MirInstruction::LoadGlobal { global, .. } if *global == counter.id => {
+                    loaded = true;
+                }
+                MirInstruction::StoreGlobal { global, .. } if *global == counter.id => {
+                    stored = true;
+                }
+                MirInstruction::GlobalAddress { global, .. } if *global == counter.id => {
+                    addressed = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(loaded, "reading an extern global must emit LoadGlobal");
+    assert!(stored, "writing an extern global must emit StoreGlobal");
+    assert!(
+        addressed,
+        "taking the address of an extern global must emit GlobalAddress"
+    );
+
+    let text = dump::unit(&unit);
+    assert!(
+        text.contains("global #0 tegal_counter Native.counter: int extern"),
+        "unexpected MIR dump: {text}"
+    );
+    assert!(
+        text.contains("global #1 tegal_ratio Native.ratio: double extern"),
+        "unexpected MIR dump: {text}"
+    );
+    assert!(
+        text.contains("= globaladdr global#"),
+        "unexpected MIR dump: {text}"
+    );
+}

@@ -68,8 +68,9 @@ Proposed types:
 Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only pointee)
 are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts (including
 floating-point casts in ADR 0029), raw pointer arithmetic in ADR 0024, raw-pointer
-indexing (`p[i]`) in ADR 0025, and address-of a static field (`&Type.field`) in
-ADR 0030; see §13.
+indexing (`p[i]`) in ADR 0025, address-of a static field (`&Type.field`) in
+ADR 0030, and extern data globals (`@Extern("symbol")` static fields) in ADR 0031;
+see §13.
 
 Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
 rules must be specified before stabilization.
@@ -499,8 +500,8 @@ and C ABI FFI declarations to that gate:
   reports `TGL-E2034`, and a dereference of a non-pointer reports `TGL-E2034`.
   Every address-of, dereference, pointer index read or write, indirect
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
-  pointer ordering comparison, and `@Extern` call requires an `unsafe` block or
-  `@Unsafe` method (`TGL-E2028`).
+  pointer ordering comparison, extern field access, and `@Extern` call requires an
+  `unsafe` block or `@Unsafe` method (`TGL-E2028`).
 - **Casts (`as`).** `expression as Type` is an explicit value cast (ADR 0024, ADR 0029).
   Casts bind tighter than multiplicative operators and looser than unary operators, and
   chain left-to-right. Casts between numeric primitive types are allowed in safe code:
@@ -546,8 +547,22 @@ and C ABI FFI declarations to that gate:
   classes, interfaces, structs, and enums are rejected (`TGL-E2034`). External symbols
   are supplied by precompiled native object files passed with
   `tegalc build --object <PATH>`.
+- **Extern data globals.** `@Extern("symbol")` is also accepted on `static` class fields
+  (ADR 0031): the field must be static, declared in a class, have no initializer, and
+  use a C ABI-compatible type from the signature list above (`TGL-E2034`; duplicate
+  annotations `TGL-E2003`; missing or invalid symbols `TGL-E2034`). The Tegal object
+  imports the symbol as undefined C data and never defines storage for it; reads,
+  writes, compound assignments, and address-of through `Type.field`, an instance
+  receiver, `super`, or an implicit identifier access the imported symbol at its
+  declared type and require `unsafe` (`TGL-E2028`). `final` extern fields reject writes
+  and `&mut` (`TGL-E2008`) and allow reads and `&` as `ptr<const T>`. `@Extern` field
+  annotations on non-class types, non-static fields, or fields with initializers are
+  rejected; `@NoHeap` methods remain unable to contain `unsafe` blocks (`TGL-E2027`).
+  No size, layout, alignment, or type verification against the linked C object is
+  performed.
 - **Limitations.** Boolean/reference casts (floating-point casts added by ADR 0029), function-pointer types,
-  variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
+  variadic C declarations, extern data beyond C ABI-compatible scalar/pointer static
+  fields (ADR 0031), inline assembly, C layout/struct ABI
   rules, array types, pointer arithmetic over
   non-C-ABI pointees, and pointer lifetime/validity tracking remain unimplemented. Raw
   pointers are not lifetime- or validity-checked; they may be null or dangle, pointer

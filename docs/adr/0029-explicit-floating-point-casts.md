@@ -85,8 +85,8 @@ rules.
 - No pointer-to-floating-point or floating-point-to-pointer casts, pointer arithmetic
   over `ptr<float>`/`ptr<double>` element sizes beyond the existing C ABI scalar sizes,
   or C struct/union layout rules.
-- No function-pointer types, variadic `@Extern` declarations, extern data/globals,
-  inline assembly, or array types.
+- No function-pointer types, variadic `@Extern` declarations, extern data/globals
+  (added by ADR 0031), inline assembly, or array types.
 - No floating-point remainder (`%`) lowering (still rejected by code generation), no
   floating-point to decimal formatting beyond the existing `%g` runtime printing, and no
   compile-time constant folding guarantee for casts.

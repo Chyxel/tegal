@@ -2290,3 +2290,100 @@ fn build_runs_floating_point_casts_with_extern_c_object() {
     assert_eq!(run.stdout, b"3\n5\n2.75\n-7\n44\n44\n6\n2.5\n7\n");
     assert!(run.stderr.is_empty());
 }
+
+const EXTERN_DATA_C_SOURCE: &str = r#"int tegal_counter = 5;
+double tegal_ratio = 2.5;
+
+int tegal_bump_counter(int amount) {
+    tegal_counter += amount;
+    return tegal_counter;
+}
+"#;
+
+const EXTERN_DATA_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_counter")
+    static int counter;
+
+    @Extern("tegal_ratio")
+    static double ratio;
+
+    @Extern("tegal_bump_counter")
+    static int bump(int amount);
+}
+
+class Main {
+    public static void main(String[] args) {
+        unsafe {
+            System.out.println(Native.counter);
+            Native.counter = 11;
+            System.out.println(Native.counter);
+            System.out.println(Native.bump(7));
+            System.out.println(Native.counter);
+            ptr<int> slot = &mut Native.counter;
+            *slot = *slot + 2;
+            System.out.println(Native.counter);
+            System.out.println(Native.ratio);
+            Native.ratio = 4.5;
+            System.out.println(Native.ratio);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_extern_data_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-extern-data");
+    let c_source = dir.join("extern_data.c");
+    let object = dir.join(if cfg!(windows) {
+        "extern_data.obj"
+    } else {
+        "extern_data.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("extern-data"));
+    std::fs::write(&c_source, EXTERN_DATA_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, EXTERN_DATA_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"5\n11\n18\n18\n20\n2.5\n4.5\n");
+    assert!(run.stderr.is_empty());
+}

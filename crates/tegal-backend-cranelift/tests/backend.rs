@@ -499,3 +499,41 @@ class Main {
         "@Extern symbols must be imported, not defined, by the Tegal object"
     );
 }
+
+#[test]
+fn extern_data_references_imported_c_symbols() {
+    let unit = mir_from_source(
+        r#"class Native {
+    @Extern("tegal_counter")
+    static int counter;
+}
+
+class Main {
+    public static void main(String[] args) {
+        int value = 0;
+        unsafe {
+            Native.counter = 4;
+            value = Native.counter;
+        }
+        System.out.println(value);
+    }
+}
+"#,
+    );
+    let bytes = emit_object(&unit).expect("object emission");
+    let file = object::File::parse(bytes.as_slice()).expect("emitted object parses");
+    let extern_symbols: Vec<_> = file
+        .symbols()
+        .filter(|symbol| symbol.name() == Ok("tegal_counter"))
+        .collect();
+    assert_eq!(
+        extern_symbols.len(),
+        1,
+        "expected one 'tegal_counter' symbol"
+    );
+    assert!(
+        extern_symbols[0].is_undefined(),
+        "@Extern data symbols must be imported, not defined, by the Tegal object"
+    );
+    assert_eq!(extern_symbols[0].kind(), object::SymbolKind::Data);
+}

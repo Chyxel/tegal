@@ -462,6 +462,26 @@ fn declare_global_data(
                 global.id.raw()
             )));
         }
+        if let Some(symbol) = &global.extern_symbol {
+            // ADR 0031: extern static fields refer to a C data symbol defined
+            // by another object file; declare it as an import and never
+            // define storage here.
+            if symbol.is_empty() || symbol != &global.symbol {
+                return Err(BackendError::new(format!(
+                    "extern global '{}' has invalid external symbol '{symbol}'",
+                    global.name
+                )));
+            }
+            let data_id = module
+                .declare_data(symbol, Linkage::Import, true, false)
+                .map_err(|error| {
+                    BackendError::new(format!(
+                        "failed to declare external global data '{symbol}': {error}"
+                    ))
+                })?;
+            data_ids.push(data_id);
+            continue;
+        }
         let data_id = module
             .declare_data(&global.symbol, Linkage::Local, true, false)
             .map_err(|error| {

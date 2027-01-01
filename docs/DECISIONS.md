@@ -175,8 +175,15 @@ validated by implementation and tests.
    float-to-pointer casts stay rejected). ADR 0030 adds address-of a static field
    (`&Type.field`/`&mut Type.field` producing `ptr<const T>`/`ptr<T>` through a new
    `GlobalAddress` MIR instruction, gated by `unsafe`; `&mut` on `final` static fields
-   rejected with `TGL-E2008`). Boolean and reference casts, function pointers,
-   variadic declarations, extern data, inline assembly, C layout/struct rules, array
+   rejected with `TGL-E2008`). ADR 0031 adds extern data globals: `@Extern("symbol")`
+   static class fields with C ABI-compatible scalar/pointer types and no initializer are
+   declared as imported C data symbols (`Linkage::Import`, never defined by the Tegal
+   object) and read, written, and addressed through the existing static-field global
+   path under the `unsafe` gate (`TGL-E2028`; `final` writes and `&mut` rejected with
+   `TGL-E2008`; non-static/initialized/non-class/non-C-ABI fields rejected with
+   `TGL-E2034`). Boolean and reference casts, function pointers,
+   variadic declarations, extern data beyond C ABI-compatible scalar/pointer static
+   fields, inline assembly, C layout/struct rules, array
    types, and pointer lifetime/validity tracking remain
    unimplemented; raw pointers are unchecked boundary
    values that can dangle or go out of bounds, so this subset is not a full
@@ -223,8 +230,9 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030 subsets: function
-  pointers, variadic extern declarations, extern data/globals, C struct/layout ABI
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031 subsets: function
+  pointers, variadic extern declarations, extern data beyond C ABI-compatible
+  scalar/pointer static fields, C struct/layout ABI
   across FFI, pointer lifetime/validity tracking, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
   behavior, and partially initialized objects.

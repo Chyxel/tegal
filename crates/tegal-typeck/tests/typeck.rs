@@ -6745,3 +6745,274 @@ fn address_of_dereference_validates_pointer_and_safety_context() {
 "#,
     );
 }
+
+#[test]
+fn extern_static_fields_lower_to_extern_globals() {
+    let unit = check_ok(
+        r#"class Native {
+    @Extern("tegal_counter")
+    static int counter;
+
+    @Extern("tegal_limit")
+    static final int limit;
+
+    @Extern("tegal_ratio")
+    static double ratio;
+
+    @Extern("tegal_slot")
+    static ptr<int> slot;
+
+    static int bump() {
+        unsafe {
+            counter = counter + 1;
+            return counter;
+        }
+    }
+}
+
+class Main {
+    static int read() {
+        unsafe {
+            Native.counter = 7;
+            return Native.counter;
+        }
+    }
+
+    static ptr<int> mutableSlot() {
+        unsafe {
+            return &mut Native.counter;
+        }
+    }
+
+    static ptr<const int> readonlyLimit() {
+        unsafe {
+            return &Native.limit;
+        }
+    }
+
+    static ptr<int> externSlot() {
+        unsafe {
+            return Native.slot;
+        }
+    }
+}
+"#,
+    );
+
+    let native = &unit.types[0];
+    assert_eq!(native.name, "Native");
+    assert_eq!(native.fields.len(), 4);
+    let symbols: Vec<Option<&str>> = native
+        .fields
+        .iter()
+        .map(|field| field.extern_symbol.as_deref())
+        .collect();
+    assert_eq!(
+        symbols,
+        vec![
+            Some("tegal_counter"),
+            Some("tegal_limit"),
+            Some("tegal_ratio"),
+            Some("tegal_slot"),
+        ]
+    );
+    assert!(native.fields.iter().all(|field| field.is_static));
+    assert!(!native.fields[0].is_final);
+    assert!(native.fields[1].is_final);
+    assert_eq!(native.fields[0].ty.to_string(), "int");
+    assert_eq!(native.fields[2].ty.to_string(), "double");
+    assert_eq!(native.fields[3].ty.to_string(), "ptr<int>");
+    assert!(
+        unit.types[1]
+            .fields
+            .iter()
+            .all(|field| field.extern_symbol.is_none())
+    );
+
+    let hir_dump = tegal_hir::dump::unit(&unit);
+    assert!(
+        hir_dump.contains("field #0 counter: int static extern(tegal_counter)"),
+        "unexpected HIR dump: {hir_dump}"
+    );
+    assert!(
+        hir_dump.contains("field #1 limit: int static final extern(tegal_limit)"),
+        "unexpected HIR dump: {hir_dump}"
+    );
+}
+
+#[test]
+fn extern_static_fields_are_validated() {
+    assert_has_code(
+        r#"class Native {
+    @Extern
+    static int value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("9bad")
+    static int value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    @Extern("tegal_other")
+    static int value;
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    int value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static int value = 1;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static String value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static boolean value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+class Native {
+    @Extern("tegal_value")
+    static Box value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"struct Pair {
+    @Extern("tegal_value")
+    static int value;
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Unsafe
+    static int value;
+}
+"#,
+        "TGL-E2002",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static int value;
+}
+
+class Main {
+    static int f() {
+        return Native.value;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static int value;
+}
+
+class Main {
+    static void f() {
+        Native.value = 1;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static int value;
+
+    static int f() {
+        return value;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_limit")
+    static final int limit;
+}
+
+class Main {
+    static void f() {
+        unsafe {
+            Native.limit = 1;
+        }
+    }
+}
+"#,
+        "TGL-E2008",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_limit")
+    static final int limit;
+}
+
+class Main {
+    static ptr<int> f() {
+        unsafe {
+            return &mut Native.limit;
+        }
+    }
+}
+"#,
+        "TGL-E2008",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_value")
+    static int value;
+}
+
+class Main {
+    @NoHeap
+    static int f() {
+        unsafe {
+            return Native.value;
+        }
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+}

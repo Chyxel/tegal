@@ -154,7 +154,12 @@ pub struct MirGlobal {
     /// The scalar type stored in the global slot.
     pub ty: MirType,
     /// The compile-time initial value; absent initializers are zero/null.
+    /// Extern globals ignore this placeholder value because the symbol is
+    /// imported from an object file (ADR 0031).
     pub initializer: MirConst,
+    /// The external C symbol for an `@Extern("symbol")` static field (ADR 0031);
+    /// `None` for module-local static fields.
+    pub extern_symbol: Option<String>,
     /// The declaration source span.
     pub span: SourceSpan,
 }
@@ -1051,25 +1056,35 @@ impl<'a> Lowerer<'a> {
                         );
                         continue;
                     };
-                    let initializer = match &field.initializer {
-                        Some(expression) => {
-                            match evaluate_static_initializer(expression, ty, &field.name) {
-                                Ok(value) => value,
-                                Err(error) => {
-                                    self.push_error(error);
-                                    zero_const(ty)
+                    let id = MirGlobalId::new(self.globals.len() as u32);
+                    let extern_symbol = field.extern_symbol.clone();
+                    let symbol = match &extern_symbol {
+                        Some(symbol) => symbol.clone(),
+                        None => format!("tegal_global_{}", id.raw()),
+                    };
+                    let initializer = if extern_symbol.is_some() {
+                        zero_const(ty)
+                    } else {
+                        match &field.initializer {
+                            Some(expression) => {
+                                match evaluate_static_initializer(expression, ty, &field.name) {
+                                    Ok(value) => value,
+                                    Err(error) => {
+                                        self.push_error(error);
+                                        zero_const(ty)
+                                    }
                                 }
                             }
+                            None => zero_const(ty),
                         }
-                        None => zero_const(ty),
                     };
-                    let id = MirGlobalId::new(self.globals.len() as u32);
                     self.globals.push(MirGlobal {
                         id,
-                        symbol: format!("tegal_global_{}", id.raw()),
+                        symbol,
                         name: format!("{}.{}", declaration.name, field.name),
                         ty,
                         initializer,
+                        extern_symbol,
                         span: field.span,
                     });
                     self.context.static_fields.insert(field.id, id);

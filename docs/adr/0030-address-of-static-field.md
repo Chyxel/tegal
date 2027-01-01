@@ -94,11 +94,11 @@ nor stored when the address is formed.
    function taking a C ABI-compatible `T *`; writes performed by C through that pointer are
    visible through subsequent `Type.field` reads. Static slots remain module-local 8-byte
    globals (`tegal_global_<index>`); this ADR does not declare or import extern data
-   symbols, and no C struct layout is implied.
+   symbols (added by ADR 0031), and no C struct layout is implied.
 
 ## Limitations (explicitly not implemented)
 
-- No extern data/globals, no function-pointer types, no variadic `@Extern` declarations, no
+- No extern data/globals (added by ADR 0031), no function-pointer types, no variadic `@Extern` declarations, no
   inline assembly, no C struct/union layout rules, and no array types; `&Type.field`
   applies only to supported scalar/pointer/reference static field types, and
   struct-typed static fields report `TGL-E3001`.

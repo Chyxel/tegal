@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with address-of on a
   dereference; array types and pointer lifetime tracking remain unimplemented, and
-  address-of static fields is added by ADR 0030; no full memory-safety claim)
+  address-of static fields is added by ADR 0030, and extern data globals by ADR 0031;
+  no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0025](0025-pointer-indexing.md),
@@ -68,7 +69,7 @@ is the pointer value itself with the requested constness; no memory is read or w
 ## Limitations (explicitly not implemented)
 
 - No address-of static fields in this ADR (`&Type.field` is added by ADR 0030) and no
-  extern data/globals.
+  extern data/globals (added by ADR 0031).
 - No address-of arbitrary expressions other than locals, parameters, pointer indices,
   instance fields, and dereferences (`&(a + b)`, `&call()`, `&(*p)` still report
   `TGL-E2034`).

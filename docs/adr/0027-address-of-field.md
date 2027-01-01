@@ -3,7 +3,8 @@
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0026 with
   address-of on instance fields; implicit `this` fields, array types, and pointer
   lifetime tracking remain unimplemented, `&*p` is specified separately in ADR 0028,
-  and address-of static fields is added by ADR 0030; no full memory-safety claim)
+  address-of static fields is added by ADR 0030, and extern data globals by ADR 0031;
+  no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0026](0026-address-of-pointer-index.md),
@@ -89,7 +90,7 @@ neither loaded nor stored when the address is formed.
 ## Limitations (explicitly not implemented)
 
 - No address-of static fields in this ADR (`&Type.field` is added by ADR 0030) and no
-  extern data/globals; static object storage remains unimplemented.
+  extern data/globals (added by ADR 0031); static object storage remains unimplemented.
 - No address-of an implicit `this` field through a bare name (`&field`); write
   `&this.field`. No address-of arbitrary expressions (`&(a + b)`, `&call()`), which
   still report `TGL-E2034`; `&*p` is specified in ADR 0028.

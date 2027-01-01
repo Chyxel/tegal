@@ -26,7 +26,8 @@ frame-confined allocations (ADR 0013), explicit `stack`/`heap`/`inline` storage 
 (ADR 0016, ADR 0017), explicit casts and pointer arithmetic (ADR 0024), pointer indexing
 (ADR 0025), address-of a pointer index (ADR 0026), address-of an instance field
 (ADR 0027), address-of a dereference (ADR 0028), explicit floating-point casts
-(ADR 0029), address-of a static field (ADR 0030), and the initial raw-pointer and C ABI
+(ADR 0029), address-of a static field (ADR 0030), extern data globals (ADR 0031), and
+the initial raw-pointer and C ABI
 FFI subset (ADR 0022); the rest of Phase 5,
 Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
 deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
@@ -132,12 +133,13 @@ local bindings with opt-in ARC in ADR 0021, and the initial raw-pointer/C ABI FF
 subset in ADR 0022, extended with casts and pointer arithmetic in ADR 0024, pointer
 indexing in ADR 0025, address-of a pointer index in ADR 0026, address-of an instance
 field in ADR 0027, address-of a dereference in ADR 0028, explicit floating-point
-casts in ADR 0029, and address-of a static field in ADR 0030 (partially complete: the
+casts in ADR 0029, address-of a static field in ADR 0030, and extern data globals in
+ADR 0031 (partially complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
 thread-safe variants), and the remaining raw-pointer/FFI rules beyond
-ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030 remain unimplemented):
+ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031 remain unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -183,8 +185,8 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030 remain u
   preserve `@Unsafe`; `@Unsafe` cannot be combined with `@NoHeap`; `TGL-E2028`).
   `unsafe` blocks gate raw-pointer operations, pointer `as` casts, pointer arithmetic,
   pointer indexing, address-of a pointer index, address-of an instance field, address-of a
-  dereference, address-of a static field, and `@Extern` C ABI calls since
-  ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0030; integer and floating-point `as`
+  dereference, address-of a static field, extern data access, and `@Extern` C ABI calls since
+  ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0030/ADR 0031; integer and floating-point `as`
   casts (ADR 0029) do not need
   `unsafe`, and inline assembly is still not implemented.
 - [ ] Raw-pointer operations and C ABI FFI rules (partial: ADR 0022 adds `ptr<T>` and
@@ -215,8 +217,13 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030 remain u
   and `&mut Type.field` yields `ptr<T>` through a `GlobalAddress` MIR instruction on the
   static field's global slot with no load or store (`TGL-E2028`; `&mut` on a `final`
   static field reports `TGL-E2008` and non-field member operands report `TGL-E2034`).
-  Function
-  pointers, variadic declarations, extern data/globals, inline assembly, C
+  ADR 0031 adds extern data globals: `@Extern("symbol")` static class fields with C
+  ABI-compatible scalar/pointer types and no initializer are imported as undefined C
+  data symbols and read, written, and addressed under the `unsafe` gate (`TGL-E2028`;
+  `final` writes and `&mut` report `TGL-E2008`; invalid declarations report
+  `TGL-E2034`). Function
+  pointers, variadic declarations, extern data beyond C ABI-compatible scalar/pointer
+  static fields, inline assembly, C
   layout/struct FFI rules, boolean/reference casts, array types, and pointer
   lifetime/validity tracking are not implemented; address-of a
   reference-typed local and
