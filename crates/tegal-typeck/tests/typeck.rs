@@ -7511,3 +7511,249 @@ class Main {
 "#,
     );
 }
+
+#[test]
+fn returning_a_local_address_stored_through_memory_is_rejected() {
+    for source in [
+        r#"class Holder {
+    ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = &mut value;
+            return holder.slot;
+        }
+    }
+}
+"#,
+        r#"class Holder {
+    static ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Holder.slot = &mut value;
+            return Holder.slot;
+        }
+    }
+}
+"#,
+        r#"class Native {
+    @Extern("tegal_slot")
+    static ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Native.slot = &mut value;
+            return Native.slot;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(ptr<ptr<int>> address) {
+        int value = 1;
+        unsafe {
+            *address = &mut value;
+            return *address;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(ptr<ptr<int>> slots) {
+        int value = 1;
+        unsafe {
+            slots[0] = &mut value;
+            return slots[0];
+        }
+    }
+}
+"#,
+        r#"class Holder {
+    ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = &mut value;
+            ptr<int> loaded = holder.slot;
+            return loaded;
+        }
+    }
+}
+"#,
+        r#"class Holder {
+    static ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Holder.slot = &mut value;
+            ptr<int> loaded = Holder.slot;
+            return loaded;
+        }
+    }
+}
+"#,
+        r#"class Holder {
+    ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = &mut value;
+            return holder.slot + 1;
+        }
+    }
+}
+"#,
+        r#"class Holder {
+    ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            return holder.slot = &mut value;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2034");
+    }
+    let (_, diagnostics) = check_source(
+        r#"class Holder {
+    ptr<int> slot;
+}
+
+class Main {
+    static ptr<int> f() {
+        int value = 1;
+        Holder holder = new Holder();
+        holder.slot = &mut value;
+        return holder.slot;
+    }
+}
+"#,
+    );
+    let codes = diagnostic_codes(&diagnostics);
+    assert!(
+        codes.iter().any(|code| code == "TGL-E2034")
+            && codes.iter().any(|code| code == "TGL-E2028"),
+        "expected TGL-E2034 and TGL-E2028 outside unsafe, found {codes:?}"
+    );
+}
+
+#[test]
+fn storing_unrelated_pointers_does_not_taint_returns() {
+    check_ok(
+        r#"class Holder {
+    ptr<int> slot;
+}
+
+class Other {
+    ptr<int> slot;
+}
+
+class Counter {
+    static int count = 1;
+}
+
+class Main {
+    static ptr<int> fromField(ptr<int> input) {
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = input;
+            return holder.slot;
+        }
+    }
+
+    static ptr<int> fromParameter(ptr<int> input) {
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = input;
+            ptr<int> copy = holder.slot;
+            return copy;
+        }
+    }
+
+    static ptr<int> taintedStoreThenParameter(ptr<int> input) {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = &mut value;
+            return input;
+        }
+    }
+
+    static ptr<int> otherFieldWhileHolderTainted(ptr<int> input) {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = &mut value;
+            Other other = new Other();
+            other.slot = input;
+            return other.slot;
+        }
+    }
+
+    static ptr<int> staticAddressWhileFieldTainted() {
+        int value = 1;
+        unsafe {
+            Holder holder = new Holder();
+            holder.slot = &mut value;
+            return &mut Counter.count;
+        }
+    }
+}
+"#,
+    );
+    check_ok(
+        r#"class Main {
+    static int dereferenceWriteThenReturn() {
+        int value = 1;
+        unsafe {
+            ptr<int> slot = &mut value;
+            *slot = 5;
+            ptr<int> alias = slot;
+            *alias = *slot + 1;
+            return *slot;
+        }
+    }
+}
+"#,
+    );
+    check_ok(
+        r#"class Main {
+    static int indexStoreThenValue(ptr<ptr<int>> slots) {
+        int value = 1;
+        unsafe {
+            slots[0] = &mut value;
+            return value;
+        }
+    }
+}
+"#,
+    );
+}

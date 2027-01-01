@@ -161,6 +161,12 @@ struct Checker {
     /// Locals holding the address of a local variable slot, directly or through
     /// casts and pointer arithmetic (ADR 0032, ADR 0033).
     local_address_locals: HashSet<LocalId>,
+    /// Fields (instance, static, or extern global) assigned a value derived from
+    /// the address of a local variable (ADR 0036).
+    local_address_fields: HashSet<FieldId>,
+    /// Whether a value derived from the address of a local variable was stored
+    /// through a dereference or pointer index (ADR 0036).
+    local_address_indirect: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -320,6 +326,8 @@ impl Checker {
             next_local: 0,
             final_methods: HashSet::new(),
             local_address_locals: HashSet::new(),
+            local_address_fields: HashSet::new(),
+            local_address_indirect: false,
         }
     }
 
@@ -5198,12 +5206,21 @@ impl Checker {
                 }
             }
         }
-        if operator == AssignmentOperator::Assign {
-            if let HirExprKind::Local(id) = &target.kind {
-                let id = *id;
-                if self.is_local_address_derived(&value) {
-                    self.local_address_locals.insert(id);
+        if operator == AssignmentOperator::Assign && self.is_local_address_derived(&value) {
+            match &target.kind {
+                HirExprKind::Local(id) => {
+                    self.local_address_locals.insert(*id);
                 }
+                HirExprKind::Field { field, .. } => {
+                    self.local_address_fields.insert(*field);
+                }
+                HirExprKind::Unary {
+                    operator: UnaryOperator::Dereference,
+                    ..
+                } => {
+                    self.local_address_indirect = true;
+                }
+                _ => {}
             }
         }
         let ty = target.ty.clone();
@@ -5559,8 +5576,10 @@ impl Checker {
 
     /// Whether `expression` evaluates to the address of a local variable slot:
     /// `&local` / `&mut local`, `&`/`&mut` of a dereference of such a pointer, a
-    /// local variable holding such an address, or a cast, move,
-    /// pointer-arithmetic result, or assignment of one (ADR 0032, ADR 0033).
+    /// local variable holding such an address, a load from a field, static
+    /// field, or dereference that may hold one, or a cast, move,
+    /// pointer-arithmetic result, or assignment of one (ADR 0032, ADR 0033,
+    /// ADR 0036).
     fn is_local_address_derived(&self, expression: &HirExpr) -> bool {
         match &expression.kind {
             HirExprKind::Unary {
@@ -5575,6 +5594,11 @@ impl Checker {
                 _ => false,
             },
             HirExprKind::Local(id) => self.local_address_locals.contains(id),
+            HirExprKind::Field { field, .. } => self.local_address_fields.contains(field),
+            HirExprKind::Unary {
+                operator: UnaryOperator::Dereference,
+                ..
+            } => self.local_address_indirect,
             HirExprKind::Cast { expression, .. } | HirExprKind::Move(expression) => {
                 self.is_local_address_derived(expression)
             }

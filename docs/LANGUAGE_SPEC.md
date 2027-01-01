@@ -71,7 +71,9 @@ floating-point casts in ADR 0029), raw pointer arithmetic in ADR 0024, raw-point
 indexing (`p[i]`) in ADR 0025, address-of a static field (`&Type.field`) in
 ADR 0030, extern data globals (`@Extern("symbol")` static fields) in ADR 0031,
 rejection of directly returned local addresses in ADR 0032, rejection of local
-addresses returned through local variables in ADR 0033, and opaque C `void *`
+addresses returned through local variables in ADR 0033, rejection of local addresses
+returned after field, static-field, extern-global, dereference, or pointer-index
+stores in ADR 0036, and opaque C `void *`
 pointers (`ptr<void>` / `ptr<const void>`) in ADR 0034;
 see §13.
 
@@ -524,9 +526,12 @@ and C ABI FFI declarations to that gate:
   casts, `+`/`-` pointer or integer arithmetic, or address-of a dereference or index over
   such a pointer (`&mut *p`, `&mut p[0]`) is rejected with `TGL-E2034` as well.
   The taint is intraprocedural and flow-insensitive (reassignment does not clear it) and
-  does not propagate through calls, comparisons, field or pointer-index stores, or
-  dereference reads, so returning an address stored in a field or memory location remains
-  unchecked.
+  does not propagate through calls or comparisons. ADR 0036 also records plain `=`
+  stores of a local-address-derived value into a field (`HirExprKind::Field`: instance,
+  static, and `@Extern` static fields) in a per-unit `FieldId` set and into a dereference
+  or pointer-index target (`*p = ...`, `p[i] = ...`) in a per-unit flag, so loading and
+  returning a stored local address is rejected with `TGL-E2034` too. Field taint is per
+  field declaration and the indirect flag is per unit; both never clear.
   Every address-of, dereference, pointer index read or write, indirect
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
   pointer ordering comparison, extern field access, and `@Extern` call requires an
@@ -598,7 +603,7 @@ and C ABI FFI declarations to that gate:
   fields (ADR 0031), inline assembly, C layout/struct ABI
   rules, array types, pointer arithmetic over
   non-C-ABI pointees, and pointer lifetime/validity tracking beyond the
-  returned-local-address rejections of ADR 0032/ADR 0033 remain unimplemented. Opaque
+  returned-local-address rejections of ADR 0032/ADR 0033/ADR 0036 remain unimplemented. Opaque
   `ptr<void>`/`ptr<const void>` pointers (ADR 0034) carry no size, alignment, or
   provenance and must be cast to a typed pointer before any access. Raw
   pointers are not lifetime- or validity-checked; they may be null or dangle, pointer

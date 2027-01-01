@@ -33,6 +33,7 @@ decision** (language semantics or syntax choice for the user).
 | 0032, 0033 | Reject returning a local address (direct and through local variables) |
 | 0034 | Opaque `ptr<void>` / `ptr<const void>` C `void *` raw pointers |
 | 0035 | Destructor receiver (`this`) escape check for deterministic destruction |
+| 0036 | Reject returning local addresses stored through fields and pointer stores |
 
 ## 0. Use-after-free from a destructor storing `this`
 
@@ -140,16 +141,23 @@ uses a zero-initialized frame slot with no field embedding.
 ## 5. Raw-pointer operations and C ABI FFI rules (roadmap checkbox unchecked)
 
 Completed slices: ADR 0022, 0024, 0025, 0026, 0027, 0028, 0029, 0030, 0031, 0032,
-0033, 0034 (see the reference table above). Missing sub-items from the roadmap text:
+0033, 0034, 0036 (see the reference table above). Missing sub-items from the roadmap text:
 function pointers, variadic declarations, extern data beyond C ABI-compatible
 scalar/pointer static fields, inline assembly, C layout/struct FFI rules,
 boolean/reference casts, array types, and pointer lifetime/validity tracking beyond the
 returned-local-address rejections.
 
-- **F1 Pointer taint through memory stores** — status: **next**; dependencies:
-  ADR 0033 taint; ADR: TBD; tests: typeck rejection tests for returning a local
-  address stored in a field, static field, extern global, dereference store, or index
-  store and later loaded; negative tests for unrelated stores.
+- **F1 Pointer taint through memory stores** — status: **done** (ADR 0036);
+  dependencies: ADR 0033 taint; tests: `crates/tegal-typeck/tests/typeck.rs`
+  `returning_a_local_address_stored_through_memory_is_rejected` (instance field, static
+  field, `@Extern` global, dereference store, pointer-index store, loaded local,
+  arithmetic on a loaded field, assignment-expression return, and the
+  `TGL-E2034`+`TGL-E2028` pair outside `unsafe`) and
+  `storing_unrelated_pointers_does_not_taint_returns` (pointer-parameter stores, a
+  tainted field with an unrelated parameter return, a different field, a static-field
+  address, `*slot = 5; return *slot;`, and index store followed by an unrelated local).
+  Model limits: per-`FieldId` field set and per-unit indirect flag, flow-insensitive,
+  never clearing; calls still do not propagate taint.
 - **F2 Boolean/reference casts** — status: **planned**; dependencies: none for pointer
   subset; ADR: TBD; tests: typeck rejection/acceptance and runtime tests if allowed.
 - **F3 Function pointers** — status: **needs decision** (function type syntax, address

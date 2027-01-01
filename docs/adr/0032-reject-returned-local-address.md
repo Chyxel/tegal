@@ -14,6 +14,7 @@
   [0030](0030-address-of-static-field.md),
   [0031](0031-extern-data-globals.md),
   [0033](0033-reject-returned-local-address-through-locals.md),
+  [0036](0036-local-address-taint-through-memory-stores.md),
   [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md),
   [`../COMPILER_ARCHITECTURE.md`](../COMPILER_ARCHITECTURE.md),

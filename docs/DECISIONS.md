@@ -185,8 +185,10 @@ validated by implementation and tests.
    (`&local`/`&mut local`, optionally through a value cast) with `TGL-E2034` even inside
    `unsafe`; ADR 0033 extends that rejection to a local address held in local variables,
    copies, casts, and pointer arithmetic with a flow-insensitive per-function taint that
-   never clears on reassignment and does not cross calls or memory stores, while
-   returning an address stored in a field or memory location still dangles. ADR 0034
+   never clears on reassignment and does not cross calls; ADR 0036 extends that taint
+   through field, static-field, extern-global, dereference, and pointer-index stores
+   (per-`FieldId` field set and per-unit indirect flag, never clearing), so loading and
+   returning a stored local address is rejected with `TGL-E2034` too. ADR 0034
    adds opaque `ptr<void>`/`ptr<const void>` C `void *` raw pointers: accepted as
    copyable, comparable, castable, and C ABI-compatible pointer types, while dereference,
    indexing, address-of a dereference or index, and pointer arithmetic on them are
@@ -217,7 +219,10 @@ validated by implementation and tests.
    A deterministic user-defined destructor protocol (ADR 0020) lets a class declare
    compiler-invoked `void drop()`: non-escaping allocations run the derived-first
    destructor chain at scope exit before any `tegal_free` release, while invalid
-   declarations and direct calls are rejected (`TGL-E2031`).
+   declarations and direct calls are rejected (`TGL-E2031`). Every destructor in the
+   chain must keep its receiver (`this`) from escaping; a destructor that stores,
+   returns, or passes `this` to an escaping helper or virtual call disqualifies the
+   allocation from destruction, release, and frame placement (ADR 0035).
    Explicit `shared`/`weak` local bindings (ADR 0021) add an opt-in ARC subset: `shared`
    local bindings retain on aliasing and release at scope exit, `weak` bindings downgrade
    from shared and support `upgrade()` null checks, counts are non-atomic runtime
@@ -241,10 +246,10 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033/ADR 0034 subsets: function
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033/ADR 0034/ADR 0036 subsets: function
   pointers, variadic extern declarations, extern data beyond C ABI-compatible
   scalar/pointer static fields, C struct/layout ABI
-  across FFI, pointer lifetime/validity tracking beyond the ADR 0032/ADR 0033
+  across FFI, pointer lifetime/validity tracking beyond the ADR 0032/ADR 0033/ADR 0036
   returned-local-address rejections, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
   behavior, and partially initialized objects.

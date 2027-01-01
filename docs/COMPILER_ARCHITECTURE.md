@@ -100,15 +100,17 @@ The workspace contains only crates with implemented content so far:
   ADR `docs/adr/0030-address-of-static-field.md`,
   ADR `docs/adr/0031-extern-data-globals.md`,
   ADR `docs/adr/0032-reject-returned-local-address.md`,
-  ADR `docs/adr/0033-reject-returned-local-address-through-locals.md`, and
-  ADR `docs/adr/0034-void-raw-pointers.md`) are checked
+  ADR `docs/adr/0033-reject-returned-local-address-through-locals.md`,
+  ADR `docs/adr/0034-void-raw-pointers.md`,
+  ADR `docs/adr/0035-destructor-receiver-escape.md`, and
+  ADR `docs/adr/0036-local-address-taint-through-memory-stores.md`) are checked
   in `tegal-typeck` (`ptr<T>`/`ptr<const T>` with opaque `ptr<void>`/`ptr<const void>`,
   `&`/`&mut`/`*`, `p[i]` indexing,
   address-of a pointer index, address-of an instance field, address-of a
   dereference, address-of a static field, extern data globals, numeric `as` casts
   (including floating-point casts), and pointer arithmetic under the `unsafe` gate,
-  `@Extern("symbol")` signature/symbol rules, and the direct and through-local
-  returned-local-address rejections), lowered to pointer MIR instructions,
+  `@Extern("symbol")` signature/symbol rules, and the direct, through-local, and
+  store-propagated returned-local-address rejections), lowered to pointer MIR instructions,
   `MirUnit::externals`, and `MirGlobal` extern data symbols with conservative escape
   handling, declared as imported C ABI functions/data in Cranelift (address-taken
   locals use stack slots), and linked from native
@@ -119,7 +121,7 @@ formatting, structural AST dumping, whole-program name resolution across one or 
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
 values per ADR 0009), type checking, lowering to typed HIR and static memory-safety
-analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033, ADR 0034), lowering to backend-neutral MIR plus
+analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033, ADR 0034, ADR 0035, ADR 0036), lowering to backend-neutral MIR plus
 escape analysis and automatic stack placement (Phase 5 per ADR 0013), Cranelift
 object-file code generation for the implemented Phase 3/Phase 4 subset (including the
 initial OOP object model per ADR 0011 and imported `@Extern` C ABI declarations per
@@ -146,11 +148,11 @@ exits, the `drop()` destructor protocol for non-escaping allocations, explicit
 including pointer casts, pointer arithmetic, pointer indexing, address-of a pointer
 index, address-of an instance field, address-of a dereference, address-of a static
 field, extern data globals, opaque `ptr<void>` raw pointers, and explicit
-floating-point casts, plus the direct and through-local returned-local-address
-rejections;
+floating-point casts, plus the direct, through-local, and store-propagated
+returned-local-address rejections and the destructor receiver escape check;
 ADR 0012, ADR 0013, ADR 0015, ADR 0016, ADR 0017, ADR 0018, ADR 0019, ADR 0020,
 ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028,
-ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033, ADR 0034). The remaining crates
+ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033, ADR 0034, ADR 0035, ADR 0036). The remaining crates
 are introduced as later roadmap phases reach them. Phase 7 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
@@ -363,7 +365,11 @@ flow-insensitive per-function taint in type checking only, with no MIR or backen
 change. ADR 0034 accepts opaque `ptr<void>`/`ptr<const void>` raw pointers in type
 checking only (copyable, comparable, castable, and C ABI-compatible; dereference,
 address-of dereference, indexing, address-of index, and pointer arithmetic rejected
-until cast), with no MIR or backend change. Function
+until cast), with no MIR or backend change. ADR 0036 extends the returned-local-address
+taint through field, static-field, extern-global, dereference, and pointer-index
+stores in type checking only (`local_address_fields: HashSet<FieldId>` and a per-unit
+`local_address_indirect` flag, both flow-insensitive and never clearing), with no MIR,
+backend, or runtime change. Function
 pointers, variadic declarations, extern data beyond C ABI-compatible scalar/pointer
 static fields, inline assembly, C layout/struct ABI
 rules, boolean/reference casts, array types, and pointer lifetime tracking beyond those

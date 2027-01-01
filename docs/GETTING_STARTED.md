@@ -145,7 +145,8 @@ outlive the allocating frame, and call `tegal_alloc` otherwise (ADR 0013); non-e
 explicit `heap` locals are released through `tegal_free` at their lexical scope exit
 (ADR 0016, ADR 0017). A class may declare a compiler-invoked `void drop()` destructor:
 non-escaping objects run the derived-first destructor chain at scope exit before any
-release (ADR 0020).
+release (ADR 0020). Every destructor in the chain must keep its receiver (`this`) from
+escaping, or the allocation is pinned to the heap and never dropped or freed (ADR 0035).
 
 ```java
 class Guard {
@@ -223,8 +224,10 @@ the direct address of a local variable (`&local`/`&mut local`, including paramet
 value cast of the address) with `TGL-E2034` even inside `unsafe`; ADR 0033 extends that
 rejection to a local address held in local variables, copies, casts, pointer arithmetic,
 and address-of a dereference or index over such a pointer, using a flow-insensitive
-per-function taint that never clears on reassignment and does not cross calls or memory
-stores. ADR 0034 adds opaque C `void *` raw pointers: `ptr<void>` and `ptr<const void>`
+per-function taint that never clears on reassignment and does not cross calls. ADR 0036
+extends that taint through field, static/extern-global, dereference, and pointer-index
+stores, so loading and returning a stored local address is rejected with `TGL-E2034`
+(flow-insensitive per unit). ADR 0034 adds opaque C `void *` raw pointers: `ptr<void>` and `ptr<const void>`
 are copyable, comparable, castable, and C ABI-compatible, while dereference, indexing,
 address-of a dereference or index, and pointer arithmetic on them are rejected with
 `TGL-E2034` until cast to a typed pointer.
@@ -237,12 +240,12 @@ objects there are never freed and leak in this subset. Boolean/reference casts,
 function pointers, variadics, extern data beyond C ABI-compatible scalar/pointer static
 fields, inline assembly, C layout rules, arrays,
 and pointer lifetime tracking beyond the returned-local-address rejections of
-ADR 0032/ADR 0033 remain unimplemented.
+ADR 0032/ADR 0033/ADR 0036 remain unimplemented.
 
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0034, and current
+0008–0036, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
@@ -251,10 +254,11 @@ initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), the initial O
 object model (ADR 0011), and the initial raw-pointer/C ABI FFI slice with casts,
 pointer arithmetic, pointer indexing, address-of a pointer index, address-of an instance
 field, address-of a dereference, address-of a static field, extern data globals,
-returned-local-address rejection, opaque `ptr<void>` raw pointers, and
-explicit floating-point casts (ADR 0022, ADR 0024,
+direct, through-local, and store-propagated returned-local-address rejection, opaque
+`ptr<void>` raw pointers, explicit floating-point casts, and the destructor receiver
+escape check (ADR 0022, ADR 0024,
 ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033,
-ADR 0034). Structs,
+ADR 0034, ADR 0035, ADR 0036). Structs,
 arrays, generics, overloading, and exceptions are still
 type-checking-only or unsupported.
 
