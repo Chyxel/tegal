@@ -8,7 +8,8 @@ This document is a design baseline. Syntax and semantics marked **proposed** req
 implementation tests and may be refined before language stabilization.
 
 **Implementation status:** the executable subset is implemented through ADR 0006, with
-member-level visibility enforcement added by ADR 0008, and `docs/DECISIONS.md` is
+member-level visibility enforcement added by ADR 0008, `struct`/`enum` declarations and
+integer-ordinal enum values added by ADR 0009, and `docs/DECISIONS.md` is
 authoritative for accepted decisions. Sections 1–14 describe design
 targets unless a roadmap item or ADR records implementation. Section 15 is entirely
 **proposed / planned** coverage-first ecosystem scope: it is not implemented, mature, or
@@ -109,6 +110,37 @@ to the declaring type, no modifier and `protected` are limited to the declaring 
 module, and `public` is accessible across modules. Object layout, runtime field
 initialization, constructors at runtime, inheritance, interface implementation checks, and
 dispatch are not implemented yet; class declarations are currently type-checked only.
+
+### 6.1 Struct and enum declarations (Phase 2 grammar slice, ADR 0009)
+
+```java
+public struct Point {
+    int x;
+    int y;
+}
+
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+```
+
+- `struct` declares a value type whose body contains only field declarations; methods
+  and constructors are rejected by the parser (`TGL-E1000`). Structs may carry `public`
+  and annotations; `static` fields and `abstract struct` are rejected (`TGL-E2004`).
+  Struct construction, layout, and runtime field access are **not implemented**: `new
+  Point()` and struct-typed parameters fail code generation (`TGL-E3001`/`TGL-E2009`).
+- `enum` declares named constants in declaration order; a trailing comma or semicolon is
+  accepted, an empty body is valid, and duplicate names are rejected (`TGL-E1000`).
+  Constants are accessed through the enum type (`Color.RED`); an unknown constant is
+  `TGL-E2007`, and accessing a constant through a value is `TGL-E2009`.
+- Enums are nominal types: `Color` and `int` are not interchangeable (`TGL-E2006`), and
+  `==`/`!=` compare two values of the same enum declaration. Printing an enum directly is
+  not supported yet (`TGL-E2006`).
+- At runtime an enum value is an integer ordinal (zero-based declaration order, `i64`
+  in the current Cranelift backend); payload-carrying variants, explicit discriminants,
+  `switch`/pattern matching, and enum helper methods are not implemented.
 
 Single class inheritance:
 

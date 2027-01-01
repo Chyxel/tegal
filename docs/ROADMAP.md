@@ -16,8 +16,8 @@
 
 **Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
 complete, Phase 1 is implemented for the initial grammar subset, Phase 2 is implemented
-for the initial typed subset (ADR 0004), and Phase 3 is implemented for the initial
-native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phase 4 has a
+for the initial typed subset (ADR 0004, ADR 0009), and Phase 3 is implemented for the
+initial native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phase 4 has a
 type-checking-only access-control slice (ADR 0008); the rest of Phase 4, Phases 5–7, and
 Phase 9 have no implementation yet. Phase 8's ecosystem primitives are
 **proposed / planned** coverage-first scope: not implemented, not mature, and not audited.
@@ -51,7 +51,8 @@ Implemented for the initial grammar subset in ADR 0002:
 
 ## Phase 2 - Typed language core
 
-Implemented for the initial typed subset in ADR 0004:
+Implemented for the initial typed subset in ADR 0004, with `struct`/`enum` declarations
+and integer-ordinal enums added by ADR 0009:
 
 - [x] Primitive types and literals.
 - [x] Local variables and type inference.
@@ -60,7 +61,8 @@ Implemented for the initial typed subset in ADR 0004:
 - [x] Name and module resolution (initial cross-file modules, imports, and type
   visibility; ADR 0006).
 - [x] Type checker.
-- [ ] Basic enums/struct-like value types (not in the parser grammar yet).
+- [x] Basic enums/struct-like value types (grammar, type checking, and enum ordinals only;
+  struct layout/construction is still open; ADR 0009).
 - [x] Typed HIR (`tegal-hir`, `tegalc hir`).
 
 **Exit gate:** compile-time type errors are detected without code generation.

@@ -31,8 +31,9 @@ compilation for single- and multi-file programs (see
 `docs/adr/0003-formatter-goldens-and-benchmarks.md`,
 `docs/adr/0004-typed-language-core.md`,
 `docs/adr/0005-mir-cranelift-codegen-and-linker.md`,
-`docs/adr/0006-multi-file-modules.md`, and
-`docs/adr/0008-member-visibility.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0006-multi-file-modules.md`,
+`docs/adr/0008-member-visibility.md`, and
+`docs/adr/0009-struct-and-enum-value-types.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -44,15 +45,17 @@ require a `public` declaration, and member-level visibility is enforced in the t
 (`private` within the declaring type, default and `protected` within the module, `public`
 across modules; `TGL-E2019`). A benchmark harness (`tegal-bench`) and golden parser
 tests are in place. Code generation covers an initial subset only (static methods,
-primitives, control flow, calls, printing); instance members, objects, and arrays are
-rejected with diagnostics. Debug symbols, ownership checking, memory-safety claims, and
+primitives, enums, control flow, calls, printing); instance members, objects, structs, and
+arrays are rejected with diagnostics. Debug symbols, ownership checking, memory-safety
+claims, and
 Gresik are not implemented yet; all Gresik commands and configuration schemas are planned
 interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
 and must not be claimed until the Tegal compiler can build a reproducible compiler release
 from Tegal source.
 
 Roadmap status: Phase 0 is complete, Phases 1–2 are implemented for the initial grammar and
-typed subsets, Phase 3 is implemented for the initial native code-generation subset
+typed subsets (including `struct`/`enum` declarations and integer-ordinal enum values;
+ADR 0009), Phase 3 is implemented for the initial native code-generation subset
 (debug symbols remain open), Phase 4 has only a type-checking access-control slice
 (ADR 0008), Phases 5–7 are not started, Phase 8's ecosystem primitives are
 **proposed / planned** coverage-first scope, and Phase 9 self-hosting is not started (see

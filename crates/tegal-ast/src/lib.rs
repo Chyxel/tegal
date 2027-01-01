@@ -99,13 +99,20 @@ pub struct Annotation {
     pub span: SourceSpan,
 }
 
-/// Whether a type declaration is a class or an interface.
+/// Whether a type declaration is a class, interface, struct, or enum.
+///
+/// `struct` and `enum` are value-type declarations added in the Phase 2 grammar
+/// slice; see `docs/adr/0009-struct-and-enum-value-types.md`.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TypeDeclKind {
     /// A `class` declaration.
     Class,
     /// An `interface` declaration.
     Interface,
+    /// A `struct` declaration: a value type with instance fields only.
+    Struct,
+    /// An `enum` declaration: a value type with named constants.
+    Enum,
 }
 
 impl TypeDeclKind {
@@ -115,6 +122,8 @@ impl TypeDeclKind {
         match self {
             Self::Class => "class",
             Self::Interface => "interface",
+            Self::Struct => "struct",
+            Self::Enum => "enum",
         }
     }
 }
@@ -128,14 +137,23 @@ pub struct TypeParameter {
     pub span: SourceSpan,
 }
 
-/// A `class` or `interface` declaration.
+/// An enum constant such as `RED` in `enum Color { RED, GREEN }`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EnumVariant {
+    /// The constant name.
+    pub name: Ident,
+    /// The span covering the name.
+    pub span: SourceSpan,
+}
+
+/// A `class`, `interface`, `struct`, or `enum` declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TypeDecl {
     /// Annotations attached to the declaration.
     pub annotations: Vec<Annotation>,
     /// Modifiers in source order.
     pub modifiers: Vec<Modifier>,
-    /// Whether this is a class or an interface.
+    /// Whether this is a class, interface, struct, or enum.
     pub kind: TypeDeclKind,
     /// The declared type name.
     pub name: Ident,
@@ -147,11 +165,13 @@ pub struct TypeDecl {
     pub implements: Vec<TypeRef>,
     /// Fields, constructors, and methods in source order.
     pub members: Vec<Member>,
+    /// Enum constants in source order; empty for non-enum declarations.
+    pub variants: Vec<EnumVariant>,
     /// The span from the first annotation or modifier to the closing brace.
     pub span: SourceSpan,
 }
 
-/// A member of a class or interface.
+/// A member of a class, interface, or struct.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Member {
     /// A field declaration.

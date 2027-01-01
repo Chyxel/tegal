@@ -15,11 +15,13 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use tegal_ast::{AssignmentOperator, BinaryOperator, Literal, PrimitiveType, UnaryOperator};
+use tegal_ast::{
+    AssignmentOperator, BinaryOperator, Literal, PrimitiveType, TypeDeclKind, UnaryOperator,
+};
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use tegal_hir::{
     BuiltinFunction, CallTarget, FunctionId, HirExpr, HirExprKind, HirFunction, HirStatement,
-    HirUnit, LocalId, Type, TypeKind,
+    HirUnit, LocalId, Type, TypeDefId, TypeKind,
 };
 use tegal_source::SourceSpan;
 
@@ -560,7 +562,7 @@ impl<'a> Lowerer<'a> {
         function: &HirFunction,
         id: MirFunctionId,
     ) -> Result<MirFunction, LowerError> {
-        let return_type = map_type(&function.return_type).ok_or_else(|| {
+        let return_type = map_type(self.unit, &function.return_type).ok_or_else(|| {
             LowerError::new(
                 "TGL-E3001",
                 format!(
@@ -741,7 +743,7 @@ fn is_string_array(ty: &Type) -> bool {
         )
 }
 
-fn map_type(ty: &Type) -> Option<MirType> {
+fn map_type(unit: &HirUnit, ty: &Type) -> Option<MirType> {
     if ty.array_dimensions > 0 {
         let supported_element = match &ty.kind {
             TypeKind::Primitive(primitive) => *primitive != PrimitiveType::Void,
@@ -775,6 +777,17 @@ fn map_type(ty: &Type) -> Option<MirType> {
         };
     }
     match &ty.kind {
+        TypeKind::Named {
+            definition: Some(definition),
+            arguments,
+            ..
+        } if arguments.is_empty() => {
+            // Enum values are represented by their declaration-order ordinal.
+            let is_enum = unit
+                .type_decl(*definition)
+                .is_some_and(|declaration| declaration.kind == TypeDeclKind::Enum);
+            is_enum.then_some(MirType::Int)
+        }
         TypeKind::Named {
             definition: None,
             name,
@@ -894,7 +907,7 @@ impl<'a> FnLower<'a> {
         };
         lower.push_block();
         for parameter in &function.parameters {
-            let ty = map_type(&parameter.ty).ok_or_else(|| {
+            let ty = map_type(unit, &parameter.ty).ok_or_else(|| {
                 LowerError::new(
                     "TGL-E3001",
                     format!(
@@ -1017,7 +1030,7 @@ impl<'a> FnLower<'a> {
                 initializer,
                 span,
             } => {
-                let ty = map_type(&local.ty).ok_or_else(|| {
+                let ty = map_type(self.unit, &local.ty).ok_or_else(|| {
                     LowerError::new(
                         "TGL-E3001",
                         format!(
@@ -1227,7 +1240,7 @@ impl<'a> FnLower<'a> {
     }
 
     fn value_type(&self, expression: &HirExpr) -> Result<MirType, LowerError> {
-        let ty = map_type(&expression.ty).ok_or_else(|| {
+        let ty = map_type(self.unit, &expression.ty).ok_or_else(|| {
             LowerError::new(
                 "TGL-E3001",
                 format!(
@@ -1311,6 +1324,9 @@ impl<'a> FnLower<'a> {
                 "object construction with 'new' is not supported by code generation yet".to_owned(),
                 expression.span,
             )),
+            HirExprKind::EnumConstant { type_def, variant } => {
+                self.lower_enum_constant(expression, *type_def, variant)
+            }
             HirExprKind::Unary { operator, operand } => {
                 self.lower_unary(expression, *operator, operand)
             }
@@ -1331,6 +1347,45 @@ impl<'a> FnLower<'a> {
                 expression.span,
             )),
         }
+    }
+
+    fn lower_enum_constant(
+        &mut self,
+        expression: &HirExpr,
+        type_def: TypeDefId,
+        variant: &str,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let ordinal = self
+            .unit
+            .type_decl(type_def)
+            .and_then(|declaration| {
+                declaration
+                    .variants
+                    .iter()
+                    .position(|candidate| candidate.name == variant)
+            })
+            .ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3003",
+                    format!("internal MIR lowering error: unknown enum constant '{variant}'"),
+                    expression.span,
+                )
+            })?;
+        let ordinal = i64::try_from(ordinal).map_err(|_| {
+            LowerError::new(
+                "TGL-E3001",
+                "enums with more than 2^63 constants are not supported".to_owned(),
+                expression.span,
+            )
+        })?;
+        let ty = self.value_type(expression)?;
+        let dest = self.declare_local(None, ty);
+        self.emit(MirInstruction::Const {
+            dest,
+            value: MirConst::Integer(ordinal),
+            span: expression.span,
+        });
+        Ok(Some(dest))
     }
 
     fn lower_literal(
@@ -1475,7 +1530,7 @@ impl<'a> FnLower<'a> {
         for (argument, parameter) in arguments.iter().zip(&function.parameters) {
             let value = self.lower_value(argument)?;
             let value_ty = self.value_type(argument)?;
-            let parameter_ty = map_type(&parameter.ty).ok_or_else(|| {
+            let parameter_ty = map_type(self.unit, &parameter.ty).ok_or_else(|| {
                 LowerError::new(
                     "TGL-E3001",
                     format!(
@@ -1488,7 +1543,7 @@ impl<'a> FnLower<'a> {
             let converted = self.convert(value, value_ty, parameter_ty, argument.span)?;
             lowered_arguments.push(converted);
         }
-        let return_type = map_type(&function.return_type).ok_or_else(|| {
+        let return_type = map_type(self.unit, &function.return_type).ok_or_else(|| {
             LowerError::new(
                 "TGL-E3001",
                 format!(

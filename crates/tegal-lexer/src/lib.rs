@@ -46,6 +46,10 @@ pub enum TokenKind {
     Class,
     /// `interface`
     Interface,
+    /// `struct`
+    Struct,
+    /// `enum`
+    Enum,
     /// `extends`
     Extends,
     /// `implements`
@@ -244,6 +248,8 @@ impl TokenKind {
             Self::Import => "keyword 'import'",
             Self::Class => "keyword 'class'",
             Self::Interface => "keyword 'interface'",
+            Self::Struct => "keyword 'struct'",
+            Self::Enum => "keyword 'enum'",
             Self::Extends => "keyword 'extends'",
             Self::Implements => "keyword 'implements'",
             Self::Public => "keyword 'public'",
@@ -961,6 +967,8 @@ fn keyword_kind(text: &str) -> Option<TokenKind> {
         "import" => TokenKind::Import,
         "class" => TokenKind::Class,
         "interface" => TokenKind::Interface,
+        "struct" => TokenKind::Struct,
+        "enum" => TokenKind::Enum,
         "extends" => TokenKind::Extends,
         "implements" => TokenKind::Implements,
         "public" => TokenKind::Public,
@@ -1073,15 +1081,16 @@ mod tests {
 
     #[test]
     fn keywords_and_identifiers_are_distinguished() {
-        let input = "package import class interface extends implements public private protected \
-                     static final abstract void boolean byte short int long u8 u16 u32 u64 \
+        let input = "package import class interface struct enum extends implements public private \
+                     protected static final abstract void boolean byte short int long u8 u16 u32 u64 \
                      isize usize float double char var return if else while for do break continue \
                      true false null new this super move borrow mut shared weak stack heap inline \
                      unsafe";
         let tokens = kinds_without_eof(input);
-        assert_eq!(tokens.len(), 51);
+        assert_eq!(tokens.len(), 53);
         assert_eq!(tokens[0], TokenKind::Package);
-        assert_eq!(tokens[50], TokenKind::Unsafe);
+        assert_eq!(tokens[5], TokenKind::Enum);
+        assert_eq!(tokens[52], TokenKind::Unsafe);
 
         assert_eq!(
             kinds_without_eof("package_name identifier2 _x"),

@@ -89,6 +89,10 @@ fn write_type(out: &mut String, unit: &HirUnit, type_decl: &HirType) {
             write_function(out, unit, function);
         }
     }
+
+    for variant in &type_decl.variants {
+        let _ = writeln!(out, "    variant {}", variant.name);
+    }
 }
 
 fn write_function(out: &mut String, unit: &HirUnit, function: &HirFunction) {
@@ -268,6 +272,12 @@ fn expression_text(unit: &HirUnit, expression: &HirExpr) -> String {
                 argument_list_text(unit, arguments)
             )
         }
+        HirExprKind::EnumConstant { type_def, variant } => {
+            let name = unit
+                .type_decl(*type_def)
+                .map_or("<unknown>", |type_decl| type_decl.name.as_str());
+            format!("enum-const({name} #{}, {variant})", type_def.raw())
+        }
         HirExprKind::Unary { operator, operand } => {
             format!(
                 "unary({}, {})",
@@ -364,6 +374,7 @@ mod tests {
                 implements: Vec::new(),
                 fields: Vec::new(),
                 functions: Vec::new(),
+                variants: Vec::new(),
                 span: span(),
             }],
             functions: Vec::new(),

@@ -52,6 +52,10 @@ fn write_type_decl(out: &mut String, depth: usize, declaration: &TypeDecl) {
     for member in &declaration.members {
         write_member(out, depth + 1, member);
     }
+    for variant in &declaration.variants {
+        indent(out, depth + 1);
+        let _ = writeln!(out, "variant {}", variant.name.name);
+    }
 }
 
 fn write_member(out: &mut String, depth: usize, member: &Member) {
@@ -381,6 +385,7 @@ mod tests {
                     }),
                     span: span(),
                 })],
+                variants: Vec::new(),
                 span: span(),
             }],
             span: span(),

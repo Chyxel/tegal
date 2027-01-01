@@ -77,7 +77,8 @@ The workspace contains only crates with implemented content so far:
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
 formatting, structural AST dumping, whole-program name resolution across one or more
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
-visibility per ADR 0008), type checking, lowering to typed HIR, lowering to backend-neutral MIR, Cranelift object-file
+visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
+values per ADR 0009), type checking, lowering to typed HIR, lowering to backend-neutral MIR, Cranelift object-file
 code generation for an initial subset, native linking with a system C compiler driver and
 a minimal C runtime, and lexical/syntax/semantic/code-generation diagnostics.
 Ownership/borrow checking, the LLVM backend, optimization passes, incremental compilation,

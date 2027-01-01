@@ -27,13 +27,16 @@ The accepted decisions in `docs/DECISIONS.md` take precedence until explicitly a
 ## Current workspace snapshot
 
 Implemented in Rust under this workspace (Phases 0–3 and the Phase 4 access-control
-type-checking slice, ADR 0001–0006 and ADR 0008):
+type-checking slice, ADR 0001–0006, ADR 0008, and ADR 0009):
 `crates/tegalc`, `tegal-source`, `tegal-diagnostics`, `tegal-lexer`, `tegal-ast`,
 `tegal-parser`, `tegal-fmt`, `tegal-hir`, `tegal-typeck`, `tegal-mir`,
 `tegal-backend-cranelift`, `tegal-linker`, `tegal-bench`, and `runtime/tegal_runtime.c`.
 `tegalc` currently exposes `check`, `hir`, `mir`, `fmt`, and `build`.
 Member-level visibility (`public`/`private`/`protected`/default) is enforced by
-`tegal-typeck` and recorded in HIR (ADR 0008); it has no runtime effect yet. Gresik,
+`tegal-typeck` and recorded in HIR (ADR 0008); it has no runtime effect yet.
+`struct` and `enum` declarations are parsed and type-checked, and enums lower to integer
+ordinals (ADR 0009); struct layout, field access at runtime, and construction are not
+implemented yet. Gresik,
 ownership/borrow checking, debug symbols, incremental compilation, generics, instance
 object code generation, inheritance, and the standard library are not implemented yet.
 Do not describe them as available.

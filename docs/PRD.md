@@ -15,7 +15,7 @@
 # Detailed Product Requirements — Tegal and Gresik
 
 **Status:** draft requirements baseline. The executable subset currently implemented is
-described in `../README.md` and ADR 0001–0008; the root `../PRD.md` is the top-level
+described in `../README.md` and ADR 0001–0009; the root `../PRD.md` is the top-level
 product summary. Features marked proposed/planned (including the ecosystem primitives in
 §3) are not implemented, mature, or audited.
 
@@ -204,7 +204,8 @@ builds use explicit source lists and system C compiler driver linking.
 Packages, imports, classes, methods, constructors, basic static dispatch.
 
 **Status:** partial — multi-file modules, imports, type visibility, member-level access
-control in type checking, and type checking (ADR 0006, ADR 0008) exist; class/object/
+control in type checking, type checking (ADR 0006, ADR 0008), and `struct`/`enum`
+declarations with integer-ordinal enum values (ADR 0009) exist; class/struct/object/
 constructor generation and static dispatch are not implemented by the backend yet
 (Phase 4).
 

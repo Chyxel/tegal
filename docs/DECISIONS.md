@@ -78,6 +78,13 @@ validated by implementation and tests.
    not yet reconciled by an accepted ADR: no runtime ARC/refcounting implementation is
    authorized, and any future exception requires an explicit ADR that keeps refcounting off
    hot paths (still subject to Phase 5 safety verification).
+12. **Value-type grammar is front-end only; enum values are ordinals.** `struct` and `enum`
+   declarations are parsed and type-checked (ADR 0009), but structs have no construction,
+   layout, or runtime field access yet: `new` on a struct or enum is rejected (`TGL-E2009`)
+   and struct-typed values fail MIR lowering (`TGL-E3001`). Enums are nominal types whose
+   runtime representation is an integer ordinal in declaration order; they are not
+   interchangeable with `int` (`TGL-E2006`). Enum payloads, explicit discriminants,
+   `switch`/pattern matching, and enum printing are not implemented.
 
 ## Open decisions
 
@@ -115,6 +122,12 @@ validated by implementation and tests.
 - Runtime allocation/ownership interface and how the C runtime boundary evolves once
   ownership and ARC exist.
 - Explicit ARC/weak runtime design and hot-path refcount budget (see clarification 11).
+- Struct value construction syntax (positional `new Point(x, y)`, field-wise literal, or
+  both), struct layout/ABI, and whether structs gain methods later (ADR 0009 currently
+  allows fields only).
+- Enum payload-carrying variants, explicit discriminant values, `switch`/pattern matching,
+  enum helper operations, and enum printing/formatting (representations today are bare
+  ordinals; ADR 0009).
 
 ### Open decisions for proposed ecosystem primitives (Phase 8)
 

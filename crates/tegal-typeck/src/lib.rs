@@ -43,9 +43,9 @@ use tegal_ast::{
 };
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity};
 use tegal_hir::{
-    BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirExpr, HirExprKind, HirField,
-    HirFunction, HirLocal, HirModule, HirParameter, HirStatement, HirType, HirUnit, LocalId,
-    MemberVisibility, ModuleId, Type, TypeDefId, TypeKind,
+    BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirEnumVariant, HirExpr,
+    HirExprKind, HirField, HirFunction, HirLocal, HirModule, HirParameter, HirStatement, HirType,
+    HirUnit, LocalId, MemberVisibility, ModuleId, Type, TypeDefId, TypeKind,
 };
 use tegal_source::SourceSpan;
 
@@ -354,6 +354,27 @@ impl Checker {
                 }
 
                 let is_abstract = declaration.modifiers.contains(&Modifier::Abstract);
+                if is_abstract
+                    && matches!(declaration.kind, TypeDeclKind::Struct | TypeDeclKind::Enum)
+                {
+                    self.error(
+                        "TGL-E2004",
+                        format!(
+                            "{} '{}' cannot be declared abstract",
+                            declaration.kind.keyword(),
+                            declaration.name.name
+                        ),
+                        declaration.name.span,
+                    );
+                }
+                let variants: Vec<HirEnumVariant> = declaration
+                    .variants
+                    .iter()
+                    .map(|variant| HirEnumVariant {
+                        name: variant.name.name.clone(),
+                        span: variant.span,
+                    })
+                    .collect();
                 let is_public = declaration.modifiers.contains(&Modifier::Public);
                 let access_modifiers: Vec<Modifier> = declaration
                     .modifiers
@@ -402,6 +423,7 @@ impl Checker {
                     implements: Vec::new(),
                     fields: Vec::new(),
                     functions: Vec::new(),
+                    variants,
                     span: declaration.span,
                 });
                 self.types.push(TypeInfo {
@@ -518,6 +540,15 @@ impl Checker {
                     match member {
                         Member::Field(field) => {
                             self.check_annotations(&field.annotations);
+                            if kind == TypeDeclKind::Struct
+                                && field.modifiers.contains(&Modifier::Static)
+                            {
+                                self.error(
+                                    "TGL-E2004",
+                                    format!("struct field '{}' cannot be static", field.name.name),
+                                    field.name.span,
+                                );
+                            }
                             let slot = self.register_field(
                                 type_index,
                                 owner,
@@ -1701,6 +1732,28 @@ impl Checker {
     ) -> HirExpr {
         if let Some(type_id) = self.type_receiver(ctx, receiver) {
             let type_name = self.types[type_id.raw() as usize].name.clone();
+            if self.types[type_id.raw() as usize].kind == TypeDeclKind::Enum {
+                let known = self.hir.types[type_id.raw() as usize]
+                    .variants
+                    .iter()
+                    .any(|variant| variant.name == name.name);
+                if !known {
+                    self.error(
+                        "TGL-E2007",
+                        format!("enum '{type_name}' has no constant '{}'", name.name),
+                        name.span,
+                    );
+                    return HirExpr::error(expression.span);
+                }
+                return HirExpr {
+                    ty: Type::declared(type_id, type_name),
+                    kind: HirExprKind::EnumConstant {
+                        type_def: type_id,
+                        variant: name.name.clone(),
+                    },
+                    span: expression.span,
+                };
+            }
             let Some(field_id) = self.types[type_id.raw() as usize]
                 .fields
                 .get(&name.name)
@@ -1753,6 +1806,17 @@ impl Checker {
             return HirExpr::error(expression.span);
         };
         let type_name = self.types[type_id.raw() as usize].name.clone();
+        if self.types[type_id.raw() as usize].kind == TypeDeclKind::Enum {
+            self.error(
+                "TGL-E2009",
+                format!(
+                    "enum constant '{}' must be accessed through enum type name '{type_name}'",
+                    name.name
+                ),
+                expression.span,
+            );
+            return HirExpr::error(expression.span);
+        }
         let Some(field_id) = self.types[type_id.raw() as usize]
             .fields
             .get(&name.name)
@@ -2109,10 +2173,11 @@ impl Checker {
         let is_abstract = self.types[index].is_abstract;
         let type_name = self.types[index].name.clone();
         if kind != TypeDeclKind::Class || is_abstract {
-            let label = if kind == TypeDeclKind::Interface {
-                "interface"
-            } else {
-                "abstract class"
+            let label = match kind {
+                TypeDeclKind::Interface => "interface",
+                TypeDeclKind::Struct => "struct",
+                TypeDeclKind::Enum => "enum",
+                TypeDeclKind::Class => "abstract class",
             };
             self.error(
                 "TGL-E2009",

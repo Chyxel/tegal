@@ -10,8 +10,8 @@
 
 use tegal_ast::{
     Annotation, AssignmentOperator, BinaryOperator, Block, CompilationUnit, ConstructorDecl,
-    Expression, ExpressionKind, FieldDecl, Ident, ImportDecl, Literal, LocalVarDecl, Member,
-    MethodDecl, Modifier, NamedType, PackageDecl, Parameter, PrimitiveType, QualifiedName,
+    EnumVariant, Expression, ExpressionKind, FieldDecl, Ident, ImportDecl, Literal, LocalVarDecl,
+    Member, MethodDecl, Modifier, NamedType, PackageDecl, Parameter, PrimitiveType, QualifiedName,
     Statement, TypeDecl, TypeDeclKind, TypeParameter, TypeRef, TypeRefKind, UnaryOperator,
 };
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, Severity};
@@ -364,12 +364,20 @@ impl<'a> Parser<'a> {
                 self.advance();
                 TypeDeclKind::Interface
             }
+            TokenKind::Struct => {
+                self.advance();
+                TypeDeclKind::Struct
+            }
+            TokenKind::Enum => {
+                self.advance();
+                TypeDeclKind::Enum
+            }
             _ => {
                 let found = self.peek();
                 self.error(
                     found.span(),
                     format!(
-                        "expected 'class' or 'interface', found {}",
+                        "expected 'class', 'interface', 'struct', or 'enum', found {}",
                         found.kind().describe()
                     ),
                 );
@@ -393,13 +401,35 @@ impl<'a> Parser<'a> {
             self.parse_type_list(&mut implements);
         }
 
+        if kind == TypeDeclKind::Enum {
+            let (variants, body_end) = self.parse_enum_body();
+            let end = body_end.map_or_else(|| self.last_span(), |token| token.span());
+            return Some(TypeDecl {
+                annotations,
+                modifiers,
+                kind,
+                name,
+                type_parameters,
+                extends,
+                implements,
+                members: Vec::new(),
+                variants,
+                span: self.join(start.span(), end),
+            });
+        }
+
         let _open_brace = self.expect_kind(TokenKind::LBrace, "'{' to start type body")?;
 
         let mut members = Vec::new();
         while !self.at_eof() && !self.check(TokenKind::RBrace) {
             let before = self.pos;
             if let Some(member) = self.parse_member() {
-                members.push(member);
+                if kind == TypeDeclKind::Struct && !matches!(member, Member::Field(_)) {
+                    let span = member.span();
+                    self.error(span, "struct members must be field declarations");
+                } else {
+                    members.push(member);
+                }
             } else {
                 self.recover_member(before);
             }
@@ -417,8 +447,54 @@ impl<'a> Parser<'a> {
             extends,
             implements,
             members,
+            variants: Vec::new(),
             span: self.join(start.span(), end),
         })
+    }
+
+    fn parse_enum_body(&mut self) -> (Vec<EnumVariant>, Option<Token>) {
+        let mut variants = Vec::new();
+        if self
+            .expect_kind(TokenKind::LBrace, "'{' to start enum body")
+            .is_none()
+        {
+            return (variants, None);
+        }
+        while !self.at_eof() && !self.check(TokenKind::RBrace) {
+            let Some(name) = self.expect_identifier("enum constant name") else {
+                while !self.at_eof()
+                    && !self.check(TokenKind::RBrace)
+                    && !self.check(TokenKind::Comma)
+                {
+                    self.advance();
+                }
+                if self.eat(TokenKind::Comma).is_none() && !self.check(TokenKind::RBrace) {
+                    break;
+                }
+                continue;
+            };
+            let span = name.span;
+            if variants
+                .iter()
+                .any(|variant: &EnumVariant| variant.name.name == name.name)
+            {
+                self.error(span, format!("duplicate enum constant '{}'", name.name));
+            } else {
+                variants.push(EnumVariant { name, span });
+            }
+            if self.eat(TokenKind::Comma).is_some() {
+                continue;
+            }
+            if self.check(TokenKind::Semicolon) {
+                self.advance();
+            }
+            break;
+        }
+        let closing = self.expect_kind(TokenKind::RBrace, "'}' to close enum body");
+        if closing.is_some() {
+            let _ = self.eat(TokenKind::Semicolon);
+        }
+        (variants, closing)
     }
 
     fn parse_type_parameters(&mut self) -> Vec<TypeParameter> {
@@ -1299,6 +1375,8 @@ fn is_type_decl_starter(kind: TokenKind) -> bool {
         kind,
         TokenKind::Class
             | TokenKind::Interface
+            | TokenKind::Struct
+            | TokenKind::Enum
             | TokenKind::At
             | TokenKind::Public
             | TokenKind::Private

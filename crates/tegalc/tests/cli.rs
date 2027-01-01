@@ -763,3 +763,58 @@ fn build_compiles_and_runs_a_multi_file_program() {
     assert_eq!(run.stdout, b"42\n");
     assert!(run.stderr.is_empty());
 }
+
+const ENUM_PROGRAM: &str = "\
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+class Main {
+    static int code(Color color) {
+        if (color == Color.RED) {
+            return 1;
+        }
+        if (color == Color.GREEN) {
+            return 2;
+        }
+        return 3;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(code(Color.GREEN));
+        System.out.println(Color.BLUE == Color.BLUE);
+    }
+}
+";
+
+#[test]
+fn build_compiles_and_runs_a_program_with_enums() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-enum");
+    let source = dir.join("Color.tgl");
+    let executable = dir.join(exe_name("color"));
+    std::fs::write(&source, ENUM_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"2\ntrue\n");
+    assert!(run.stderr.is_empty());
+}

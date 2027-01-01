@@ -88,6 +88,20 @@ class Misc {
     }
 }
 "#,
+    r#"
+public struct Point {
+    int x;
+    int y;
+}
+
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+enum Empty {}
+"#,
 ];
 
 fn parse_ok(source: &str) -> tegal_ast::CompilationUnit {

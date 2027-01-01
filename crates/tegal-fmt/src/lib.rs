@@ -14,8 +14,8 @@ use std::fmt::Write as _;
 
 use tegal_ast::{
     Annotation, BinaryOperator, Block, CompilationUnit, Expression, ExpressionKind, FieldDecl,
-    Literal, Member, Modifier, NamedType, Parameter, QualifiedName, Statement, TypeDecl, TypeRef,
-    TypeRefKind, UnaryOperator,
+    Literal, Member, Modifier, NamedType, Parameter, QualifiedName, Statement, TypeDecl,
+    TypeDeclKind, TypeRef, TypeRefKind, UnaryOperator,
 };
 use tegal_diagnostics::Diagnostic;
 use tegal_source::FileId;
@@ -133,6 +133,26 @@ impl Printer {
         if !declaration.implements.is_empty() {
             self.out.push_str(" implements ");
             self.type_list(&declaration.implements);
+        }
+        if declaration.kind == TypeDeclKind::Enum {
+            if declaration.variants.is_empty() {
+                self.out.push_str(" {}\n");
+                return;
+            }
+            self.out.push_str(" {\n");
+            self.indent += 1;
+            for (index, variant) in declaration.variants.iter().enumerate() {
+                self.push_indent();
+                self.out.push_str(&variant.name.name);
+                if index + 1 < declaration.variants.len() {
+                    self.out.push(',');
+                }
+                self.out.push('\n');
+            }
+            self.indent -= 1;
+            self.push_indent();
+            self.out.push_str("}\n");
+            return;
         }
         if declaration.members.is_empty() {
             self.out.push_str(" {}\n");

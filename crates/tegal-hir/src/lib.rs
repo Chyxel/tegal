@@ -33,7 +33,7 @@ impl ModuleId {
     }
 }
 
-/// Identifies a class or interface declaration within one [`HirUnit`].
+/// Identifies a class, interface, struct, or enum declaration within one [`HirUnit`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TypeDefId(u32);
 
@@ -362,7 +362,16 @@ impl HirUnit {
     }
 }
 
-/// A lowered class or interface declaration.
+/// A lowered enum constant.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HirEnumVariant {
+    /// The constant name.
+    pub name: String,
+    /// The declaration source span.
+    pub span: SourceSpan,
+}
+
+/// A lowered class, interface, struct, or enum declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HirType {
     /// The declaration ID.
@@ -371,7 +380,7 @@ pub struct HirType {
     pub module: ModuleId,
     /// The declared name.
     pub name: String,
-    /// Whether this is a class or interface.
+    /// Whether this is a class, interface, struct, or enum.
     pub kind: TypeDeclKind,
     /// Whether `abstract` was written on the declaration.
     pub is_abstract: bool,
@@ -387,6 +396,8 @@ pub struct HirType {
     pub fields: Vec<HirField>,
     /// Constructors and methods in source order.
     pub functions: Vec<FunctionId>,
+    /// Enum constants in source order; empty for non-enum declarations.
+    pub variants: Vec<HirEnumVariant>,
     /// The declaration source span.
     pub span: SourceSpan,
 }
@@ -644,6 +655,13 @@ pub enum HirExprKind {
         type_def: TypeDefId,
         /// Argument expressions in source order.
         arguments: Vec<HirExpr>,
+    },
+    /// A reference to an enum constant such as `Color.RED`.
+    EnumConstant {
+        /// The enum that declares the constant.
+        type_def: TypeDefId,
+        /// The constant name.
+        variant: String,
     },
     /// A prefix unary operation.
     Unary {

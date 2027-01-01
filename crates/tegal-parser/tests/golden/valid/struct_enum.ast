@@ -1,0 +1,12 @@
+unit
+  struct Point mods=[public]
+    field x: int
+    field y: int
+  enum Color
+    variant RED
+    variant GREEN
+    variant BLUE
+  enum Empty
+  struct Pair
+    field left: int
+    field right: int

@@ -10,7 +10,7 @@
 
 **Status:** proposed user guide for the planned language. Examples may not compile until
 the corresponding roadmap features are implemented. For current implementation status and
-commands, see `README.md` and ADR 0001–0006 and ADR 0008. The compiler today implements an initial subset
+commands, see `README.md` and ADR 0001–0006, ADR 0008, and ADR 0009. The compiler today implements an initial subset
 through `tegalc` (`check`, `hir`, `mir`, `build`, and `fmt`); ownership/borrowing,
 instance objects, inheritance, generics, and the proposed ecosystem primitives below are
 not implemented yet, and Gresik is not available.
@@ -79,6 +79,23 @@ public class User {
 }
 ```
 
+`struct` and `enum` declarations are parsed and type-checked (ADR 0009). Struct layout and
+runtime construction do not exist yet, while enum constants lower to integer ordinals, so
+enum comparisons build and run today:
+
+```java
+enum Color {
+    RED,
+    GREEN
+}
+
+class Main {
+    public static void main(String[] args) {
+        System.out.println(Color.RED == Color.GREEN);
+    }
+}
+```
+
 ## 5. Interfaces and inheritance
 
 ```java
@@ -112,11 +129,13 @@ Memory controls and ownership syntax are design targets only; the current gramma
 
 ## 7. Important note
 
-The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and 0008, and current
+The snippets describe the intended design. Check `README.md`, ADRs 0001–0006, 0008, and
+0009, and current
 release status before using any feature in a real program. The current `tegalc` subset
-accepts packages/imports, type declarations for checking, static methods, primitive types
+accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
+`enum`), static methods, primitive types
 and locals, control flow, and the `print`/`println` builtins; code generation covers only
-the initial static subset (ADR 0005, ADR 0006).
+the initial static subset plus enum values (ADR 0005, ADR 0006, ADR 0009).
 
 ## 8. Proposed ecosystem tracks (not implemented)
 

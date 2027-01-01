@@ -1,4 +1,4 @@
-//! Integration tests for MIR lowering, dumps, and rejection diagnostics.
+﻿//! Integration tests for MIR lowering, dumps, and rejection diagnostics.
 
 use tegal_diagnostics::Diagnostic;
 use tegal_mir::{
@@ -629,4 +629,115 @@ class Main {
             "expected '{expected_message}' in {errors:?}"
         );
     }
+}
+
+#[test]
+fn enum_constants_lower_to_declaration_order_ordinals() {
+    const PROGRAM: &str = r#"enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+class Main {
+    static Color pick(Color fallback, boolean flag) {
+        if (flag) {
+            return Color.GREEN;
+        }
+        return fallback;
+    }
+
+    public static void main(String[] args) {
+        Color color = pick(Color.RED, true);
+        System.out.println(color == Color.GREEN);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+
+    let pick = function(&unit, "Main.pick");
+    assert_eq!(pick.return_type, MirType::Int);
+    assert_eq!(local_type(pick, pick.parameters[0]), MirType::Int);
+    assert_eq!(local_type(pick, pick.parameters[1]), MirType::Boolean);
+    let mut ordinals: Vec<i64> = Vec::new();
+    for block in &pick.blocks {
+        for instruction in &block.instructions {
+            if let MirInstruction::Const {
+                dest,
+                value: MirConst::Integer(value),
+                ..
+            } = instruction
+            {
+                assert_eq!(local_type(pick, *dest), MirType::Int);
+                ordinals.push(*value);
+            }
+        }
+    }
+    ordinals.sort_unstable();
+    assert_eq!(ordinals, [1], "GREEN is ordinal 1");
+
+    let main = function(&unit, "Main.main");
+    let color = main
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("color"))
+        .expect("local 'color' in Main.main");
+    assert_eq!(color.ty, MirType::Int);
+    let mut integers: Vec<i64> = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            MirInstruction::Const {
+                value: MirConst::Integer(value),
+                ..
+            } => Some(*value),
+            _ => None,
+        })
+        .collect();
+    integers.sort_unstable();
+    assert_eq!(
+        integers,
+        [0, 1],
+        "Color.RED and Color.GREEN should lower to ordinals 0 and 1"
+    );
+}
+
+#[test]
+fn enum_equality_lowers_to_integer_comparison() {
+    const PROGRAM: &str = r#"enum Color {
+    RED,
+    GREEN
+}
+
+class Main {
+    public static void main(String[] args) {
+        Color color = Color.RED;
+        System.out.println(color == Color.GREEN);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    let comparison = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            MirInstruction::Binary {
+                dest,
+                operator: MirBinaryOp::Equal,
+                left,
+                right,
+                ..
+            } => Some((*dest, *left, *right)),
+            _ => None,
+        })
+        .expect("enum equality comparison");
+    let (dest, left, right) = comparison;
+    assert_eq!(local_type(main, left), MirType::Int);
+    assert_eq!(local_type(main, right), MirType::Int);
+    assert_eq!(local_type(main, dest), MirType::Boolean);
+    assert_eq!(local_type(main, MirLocalId::new(0)), MirType::Reference);
+    let _ = dump::unit(&unit);
 }

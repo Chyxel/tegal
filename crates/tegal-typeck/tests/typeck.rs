@@ -1858,3 +1858,178 @@ class Main {
         vec!["TGL-E2001".to_owned()]
     );
 }
+
+#[test]
+fn struct_declarations_resolve_fields_and_reject_instantiation() {
+    let unit = check_ok(
+        r#"public struct Point {
+    int x;
+    int y;
+}
+
+class Main {
+    int read(Point point) {
+        return point.x;
+    }
+}
+"#,
+    );
+    assert_eq!(unit.types[0].kind, tegal_ast::TypeDeclKind::Struct);
+    assert_eq!(unit.types[0].fields.len(), 2);
+    assert_eq!(unit.types[0].fields[0].name, "x");
+    let read = method(&unit, 1, "read");
+    assert_eq!(read.parameters[0].ty.name(), Some("Point"));
+
+    assert_eq!(
+        error_codes(
+            r#"struct Point {
+    int x;
+}
+
+class Main {
+    static void f() {
+        Point p = new Point();
+    }
+}
+"#
+        ),
+        vec!["TGL-E2009".to_owned()]
+    );
+}
+
+#[test]
+fn struct_field_and_modifier_rules_are_enforced() {
+    assert_eq!(
+        error_codes(
+            r#"struct Point {
+    static int x;
+}
+"#
+        ),
+        vec!["TGL-E2004".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"abstract struct Point {
+    int x;
+}
+"#
+        ),
+        vec!["TGL-E2004".to_owned()]
+    );
+}
+
+#[test]
+fn enum_constants_resolve_through_the_enum_type() {
+    let unit = check_ok(
+        r#"enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+class Main {
+    Color pick() {
+        Color color = Color.RED;
+        boolean same = color == Color.BLUE;
+        Color chosen = color;
+        return Color.GREEN;
+    }
+}
+"#,
+    );
+    assert_eq!(unit.types[0].kind, tegal_ast::TypeDeclKind::Enum);
+    assert_eq!(
+        unit.types[0]
+            .variants
+            .iter()
+            .map(|variant| variant.name.as_str())
+            .collect::<Vec<_>>(),
+        ["RED", "GREEN", "BLUE"]
+    );
+    let pick = method(&unit, 1, "pick");
+    let body = pick.body.as_ref().expect("pick body");
+    let HirStatement::Local { initializer, .. } = &body.statements[0] else {
+        panic!("expected local");
+    };
+    let HirExprKind::EnumConstant { type_def, variant } = &initializer.as_ref().unwrap().kind
+    else {
+        panic!("expected enum constant");
+    };
+    assert_eq!(type_def.raw(), 0);
+    assert_eq!(variant, "RED");
+}
+
+#[test]
+fn enum_misuse_is_reported() {
+    assert_eq!(
+        error_codes(
+            r#"enum Color {
+    RED
+}
+
+class Main {
+    Color f() {
+        return Color.PURPLE;
+    }
+}
+"#
+        ),
+        vec!["TGL-E2007".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"enum Color {
+    RED
+}
+
+class Main {
+    static void f() {
+        Color c = new Color();
+    }
+}
+"#
+        ),
+        vec!["TGL-E2009".to_owned()]
+    );
+    assert_eq!(
+        error_codes(
+            r#"enum Color {
+    RED
+}
+
+class Main {
+    static void f(Color c) {
+        int x = c.RED;
+    }
+}
+"#
+        ),
+        vec!["TGL-E2009".to_owned()]
+    );
+}
+
+#[test]
+fn enum_constants_cross_module_boundaries() {
+    let unit = check_program_ok(&[
+        r#"package app;
+
+public enum Color {
+    RED,
+    GREEN
+}
+"#,
+        r#"package app;
+
+import app.Color;
+
+class Main {
+    Color pick() {
+        return Color.GREEN;
+    }
+}
+"#,
+    ]);
+    assert_eq!(unit.types.len(), 2);
+    assert_eq!(unit.types[0].variants.len(), 2);
+}

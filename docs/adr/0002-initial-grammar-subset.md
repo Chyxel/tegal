@@ -30,6 +30,7 @@ The initial lexer and parser support the following subset.
   `isize`, `usize`, `float`, `double`, `char`), control-flow keywords,
   literals (`true`, `false`, `null`), and reserved systems keywords (`move`,
   `borrow`, `mut`, `shared`, `weak`, `stack`, `heap`, `inline`, `unsafe`).
+  ADR 0009 adds the `struct` and `enum` declaration keywords.
 - Integer literals support decimal, `0x`/`0X` hexadecimal, and `0b`/`0B`
   binary digits with `_` separators between digits. Floating-point literals
   support a decimal point or an exponent. Numeric suffixes, shifts, and
@@ -42,7 +43,8 @@ The initial lexer and parser support the following subset.
 ### Syntactic rules
 
 - A compilation unit is: optional `package` declaration, zero or more
-  `import` declarations, then zero or more `class`/`interface` declarations.
+  `import` declarations, then zero or more `class`/`interface` declarations
+  (plus `struct`/`enum` declarations added by ADR 0009).
 - Type declarations accept annotations (`@Name`, also `@A.B`), the modifiers
   `public`, `private`, `protected`, `static`, `final`, and `abstract`, an
   optional type-parameter list (`<T, U>`), optional `extends`, optional
@@ -101,5 +103,10 @@ The initial lexer and parser support the following subset.
   added by those phases; the subset above remains the baseline.
 - The leading UTF-8 BOM decision remains open in `docs/DECISIONS.md` (currently
   rejected as `TGL-E0001`).
+- ADR 0009 adds the `struct` and `enum` keywords and declarations:
+  `struct Name { field* }` (field declarations only) and
+  `enum Name { CONST (, CONST)* }` with an optional trailing comma or semicolon.
+  It also adds `TypeDeclKind::{Struct, Enum}`, `TypeDecl::variants`, and
+  `HirExprKind::EnumConstant`; the rest of the subset above is unchanged.
 - Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, ADR 0007) are not
   part of this grammar and are not implemented.

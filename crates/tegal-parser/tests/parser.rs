@@ -1033,3 +1033,81 @@ class A {
         "void f() {\n        // body\n        value = 1;\n    }"
     );
 }
+
+#[test]
+fn struct_and_enum_declarations_are_parsed() {
+    let source = r#"public struct Point {
+    int x;
+    int y;
+}
+
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+"#;
+    let unit = parse_ok(source);
+    assert_eq!(unit.declarations.len(), 2);
+
+    let point = &unit.declarations[0];
+    assert_eq!(point.kind, TypeDeclKind::Struct);
+    assert_eq!(point.name.name, "Point");
+    assert_eq!(point.modifiers, [Modifier::Public]);
+    assert_eq!(point.members.len(), 2);
+    let Member::Field(x) = &point.members[0] else {
+        panic!("expected struct field");
+    };
+    assert_eq!(x.name.name, "x");
+    assert_eq!(text(source, x.span), "int x;");
+    assert!(point.variants.is_empty());
+
+    let color = &unit.declarations[1];
+    assert_eq!(color.kind, TypeDeclKind::Enum);
+    assert_eq!(color.name.name, "Color");
+    assert!(color.members.is_empty());
+    assert_eq!(
+        color
+            .variants
+            .iter()
+            .map(|variant| variant.name.name.as_str())
+            .collect::<Vec<_>>(),
+        ["RED", "GREEN", "BLUE"]
+    );
+    assert_eq!(text(source, color.variants[2].span), "BLUE");
+}
+
+#[test]
+fn enum_constants_may_end_with_a_comma_or_semicolon() {
+    let source = "enum Flag { ON, OFF, }\nenum Mode { FAST; }\n";
+    let unit = parse_ok(source);
+    assert_eq!(unit.declarations.len(), 2);
+    assert_eq!(unit.declarations[0].variants.len(), 2);
+    assert_eq!(unit.declarations[1].variants.len(), 1);
+    assert_eq!(unit.declarations[1].variants[0].name.name, "FAST");
+}
+
+#[test]
+fn struct_methods_are_rejected_as_syntax_errors() {
+    let source = "struct Point {\n    int x;\n    void reset() {}\n}\n";
+    let (unit, diagnostics) = parse_result(source);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code().as_str(), "TGL-E1000");
+    assert_eq!(
+        diagnostics[0].message(),
+        "struct members must be field declarations"
+    );
+    assert_eq!(unit.declarations.len(), 1);
+    assert_eq!(unit.declarations[0].members.len(), 1);
+}
+
+#[test]
+fn duplicate_enum_constants_are_reported() {
+    let source = "enum Color { RED, RED }\n";
+    let (unit, diagnostics) = parse_result(source);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code().as_str(), "TGL-E1000");
+    assert_eq!(diagnostics[0].message(), "duplicate enum constant 'RED'");
+    assert_eq!(unit.declarations.len(), 1);
+    assert_eq!(unit.declarations[0].variants.len(), 1);
+}

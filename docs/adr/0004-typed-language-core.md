@@ -93,7 +93,8 @@ diagnostics. The `HirUnit` remains available with partial HIR after errors.
 - Cross-module resolution and imports beyond recording their names.
 - Ownership, borrowing, initialization analysis, move checking.
 - Annotations, `unsafe`, `borrow`/`shared`/`weak`.
-- Enums, struct-like value types, pattern matching, casts, `for`, `do`, `switch`.
+- Enum and struct value semantics (front-end grammar added later by ADR 0009), pattern
+  matching, casts, `for`, `do`, `switch`.
 - Code generation, runtime, and the standard library beyond the `print`/`println`
   builtins.
 
@@ -101,8 +102,10 @@ diagnostics. The `HirUnit` remains available with partial HIR after errors.
 
 - `tegal-typeck/tests/typeck.rs` covers valid programs, rejection cases for every
   code above, deterministic diagnostic order, error suppression, and HIR dumps.
-- Phase 2's roadmap items for enums/struct-like value types remain open because the
-  parser grammar does not define them yet.
+- Phase 2's roadmap item for enums/struct-like value types was open when this ADR was
+  written because the parser grammar did not define them yet; ADR 0009 adds the
+  `struct`/`enum` grammar, type-checking, and enum-ordinal lowering slice. Pattern
+  matching, casts, `for`, `do`, and `switch` remain open.
 - Later phases can add generics and inheritance by relaxing the `TGL-E2002` checks
   and extending `Type`/`TypeInfo`; the HIR IDs already provide stable references.
 
@@ -120,5 +123,8 @@ diagnostics. The `HirUnit` remains available with partial HIR after errors.
   `HirField` and `HirFunction`, access modifiers are validated (`TGL-E2004`), and
   inaccessible member accesses report `TGL-E2019`. The top-level type rules from
   ADR 0006 are unchanged.
+- ADR 0009 adds `struct` and `enum` declarations: `TypeDeclKind::{Struct, Enum}`,
+  `HirType::variants`, `HirExprKind::EnumConstant`, and integer-ordinal enum lowering in
+  MIR. Struct layout, construction, and runtime field access remain unimplemented.
 - Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, ADR 0007) do not
   change this typed core and are not implemented.
