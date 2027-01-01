@@ -241,9 +241,12 @@ validated by implementation and tests.
 ## Open decisions
 
 - Final grammar and exact keywords.
-- Inline aggregate embedding (fields stored inside an enclosing object's layout), static
-  object initialization syntax/order, and storage classes beyond `new`-initialized local
-  declarations (ADR 0015 fixes the current declaration-modifier subset).
+- Inline aggregate embedding (fields stored inside an enclosing object's layout) and
+  storage classes beyond `new`-initialized local declarations (ADR 0015 fixes the current
+  declaration-modifier subset). Static object initialization syntax/order is decided and
+  planned (not implemented): `static Class name = new Class(...);` is a class field
+  initialized in declaration order at program start before `main` (S1 in
+  [PHASE5_PLAN.md](PHASE5_PLAN.md)).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
 - Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033/ADR 0034/ADR 0036 subsets: function
@@ -251,14 +254,20 @@ validated by implementation and tests.
   scalar/pointer static fields, C struct/layout ABI
   across FFI, pointer lifetime/validity tracking beyond the ADR 0032/ADR 0033/ADR 0036
   returned-local-address rejections, and inline assembly.
-- Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
-  behavior, and partially initialized objects.
+- Destructor details beyond the ADR 0020 subset. Decided and planned (not implemented):
+  reference fields are owning (storing a reference into a field transfers ownership;
+  the source local becomes unusable), an owner's own `drop()` chain runs first and then
+  its reference fields are dropped in reverse declaration order and derived-before-base;
+  panic/abort behavior is abort-only (`tegal runtime error: ...` and `exit(1)`, no
+  unwinding and no destructor calls on abort); partially initialized objects are never
+  dropped and null/uninitialized fields are skipped.
 - Nullability representation and flow narrowing.
 - Generic constraints, variance, and specialization.
 - Exception/result model, including proposed composable `Result`/error values rather than
   hidden null/panic (not implemented).
 - Thread-safe/atomic ARC variant design (ADR 0021 implements only local non-atomic
-  reference counts).
+  reference counts). Decided: deferred to Phase 7 threads; existing `shared`/`weak`
+  counts stay documented single-thread-only until then.
 - Async state allocation model.
 - YAML schema and configuration precedence finalization.
 - Package registry protocol and trust/security model.

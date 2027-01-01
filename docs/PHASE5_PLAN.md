@@ -64,20 +64,25 @@ Missing sub-items from the roadmap text: ownership of escaping objects, reclamat
 escaping heap objects, field drop order, partial initialization cleanup, panic/abort
 behavior.
 
-- **H1 Field drop order** — status: **planned**; dependencies: P0 and field layout/drop
-  plumbing; ADR: TBD; tests: MIR drop-order assertions and a runtime CLI test checking
-  reverse declaration order and derived-before-base order.
+- **H1 Field drop order** — status: **next**; dependencies: P0 and field layout/drop
+  plumbing; ADR: 0037; tests: MIR drop-order assertions and a runtime CLI test checking
+  reverse declaration order and derived-before-base order. User decision (form
+  `01afbc62-c832-447f-80ee-e093e87c7a02`): reference fields are owning — a store into a
+  reference field transfers ownership (source local becomes unusable), the owner's own
+  `drop()` chain runs first, then reference fields are dropped in reverse declaration
+  order and derived-before-base.
 - **H2 Partial initialization cleanup** — status: **planned**; dependencies: H1;
-  ADR: TBD; tests: constructor/field-initializer failure paths (when an initialization
-  failure mechanism exists); needs a decision on what constitutes a failed
-  initialization if no panic mechanism exists.
-- **H3 Ownership and reclamation of escaping heap objects** — status: **needs
-  decision**; dependencies: none for the decision, H1/P0 for implementation; ADR: TBD;
-  tests: leak/ownership runtime tests. Options to present to the user (leak, region/
-  arena, opt-in ARC for escaping objects).
+  ADR: TBD; tests: constructor/field-initializer failure paths. User decision: abort-only
+  — constructors cannot fail; partially initialized objects are never dropped, and a
+  field that was never initialized stays null and is skipped.
+- **H3 Ownership and reclamation of escaping heap objects** — status: **planned**;
+  dependencies: H1; ADR: TBD; tests: ownership and leak runtime tests. User decision:
+  owning reference fields transfer ownership into the field; escaping heap objects
+  otherwise leak (no tracing GC, no implicit reference counting).
 - **H4 Panic/abort behavior** — status: **blocked** (no panic, exception, or unwinding
-  mechanism exists in the language or runtime); ADR: TBD; will stay blocked until the
-  exception/result model or a panic protocol is designed.
+  mechanism exists in the language or runtime); ADR: TBD; user decision: abort-only —
+  runtime traps print `tegal runtime error: ...` and exit(1); destructors do not run on
+  abort and no unwinding is added.
 
 ## 2. Explicit ARC and weak references (roadmap checkbox unchecked)
 
@@ -97,7 +102,9 @@ ownership.
 - **A5 Shared arrays** — status: **blocked** (array types are not implemented in the
   language yet); ADR: TBD.
 - **A6 Thread-safe atomic ownership** — status: **blocked** (threads and atomics are not
-  implemented; syntax/API is an open design decision); ADR: TBD.
+  implemented); ADR: TBD; user decision: defer — existing non-atomic `shared`/`weak`
+  counts stay documented as single-thread-only, and the atomic variant is designed with
+  Phase 7 threads.
 - **A7 Documented cycle behavior and leak test** — status: **planned**; dependencies:
   A2/A3; ADR: TBD; tests: cycle test asserting the documented leak/no-collection
   behavior.
@@ -131,9 +138,11 @@ initialization/order. Existing slice: explicit `stack`/`heap`/`inline` local
 modifiers with escape and repeat-execution rejection (ADR 0015); `inline` currently
 uses a zero-initialized frame slot with no field embedding.
 
-- **S1 Static object storage and initialization order** — status: **needs decision**
-  (syntax and initialization order are open decisions in `docs/DECISIONS.md`); ADR:
-  TBD; tests: typeck/MIR/runtime once the syntax is chosen.
+- **S1 Static object storage and initialization order** — status: **planned**;
+  dependencies: none for the syntax decision; ADR: TBD; tests: typeck/MIR/runtime.
+  User decision: `static Class name = new Class(...);` class field, initialized in
+  declaration order at program start before `main` (runtime startup calls generated
+  initializers).
 - **S2 Inline field embedding** — status: **planned**; dependencies: object field
   layout/drop order (H1) and a decision on embedded aggregate ownership; ADR: TBD;
   tests: MIR layout assertions and runtime field access tests.
