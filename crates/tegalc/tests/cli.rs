@@ -515,6 +515,40 @@ fn build_with_debug_flag_links_and_runs_a_debug_object() {
 }
 
 #[test]
+fn build_with_debug_flag_preserves_dwarf_sections_in_the_linked_executable() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-debug-sections");
+    let source = dir.join("DebugSections.tgl");
+    let executable = dir.join(exe_name("debug-sections"));
+    std::fs::write(&source, HELLO_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg("-g")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = std::fs::read(&executable).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    for section in ["debug_abbrev", "debug_info", "debug_line"] {
+        let pattern = section.as_bytes();
+        assert!(
+            bytes.windows(pattern.len()).any(|window| window == pattern),
+            "linked debug executable is missing the {section} section"
+        );
+    }
+}
+
+#[test]
 fn build_defaults_to_the_build_directory() {
     if !tegal_linker::linker_available() {
         return;

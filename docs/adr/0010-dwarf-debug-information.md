@@ -54,18 +54,24 @@ instructions, but neither was connected to an object-file debug format.
 - `tegal_backend_cranelift::emit_object_with_debug(&MirUnit, &SourceMap)` emits the
   same object plus the DWARF sections above.
 - `tegalc build` keeps debug emission opt-in with `-g` / `--debug`. The flag is
-  documented in `tegalc build --help`.
+  documented in `tegalc build --help` and is forwarded to the linker as
+  `LinkOptions { debug: true }` so DWARF sections survive linking.
+- `tegal_linker::link_executable` keeps its existing behavior;
+  `link_executable_with_options` accepts `LinkOptions` (`debug`).
 - Debug output is deterministic for the same MIR unit and source map.
 
 ## Limitations and out of scope
 
 - No local-variable, parameter, or type DIEs; no variable locations or ranges;
   no inline scopes, discriminators, or unwind tables (`.eh_frame`/`.debug_frame`).
-- No CodeView/PDB output and no PDB integration. On Windows, linking with the
-  default MSVC-style `lld-link` driver may drop the DWARF sections from the final
-  PE even though they are present and valid in the emitted object file; linkers
-  that preserve DWARF sections keep them. Debug sections are always present in
-  the object passed to the linker.
+- No CodeView/PDB output and no PDB integration. On Windows, `lld-link` in its
+  default MSVC mode drops DWARF sections unless the link step opts in; the
+  linker driver therefore passes `-Wl,/debug:dwarf` for MSVC-targeting drivers
+  when `-g`/`--debug` is set, which preserves `.debug_abbrev`, `.debug_info`,
+  and `.debug_line` in the PE without requiring a PDB. The PE stores the long
+  section names through the COFF string table; LLVM tools read them back, and
+  Windows debuggers that only understand CodeView/PDB will not show them.
+  Debug sections are always present in the object passed to the linker.
 - Debug sections are little-endian and target the host (Cranelift native) build;
   big-endian targets and cross-target debug emission are not implemented.
 - `DW_AT_language` uses `DW_LANG_C` because no Tegal language code is registered
@@ -83,7 +89,8 @@ instructions, but neither was connected to an object-file debug format.
   emitted object with `gimli::read`, checks debug sections and relocations,
   resolves line-table rows for executed statements, checks subprogram DIEs and
   declaration lines, and checks deterministic output;
-  `crates/tegalc/tests/cli.rs` builds and runs a program with `-g` and `--debug`;
+  `crates/tegalc/tests/cli.rs` builds and runs a program with `-g` and `--debug`
+  and checks that the linked executable keeps the DWARF section names;
   `crates/tegalc/src/main.rs` tests parse the flags.
 - Negative tests: unresolved files and out-of-range spans produce no line rows
   and no declaration location; plain `emit_object` output contains no `.debug*`

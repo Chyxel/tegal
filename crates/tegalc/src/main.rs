@@ -17,7 +17,7 @@ use tegal_fmt::format_source;
 use tegal_hir::HirUnit;
 use tegal_hir::dump as hir_dump;
 use tegal_lexer::lex;
-use tegal_linker::{link_executable, write_runtime_source};
+use tegal_linker::{LinkOptions, link_executable_with_options, write_runtime_source};
 use tegal_mir::lower as lower_mir;
 use tegal_parser::parse;
 use tegal_source::SourceMap;
@@ -293,13 +293,18 @@ fn build_file(options: &BuildOptions) -> Result<bool, String> {
     let work_dir = temp_build_dir();
     std::fs::create_dir_all(&work_dir)
         .map_err(|error| format!("failed to create '{}': {error}", work_dir.display()))?;
-    let result = write_and_link(&work_dir, &object, &output);
+    let result = write_and_link(&work_dir, &object, &output, options.debug);
     let _ = std::fs::remove_dir_all(&work_dir);
     result.map_err(|error| format!("linking failed: {error}"))?;
     Ok(false)
 }
 
-fn write_and_link(work_dir: &Path, object: &[u8], output: &Path) -> Result<(), String> {
+fn write_and_link(
+    work_dir: &Path,
+    object: &[u8],
+    output: &Path,
+    debug: bool,
+) -> Result<(), String> {
     let object_path = work_dir.join(if cfg!(windows) {
         "program.obj"
     } else {
@@ -309,7 +314,8 @@ fn write_and_link(work_dir: &Path, object: &[u8], output: &Path) -> Result<(), S
     std::fs::write(&object_path, object)
         .map_err(|error| format!("failed to write '{}': {error}", object_path.display()))?;
     write_runtime_source(&runtime_path).map_err(|error| error.to_string())?;
-    link_executable(&object_path, &runtime_path, output).map_err(|error| error.to_string())
+    link_executable_with_options(&object_path, &runtime_path, output, LinkOptions { debug })
+        .map_err(|error| error.to_string())
 }
 
 fn default_output_path(sources: &[PathBuf]) -> PathBuf {

@@ -45,11 +45,21 @@ pub fn write_runtime_source(path: &Path) -> Result<(), LinkError> {
         .map_err(|error| LinkError::new(format!("failed to write '{}': {error}", path.display())))
 }
 
+/// Options controlling how the native linker driver is invoked.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LinkOptions {
+    /// Ask the driver to preserve DWARF debug sections in the linked output.
+    ///
+    /// Debug sections are always present in the emitted object; some drivers
+    /// (notably `lld-link` in its default MSVC mode on Windows) discard them
+    /// unless the link step opts in. Other platforms and drivers keep debug
+    /// sections by default, so this option only adds a flag where needed.
+    pub debug: bool,
+}
+
 /// Links `object` and `runtime_source` into an executable at `output`.
 ///
-/// The first available compiler driver is used: the `CC` environment variable
-/// when set, otherwise `clang`, `cc`, and `gcc` in that order. The runtime
-/// source is compiled and linked in one driver invocation.
+/// Equivalent to [`link_executable_with_options`] with default options.
 ///
 /// # Errors
 ///
@@ -61,15 +71,40 @@ pub fn link_executable(
     runtime_source: &Path,
     output: &Path,
 ) -> Result<(), LinkError> {
+    link_executable_with_options(object, runtime_source, output, LinkOptions::default())
+}
+
+/// Links `object` and `runtime_source` into an executable at `output` using
+/// `options`.
+///
+/// The first available compiler driver is used: the `CC` environment variable
+/// when set, otherwise `clang`, `cc`, and `gcc` in that order. The runtime
+/// source is compiled and linked in one driver invocation.
+///
+/// # Errors
+///
+/// Returns an error when no compiler driver can be started or when the driver
+/// exits unsuccessfully. Captured standard error and standard output are
+/// included in the error message.
+pub fn link_executable_with_options(
+    object: &Path,
+    runtime_source: &Path,
+    output: &Path,
+    options: LinkOptions,
+) -> Result<(), LinkError> {
     let mut attempts = Vec::new();
     let candidates = compiler_candidates();
     for candidate in candidates {
-        let command = Command::new(&candidate)
+        let mut command_line = Command::new(&candidate);
+        command_line
             .arg(object)
             .arg(runtime_source)
             .arg("-o")
-            .arg(output)
-            .output();
+            .arg(output);
+        if options.debug && driver_drops_dwarf_by_default(&candidate) {
+            command_line.arg("-Wl,/debug:dwarf");
+        }
+        let command = command_line.output();
         match command {
             Ok(result) => {
                 if result.status.success() {
@@ -124,6 +159,26 @@ pub fn linker_available() -> bool {
             .output()
             .is_ok_and(|output| output.status.success())
     })
+}
+
+/// Returns whether `driver` is an MSVC-targeting driver that discards DWARF
+/// sections from linked images unless the link step asks for them.
+///
+/// MinGW-targeting drivers keep `.debug_*` sections by default, and ELF and
+/// Mach-O linkers preserve them without extra flags.
+fn driver_drops_dwarf_by_default(driver: &str) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let Ok(output) = Command::new(driver).arg("-dumpmachine").output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .to_ascii_lowercase()
+        .contains("msvc")
 }
 
 fn compiler_candidates() -> Vec<String> {
