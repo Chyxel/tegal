@@ -6120,3 +6120,224 @@ class A {
         assert_has_code(source, code);
     }
 }
+
+#[test]
+fn address_of_field_lowers_to_field_pointer() {
+    let unit = check_ok(
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+
+    ptr<int> mutableThis() {
+        unsafe {
+            return &mut this.value;
+        }
+    }
+
+    ptr<const int> readonlyThis() {
+        unsafe {
+            return &this.value;
+        }
+    }
+}
+
+class A {
+    ptr<int> mutableField(Box box) {
+        unsafe {
+            return &mut box.value;
+        }
+    }
+
+    ptr<const int> readonlyField(Box box) {
+        unsafe {
+            return &box.value;
+        }
+    }
+}
+
+class Derived extends Box {
+    ptr<int> mutableSuper() {
+        unsafe {
+            return &mut super.value;
+        }
+    }
+}
+"#,
+    );
+
+    for (type_index, name, expected, operator) in [
+        (0, "mutableThis", "ptr<int>", UnaryOperator::AddressOfMut),
+        (
+            0,
+            "readonlyThis",
+            "ptr<const int>",
+            UnaryOperator::AddressOf,
+        ),
+        (1, "mutableField", "ptr<int>", UnaryOperator::AddressOfMut),
+        (
+            1,
+            "readonlyField",
+            "ptr<const int>",
+            UnaryOperator::AddressOf,
+        ),
+        (2, "mutableSuper", "ptr<int>", UnaryOperator::AddressOfMut),
+    ] {
+        let function = method(&unit, type_index, name);
+        let HirStatement::Unsafe { block, .. } = &function.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("expected unsafe block");
+        };
+        let HirStatement::Return {
+            value: Some(value), ..
+        } = &block.statements[0]
+        else {
+            panic!("expected return");
+        };
+        assert_eq!(value.ty.to_string(), expected);
+        let HirExprKind::Unary {
+            operator: actual,
+            operand,
+        } = &value.kind
+        else {
+            panic!("expected address-of");
+        };
+        assert_eq!(*actual, operator);
+        assert!(
+            matches!(
+                &operand.kind,
+                HirExprKind::Field {
+                    receiver: Some(_),
+                    ..
+                }
+            ),
+            "address-of must operate on an instance field access"
+        );
+    }
+}
+
+#[test]
+fn address_of_field_validates_safety_context_modifiers_and_target() {
+    for (source, code) in [
+        (
+            r#"class Box {
+    int value;
+}
+
+class A {
+    ptr<const int> f(Box box) {
+        return &box.value;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class Box {
+    int value;
+}
+
+class A {
+    ptr<int> f(Box box) {
+        return &mut box.value;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class Box {
+    final int fixed = 1;
+}
+
+class A {
+    ptr<int> f(Box box) {
+        unsafe {
+            return &mut box.fixed;
+        }
+    }
+}
+"#,
+            "TGL-E2008",
+        ),
+        (
+            r#"class Box {
+    static int count;
+}
+
+class A {
+    ptr<int> f() {
+        unsafe {
+            return &mut Box.count;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"enum Kind {
+    A,
+    B,
+}
+
+class A {
+    ptr<const Kind> f() {
+        unsafe {
+            return &Kind.A;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+    int value;
+}
+
+class A {
+    ptr<const int> f(Box box) {
+        unsafe {
+            return &(box.value);
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+    int value;
+
+    ptr<const int> f() {
+        unsafe {
+            return &value;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+    ] {
+        assert_has_code(source, code);
+    }
+    check_ok(
+        r#"class Box {
+    int value = 1;
+    final int fixed = 2;
+}
+
+class A {
+    ptr<const int> f(Box box) {
+        unsafe {
+            ptr<const int> slot = &box.fixed;
+            return &box.value;
+        }
+    }
+}
+"#,
+    );
+}

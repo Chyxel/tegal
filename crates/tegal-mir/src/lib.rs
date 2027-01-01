@@ -563,6 +563,19 @@ pub enum MirInstruction {
         /// The originating source span.
         span: SourceSpan,
     },
+    /// Computes the raw address of an instance field at `offset` bytes from
+    /// the object reference in `object` into `dest` (a [`MirType::Pointer`]
+    /// local; ADR 0027).
+    FieldAddress {
+        /// The destination local of type [`MirType::Pointer`].
+        dest: MirLocalId,
+        /// The object reference local.
+        object: MirLocalId,
+        /// The byte offset from the start of the object.
+        offset: u64,
+        /// The originating source span.
+        span: SourceSpan,
+    },
     /// Loads a value of the destination local's type from the raw address
     /// held in `pointer`.
     LoadIndirect {
@@ -692,6 +705,7 @@ impl MirInstruction {
             | Self::LoadGlobal { span, .. }
             | Self::StoreGlobal { span, .. }
             | Self::AddressOfLocal { span, .. }
+            | Self::FieldAddress { span, .. }
             | Self::LoadIndirect { span, .. }
             | Self::StoreIndirect { span, .. }
             | Self::CheckNonNull { span, .. }
@@ -2898,6 +2912,79 @@ impl<'a> FnLower<'a> {
         Ok(Some(dest))
     }
 
+    fn lower_field_address(
+        &mut self,
+        expression: &HirExpr,
+        receiver: Option<&HirExpr>,
+        field_id: FieldId,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let unit = self.unit;
+        let Some(field) = unit.field(field_id) else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: unknown field".to_owned(),
+                expression.span,
+            ));
+        };
+        if field.is_static {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: address of static field".to_owned(),
+                expression.span,
+            ));
+        }
+        if map_type(unit, &field.ty).is_none() {
+            return Err(LowerError::new(
+                "TGL-E3001",
+                format!(
+                    "field '{}' has type '{}', which is not supported by code generation yet",
+                    field.name, field.ty
+                ),
+                field.span,
+            ));
+        }
+        let Some(receiver) = receiver else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: instance field address without a receiver".to_owned(),
+                expression.span,
+            ));
+        };
+        let object = self.lower_receiver_object(receiver)?;
+        self.emit(MirInstruction::CheckNonNull {
+            value: object,
+            span: expression.span,
+        });
+        let offset = self
+            .context
+            .field_offsets
+            .get(&field_id)
+            .copied()
+            .ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: field has no layout offset".to_owned(),
+                    field.span,
+                )
+            })?;
+        let result_ty = self.value_type(expression)?;
+        if result_ty != MirType::Pointer {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: address-of result is not a pointer".to_owned(),
+                expression.span,
+            ));
+        }
+        let dest = self.declare_local(None, result_ty);
+        self.emit(MirInstruction::FieldAddress {
+            dest,
+            object,
+            offset,
+            span: expression.span,
+        });
+        Ok(Some(dest))
+    }
+
     fn lower_new(
         &mut self,
         expression: &HirExpr,
@@ -4124,6 +4211,9 @@ impl<'a> FnLower<'a> {
     ) -> Result<Option<MirLocalId>, LowerError> {
         match operator {
             UnaryOperator::AddressOf | UnaryOperator::AddressOfMut => {
+                if let HirExprKind::Field { receiver, field } = &operand.kind {
+                    return self.lower_field_address(expression, receiver.as_deref(), *field);
+                }
                 let HirExprKind::Local(local_id) = &operand.kind else {
                     return Err(LowerError::new(
                         "TGL-E3003",

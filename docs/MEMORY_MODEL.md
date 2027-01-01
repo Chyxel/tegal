@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -202,13 +202,18 @@ reads and writes, and rejects non-pointer targets, non-C-ABI pointees, non-integ
 indices, and writes through `ptr<const T>` (`TGL-E2034`); ADR 0026 adds address-of a
 pointer index (`&p[i]`/`&mut p[i]` as the computed element address `p + i`, producing
 `ptr<const T>`/`ptr<T>` without loading or storing, and rejecting `&mut` through
-`ptr<const T>` with `TGL-E2034`). Every address-of, dereference,
+`ptr<const T>` with `TGL-E2034`); ADR 0027 adds address-of an instance field
+(`&obj.field`/`&mut obj.field` producing `ptr<const T>`/`ptr<T>` from the field's
+layout offset through a `FieldAddress` MIR instruction, with no field load or store,
+rejecting static fields (`TGL-E2034`) and `&mut` on `final` fields (`TGL-E2008`)).
+Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
 an `unsafe` block
 or `@Unsafe` method (`TGL-E2028`); `@Extern` is implicitly `@Unsafe` and rejected with
 `@NoHeap`. External symbols are linked from precompiled objects passed with
-`tegalc build --object <PATH>`. Address-taken reference locals conservatively disable
+`tegalc build --object <PATH>`. Address-taken reference locals and functions that take
+an instance-field address conservatively disable
 automatic release/drop for reference allocations in the function, so explicit `heap`
 objects there are never freed and leak in this subset (see §9). Raw pointers are
 unchecked boundary values with no lifetime or validity tracking: they can be null,
@@ -260,11 +265,17 @@ pointer/integer casts (`TGL-E2034`, `TGL-E2006`); ADR 0025 adds postfix `p[i]` i
 as `*(p + i)` under the same gate and rejects indexing a non-pointer, non-C-ABI
 pointees, non-integer indices, and writes through `ptr<const T>` (`TGL-E2034`), and
 ADR 0026 adds address-of a pointer index (`&p[i]`/`&mut p[i]` as pointer addition with
-no indirect access, `&mut` through `ptr<const T>` rejected, `TGL-E2028`, `TGL-E2034`);
+no indirect access, `&mut` through `ptr<const T>` rejected, `TGL-E2028`, `TGL-E2034`),
+and ADR 0027 adds address-of an instance field (`&obj.field`/`&mut obj.field` as a
+`FieldAddress` on the object reference plus the field layout offset, with no field
+access, static fields and bare implicit `this` field names rejected `TGL-E2034`, and
+`&mut` on `final` fields rejected `TGL-E2008`);
 escape analysis conservatively treats reference operations in pointer-using functions as
-escaping. Address-taken reference locals are the current leak case: a function that
-takes the address of a reference-typed local (or performs reference-typed indirect
-loads/stores) treats all reference allocations as escaping, so explicit `heap` objects
+escaping. Address-taken reference locals and instance-field addresses are the current
+leak case: a function that
+takes the address of a reference-typed local, takes the address of an instance field,
+or performs reference-typed indirect
+loads/stores treats all reference allocations as escaping, so explicit `heap` objects
 there keep heap storage and their `FreeObject`/`DropObject` markers are removed; they
 are never freed and leak in this subset. Address-of a primitive local does not trigger
 this treatment. Raw pointers remain unchecked values without lifetime tracking: use-after-free,

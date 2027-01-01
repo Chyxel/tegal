@@ -270,6 +270,19 @@ fn write_instruction(
                 local.raw()
             );
         }
+        MirInstruction::FieldAddress {
+            dest,
+            object,
+            offset,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = fieldaddr local#{}, offset {offset}",
+                dest.raw(),
+                object.raw()
+            );
+        }
         MirInstruction::LoadIndirect { dest, pointer, .. } => {
             let _ = writeln!(
                 out,

@@ -1910,3 +1910,100 @@ fn build_runs_pointer_indexing_with_extern_c_object() {
     );
     assert!(run.stderr.is_empty());
 }
+
+const FIELD_ADDRESS_C_SOURCE: &str = r#"int tegal_bump(int *slot) {
+    *slot += 100;
+    return *slot;
+}
+"#;
+
+const FIELD_ADDRESS_PROGRAM: &str = r#"class Box {
+    int value;
+    int other;
+
+    Box(int value) {
+        this.value = value;
+        this.other = value + 1;
+    }
+}
+
+class Native {
+    @Extern("tegal_bump")
+    static int bump(ptr<int> slot);
+}
+
+class Main {
+    public static void main(String[] args) {
+        Box box = new Box(10);
+        unsafe {
+            ptr<int> slot = &mut box.value;
+            System.out.println(*slot);
+            *slot = 25;
+            System.out.println(box.value);
+            ptr<const int> peek = &box.other;
+            System.out.println(*peek);
+            System.out.println(Native.bump(slot));
+            System.out.println(box.value);
+            System.out.println(box.other);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_field_address_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-field-address");
+    let c_source = dir.join("field_address.c");
+    let object = dir.join(if cfg!(windows) {
+        "field_address.obj"
+    } else {
+        "field_address.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("field-address"));
+    std::fs::write(&c_source, FIELD_ADDRESS_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, FIELD_ADDRESS_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"10\n25\n11\n125\n125\n11\n");
+    assert!(run.stderr.is_empty());
+}

@@ -95,6 +95,7 @@ existing pointer arithmetic is reused.
   writing `buffer + i`; address-of a pointer index stays inside the existing `unsafe`
   gate and keeps the pipeline free of `unsafe` Rust, hidden allocation, and reference
   counting.
-- The roadmap item stays partial/unchecked: field address-of, `&*p`, function pointers,
+- The roadmap item stays partial/unchecked: field address-of is specified separately in
+  ADR 0027; `&*p`, function pointers,
   variadics, extern data, inline assembly, C layout rules, array types, and pointer
   lifetime tracking remain open, and no full memory-safety claim is made.

@@ -4275,18 +4275,26 @@ impl Checker {
             operator,
             UnaryOperator::AddressOf | UnaryOperator::AddressOfMut
         ) {
+            let mutable = operator == UnaryOperator::AddressOfMut;
+            let message = if mutable {
+                "taking a mutable raw-pointer address with '&mut' requires an unsafe block or an @Unsafe method"
+            } else {
+                "taking a raw-pointer address with '&' requires an unsafe block or an @Unsafe method"
+            };
             if let ExpressionKind::Index { target, index } = &operand_ast.kind {
-                let mutable = operator == UnaryOperator::AddressOfMut;
-                self.require_unsafe_context(
-                    ctx,
-                    if mutable {
-                        "taking a mutable raw-pointer address with '&mut' requires an unsafe block or an @Unsafe method"
-                    } else {
-                        "taking a raw-pointer address with '&' requires an unsafe block or an @Unsafe method"
-                    },
-                    expression.span,
-                );
+                self.require_unsafe_context(ctx, message, expression.span);
                 return self.check_address_of_index(ctx, expression, target, index, mutable);
+            }
+            if let ExpressionKind::FieldAccess { receiver, name } = &operand_ast.kind {
+                self.require_unsafe_context(ctx, message, expression.span);
+                return self.check_address_of_field(
+                    ctx,
+                    expression,
+                    operand_ast,
+                    receiver,
+                    name,
+                    mutable,
+                );
             }
         }
         let operand = self.check_value(ctx, operand_ast);
@@ -4449,6 +4457,17 @@ impl Checker {
                 }
                 Type::pointer(operand.ty.clone(), !mutable)
             }
+            ResolvedName::Field(_) => {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "taking the address of field '{}' requires an explicit receiver such as 'this.{}'",
+                        ident.name, ident.name
+                    ),
+                    span,
+                );
+                Type::error()
+            }
             _ => {
                 self.error(
                     "TGL-E2034",
@@ -4457,6 +4476,76 @@ impl Checker {
                 );
                 Type::error()
             }
+        }
+    }
+
+    fn check_address_of_field(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        operand: &Expression,
+        receiver: &Expression,
+        name: &Ident,
+        mutable: bool,
+    ) -> HirExpr {
+        let field = self.check_field_access(ctx, operand, receiver, name);
+        let (field_id, has_receiver) = match &field.kind {
+            HirExprKind::Field { field, receiver } => (*field, receiver.is_some()),
+            _ => {
+                if !field.ty.is_error() {
+                    self.error(
+                        "TGL-E2034",
+                        format!(
+                            "taking the address of '{}' in this subset requires an instance field",
+                            name.name
+                        ),
+                        expression.span,
+                    );
+                }
+                return HirExpr::error(expression.span);
+            }
+        };
+        let Some(info) = self.field_info(field_id) else {
+            return HirExpr::error(expression.span);
+        };
+        if info.is_static {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot take the address of static field '{}' in this subset",
+                    name.name
+                ),
+                expression.span,
+            );
+            return HirExpr::error(expression.span);
+        }
+        if !has_receiver {
+            return HirExpr::error(expression.span);
+        }
+        if mutable && info.is_final {
+            self.error_related(
+                "TGL-E2008",
+                format!(
+                    "cannot take a mutable address of final field '{}'",
+                    name.name
+                ),
+                expression.span,
+                "declared here",
+                info.span,
+            );
+        }
+        let ty = Type::pointer(info.ty.clone(), !mutable);
+        HirExpr {
+            ty,
+            kind: HirExprKind::Unary {
+                operator: if mutable {
+                    UnaryOperator::AddressOfMut
+                } else {
+                    UnaryOperator::AddressOf
+                },
+                operand: Box::new(field),
+            },
+            span: expression.span,
         }
     }
 

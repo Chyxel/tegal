@@ -473,15 +473,20 @@ and C ABI FFI declarations to that gate:
   (`TGL-E2028`), and other pointer operators are rejected (`TGL-E2006`). Pointer types have
   no members (`TGL-E2007`) and cannot be printed (`TGL-E2006`).
 - **Address-of and dereference.** `&local` produces `ptr<const T>` and `&mut local`
-  produces `ptr<T>`; local variables, parameters, and raw-pointer indices (ADR 0026)
-  are addressable, `&mut` on a
+  produces `ptr<T>`; local variables, parameters, raw-pointer indices (ADR 0026), and
+  instance fields with an explicit receiver (ADR 0027) are addressable, `&mut` on a
   `final` local is rejected (`TGL-E2008`), and borrow/`shared`/`weak` bindings cannot be
   addressed (`TGL-E2034`). `*p` reads the pointee and `*p = value` writes through a
   `ptr<T>`; writing through `ptr<const T>` or dereferencing a non-pointer is rejected
   (`TGL-E2034`). `&p[i]` produces the element address `p + i` as `ptr<const T>` and
   `&mut p[i]` produces it as `ptr<T>`; operands follow the pointer-indexing rules below,
   `&mut p[i]` through `ptr<const T>` is rejected (`TGL-E2034`), and no load or store is
-  performed. Every address-of, dereference, pointer index read or write, indirect
+  performed. `&obj.field` produces `ptr<const T>` and `&mut obj.field` produces `ptr<T>`
+  for an instance field of a class object with an explicit receiver (`this.field`,
+  `super.field`, `box.field`); the field is neither loaded nor stored, static fields and
+  non-field member expressions report `TGL-E2034`, `&mut` on a `final` field reports
+  `TGL-E2008`, and a bare implicit `this` field name (`&field`) reports `TGL-E2034`.
+  Every address-of, dereference, pointer index read or write, indirect
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
   pointer ordering comparison, and `@Extern` call requires an `unsafe` block or
   `@Unsafe` method (`TGL-E2028`).
@@ -528,16 +533,16 @@ and C ABI FFI declarations to that gate:
   `tegalc build --object <PATH>`.
 - **Limitations.** Floating-point/boolean/reference casts, function-pointer types,
   variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
-  rules, array types, field address-of, `&*p`, pointer arithmetic over non-C-ABI pointees,
-  and pointer lifetime/validity tracking remain unimplemented. Raw pointers are not
-  lifetime- or validity-checked; they may be null or dangle, pointer arithmetic may
-  form out-of-bounds or dangling pointers, and `unsafe` code is responsible for
-  upholding pointer and C ABI invariants. Escape analysis treats address-of a
-  reference-typed local (and reference-typed indirect loads/stores) as a conservative
-  escape for all references in the function, so explicit `heap` objects in such
-  functions are never freed and leak in this subset (ADR 0022); address-of a primitive
-  local does not trigger this. This is an initial subset, not a full memory-safety
-  claim.
+  rules, array types, address-of static fields, `&*p`, pointer arithmetic over
+  non-C-ABI pointees, and pointer lifetime/validity tracking remain unimplemented. Raw
+  pointers are not lifetime- or validity-checked; they may be null or dangle, pointer
+  arithmetic may form out-of-bounds or dangling pointers, and `unsafe` code is
+  responsible for upholding pointer and C ABI invariants. Escape analysis treats
+  address-of a reference-typed local, address-of an instance field, and reference-typed
+  indirect loads/stores as a conservative escape for all references in the function, so
+  explicit `heap` objects in such functions are never freed and leak in this subset
+  (ADR 0022, ADR 0027); address-of a primitive local does not trigger this. This is an
+  initial subset, not a full memory-safety claim.
 
 ## 14. Concurrency
 

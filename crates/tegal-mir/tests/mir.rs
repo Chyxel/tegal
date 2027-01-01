@@ -2478,3 +2478,72 @@ fn address_of_pointer_index_lowers_to_scaled_addition_without_load() {
         "address-of a pointer index must use pointer addition"
     );
 }
+
+#[test]
+fn address_of_field_lowers_to_field_address_without_indirect_access() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+    int other;
+
+    Box() {
+        this.value = 1;
+        this.other = 2;
+    }
+}
+
+class Main {
+    static ptr<int> slot(Box box) {
+        unsafe {
+            return &mut box.value;
+        }
+    }
+
+    static int read(Box box) {
+        return box.value;
+    }
+
+    public static void main(String[] args) {
+        int seed = 1;
+        System.out.println(seed);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let slot = function(&unit, "Main.slot");
+    let read = function(&unit, "Main.read");
+    let mut read_offset = None;
+    for block in &read.blocks {
+        for instruction in &block.instructions {
+            if let MirInstruction::LoadField { offset, .. } = instruction {
+                read_offset = Some(*offset);
+            }
+        }
+    }
+    let read_offset = read_offset.expect("a plain field read must load the field");
+    let mut addressed_offset = None;
+    for block in &slot.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                MirInstruction::FieldAddress {
+                    dest,
+                    object,
+                    offset,
+                    ..
+                } => {
+                    assert_eq!(local_type(slot, *dest), MirType::Pointer);
+                    assert_eq!(local_type(slot, *object), MirType::Reference);
+                    addressed_offset = Some(*offset);
+                }
+                MirInstruction::LoadIndirect { .. } | MirInstruction::StoreIndirect { .. } => {
+                    panic!("address-of a field must not load or store the field");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        addressed_offset,
+        Some(read_offset),
+        "address-of a field must use the field layout offset"
+    );
+}

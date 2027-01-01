@@ -1102,6 +1102,12 @@ impl FunctionEmitter<'_> {
                 let address = builder.ins().stack_addr(self.pointer_type, slot, 0);
                 self.define_local(builder, *dest, address)
             }
+            MirInstruction::FieldAddress {
+                dest,
+                object,
+                offset,
+                ..
+            } => self.emit_field_address(builder, *dest, *object, *offset),
             MirInstruction::LoadIndirect { dest, pointer, .. } => {
                 let (address, pointer_type) = self.use_local(builder, *pointer)?;
                 if pointer_type != MirType::Pointer {
@@ -1342,6 +1348,33 @@ impl FunctionEmitter<'_> {
             .ins()
             .store(MemFlagsData::trusted(), stored, reference, offset);
         Ok(())
+    }
+
+    fn emit_field_address(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: MirLocalId,
+        object: MirLocalId,
+        offset: u64,
+    ) -> Result<(), BackendError> {
+        let (reference, reference_type) = self.use_local(builder, object)?;
+        if reference_type != MirType::Reference {
+            return Err(BackendError::new(format!(
+                "field address in function '{}' requires a reference receiver, found '{reference_type}'",
+                self.function.name
+            )));
+        }
+        let dest_type = self.local_type(dest)?;
+        if dest_type != MirType::Pointer {
+            return Err(BackendError::new(format!(
+                "field address destination in function '{}' requires a raw pointer, found '{dest_type}'",
+                self.function.name
+            )));
+        }
+        let offset = field_offset(offset)?;
+        let delta = builder.ins().iconst(self.pointer_type, i64::from(offset));
+        let address = builder.ins().iadd(reference, delta);
+        self.define_local(builder, dest, address)
     }
 
     fn emit_load_global(

@@ -440,6 +440,21 @@ fn formats_pointer_indexing() {
 }
 
 #[test]
+fn formats_address_of_field() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class Box{int value;}class A{static ptr<int> f(Box box){unsafe{ptr<int> slot=&mut box.value;return slot;}}static ptr<const int> g(Box box){unsafe{return &box.value;}}static int h(Box box){unsafe{return *&mut box.value;}}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class Box {\n    int value;\n}\n\nclass A {\n    static ptr<int> f(Box box) {\n        unsafe {\n            ptr<int> slot = &mut box.value;\n            return slot;\n        }\n    }\n\n    static ptr<const int> g(Box box) {\n        unsafe {\n            return &box.value;\n        }\n    }\n\n    static int h(Box box) {\n        unsafe {\n            return *&mut box.value;\n        }\n    }\n}\n"
+    );
+    let reparsed = format_source(FileId::new(0), &formatted).unwrap();
+    assert_eq!(reparsed, formatted);
+}
+
+#[test]
 fn comments_are_dropped_by_the_ast_baseline() {
     let formatted = format_source(FileId::new(0), "// leading\nclass A { /* inner */ }\n").unwrap();
     assert_eq!(formatted, "class A {}\n");

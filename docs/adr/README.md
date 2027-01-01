@@ -42,6 +42,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0024 — Explicit `as` casts and raw-pointer arithmetic](0024-casts-and-pointer-arithmetic.md)
 - [0025 — Raw-pointer indexing (`p[i]`)](0025-pointer-indexing.md)
 - [0026 — Address-of a pointer index (`&p[i]` / `&mut p[i]`)](0026-address-of-pointer-index.md)
+- [0027 — Address-of an instance field (`&obj.field` / `&mut obj.field`)](0027-address-of-field.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -112,5 +113,9 @@ accepted and adds raw-pointer indexing `p[i]` (read, assignment target, and comp
 assignment through the existing assignment paths; `unsafe`-gated, C ABI-compatible
 pointees, non-integer indices rejected); ADR 0026 adds address-of a pointer index
 (`&p[i]`/`&mut p[i]` as `ptr<const T>`/`ptr<T>` element addresses without a load or
-store, `unsafe`-gated, `&mut` through `ptr<const T>` rejected); array types, field
-address-of, `&*p`, and pointer lifetime tracking remain unimplemented.
+store, `unsafe`-gated, `&mut` through `ptr<const T>` rejected); ADR 0027 adds address-of
+an instance field (`&obj.field`/`&mut obj.field` as `ptr<const T>`/`ptr<T>` field
+addresses without a load or store through a new `FieldAddress` MIR instruction,
+`unsafe`-gated, `&mut` on `final` fields and static-field address-of rejected); array
+types, address-of static fields, `&*p`, and pointer lifetime tracking remain
+unimplemented.
