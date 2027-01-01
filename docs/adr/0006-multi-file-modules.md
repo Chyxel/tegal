@@ -78,7 +78,7 @@ unit and reported qualified names as unimplemented.
 
 - No source-path-based import resolution or package-root discovery: the caller
   lists the source files, and an import must name a type declared in one of
-  them. Gresik (Phase 6) will provide source-set and dependency resolution.
+  them. Gresik (Phase 9) will provide source-set and dependency resolution.
 - No wildcard imports, static imports, or re-exports.
 - No inheritance-aware member access: `protected` is treated as module
   visibility until single inheritance exists (ADR 0008).

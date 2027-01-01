@@ -20,7 +20,7 @@ use tegal_lexer::lex;
 use tegal_linker::{LinkOptions, link_executable_with_options, write_runtime_source};
 use tegal_mir::lower as lower_mir;
 use tegal_parser::parse;
-use tegal_source::SourceMap;
+use tegal_source::{SourceMap, TEGAL_VERSION};
 use tegal_typeck::check_program;
 
 const HELP: &str = "\
@@ -106,7 +106,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("tegalc {}", env!("CARGO_PKG_VERSION"));
+            println!("tegalc {TEGAL_VERSION}");
             ExitCode::SUCCESS
         }
         Ok(Command::Check(paths)) => check_files(&paths),

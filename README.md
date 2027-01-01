@@ -34,8 +34,10 @@ compilation for single- and multi-file programs (see
 `docs/adr/0006-multi-file-modules.md`,
 `docs/adr/0008-member-visibility.md`,
 `docs/adr/0009-struct-and-enum-value-types.md`,
-`docs/adr/0010-dwarf-debug-information.md`, and
-`docs/adr/0011-oop-object-model.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0010-dwarf-debug-information.md`,
+`docs/adr/0011-oop-object-model.md`,
+`docs/adr/0012-initial-memory-safety-analysis.md`, and
+`docs/adr/0013-escape-analysis-and-stack-placement.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -55,9 +57,22 @@ interfaces, abstract/final rules, static fields with constant initializers, `new
 dispatch; ADR 0011); structs, arrays, enum payloads, generics, method overloading, and
 exceptions are still rejected with diagnostics. DWARF debug information is emitted for the
 code-generation subset when `-g`/`--debug` is passed (source-line tables and function DIEs
-only; no local variables, types, or PDB). Ownership checking, memory-safety claims, and
-Gresik are not implemented yet; all Gresik commands and configuration schemas are planned
-interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
+only; no local variables, types, or PDB). An initial Phase 5 static memory-safety
+analysis subset runs in the type checker (ADR 0012): definite assignment (`TGL-E2022`),
+explicit `move` of locals (`TGL-E2023`/`TGL-E2024`), lexically scoped `borrow`/`borrow mut`
+with overlap rejection (`TGL-E2025`/`TGL-E2026`), and transitive `@NoHeap` verification for
+concrete methods plus `@NoHeap` contracts on abstract/interface methods (`TGL-E2027`), and
+an `@Unsafe`/`unsafe` call gate with override preservation (`TGL-E2028`); `unsafe` blocks
+are boundary markers only (no raw-pointer or FFI operations exist yet), and the analysis
+does not change code generation or deallocation.
+Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
+in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
+returned, and loop-allocated objects stay on the heap.
+Full lifetime/region inference, deterministic destruction, heap deallocation, runtime
+ownership checks, raw-pointer/FFI operations, and memory-safety claims are not
+implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
+and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
+schemas are planned interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
 and must not be claimed until the Tegal compiler can build a reproducible compiler release
 from Tegal source.
 
@@ -66,9 +81,13 @@ typed subsets (including `struct`/`enum` declarations and integer-ordinal enum v
 ADR 0009), Phase 3 is implemented for the initial native code-generation subset
 (including DWARF line-table debug information for that subset; ADR 0010), Phase 4
 implements the initial OOP subset with member-level access control (ADR 0008, ADR 0011),
-Phases 5–7 are not started, Phase 8's ecosystem primitives are
-**proposed / planned** coverage-first scope, and Phase 9 self-hosting is not started (see
-`docs/ROADMAP.md`). The proposed ecosystem scope covers memory/layout/allocator foundations,
+Phase 5 implements an initial static memory-safety analysis subset (ADR 0012) plus escape
+analysis and automatic stack placement for frame-confined allocations (ADR 0013) and the
+`@Unsafe`/`unsafe` boundary gate (ADR 0012; the rest of Phase 5 is not started), Phase 6
+(incremental and parallel compiler) is not started, Phase 7's ecosystem primitives are
+**proposed / planned** coverage-first scope, Phase 8 self-hosting is not started, and
+Phase 9 (Gresik) is deferred to the end of the roadmap so it can be implemented in Tegal
+itself rather than as an early Rust tool (ADR 0014; see `docs/ROADMAP.md`). The proposed ecosystem scope covers memory/layout/allocator foundations,
 packet and networking primitives, windowing and graphics foundations, numeric and
 formal-verification math tracks, and general ecosystem basics (text/UTF-8, filesystem/process,
 concurrency, reflection/derive/macros, and `Result` error handling). None of these proposed
@@ -106,8 +125,8 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `crates/tegal-ast/` — spanned abstract syntax tree and deterministic structural dump.
 - `crates/tegal-parser/` — recursive-descent parser with error recovery and golden tests.
 - `crates/tegal-hir/` — typed HIR with typed IDs and a deterministic structural dump.
-- `crates/tegal-typeck/` — name resolution, type checking, and HIR lowering for the typed subset.
-- `crates/tegal-mir/` — backend-neutral MIR and deterministic MIR lowering/dump.
+- `crates/tegal-typeck/` — name resolution, type checking, HIR lowering, and the initial Phase 5 static memory-safety analysis (`safety.rs`, `@NoHeap`, and the `@Unsafe`/`unsafe` boundary; ADR 0012).
+- `crates/tegal-mir/` — backend-neutral MIR, deterministic MIR lowering/dump, and escape analysis with automatic stack placement (`escape.rs`; ADR 0013).
 - `crates/tegal-backend-cranelift/` — Cranelift native object-file backend for MIR.
 - `crates/tegal-linker/` — native linker driver for emitted objects and the embedded runtime.
 - `runtime/tegal_runtime.c` — minimal C runtime for print builtins, runtime initialization, `tegal_alloc`, and `tegal_null_check`.

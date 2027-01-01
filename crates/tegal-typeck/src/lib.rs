@@ -35,22 +35,42 @@
 //! - `TGL-E2020`: invalid inheritance, override, `super`, or dispatch rule.
 //! - `TGL-E2021`: a concrete class does not implement an abstract or interface
 //!   method.
+//! - `TGL-E2022`: read of a local binding that is not definitely initialized.
+//! - `TGL-E2023`: invalid move target (a move must name a local variable).
+//! - `TGL-E2024`: use of a moved local binding before reinitialization.
+//! - `TGL-E2025`: overlapping or conflicting borrow use.
+//! - `TGL-E2026`: invalid `borrow` declaration or borrow-binding use.
+//! - `TGL-E2027`: `@NoHeap` contract violation (allocation or a call to a
+//!   function that is not verified no-heap).
+//! - `TGL-E2028`: `unsafe` boundary violation (a call to an `@Unsafe` method
+//!   outside an `unsafe` block or `@Unsafe` method, an invalid `@Unsafe`
+//!   declaration, a conflicting `@NoHeap`+`@Unsafe` pair, or an incompatible
+//!   `@Unsafe` override).
+//! - `TGL-E2029`: invalid explicit storage declaration (`stack`, `heap`, or
+//!   `inline` on a non-class/interface type, or without a `new` initializer).
+//! - `TGL-E2032`: invalid explicit `shared`/`weak` declaration or initializer.
+//! - `TGL-E2033`: unsupported use of a `shared`/`weak` binding.
+//! - `TGL-E2031`: invalid destructor declaration (`drop` must be a non-static,
+//!   non-abstract instance method of a class with no parameters and a `void`
+//!   return type) or a direct call to a destructor.
 
 use std::collections::{HashMap, HashSet};
 
 use tegal_ast::{
-    Annotation, AssignmentOperator, BinaryOperator, Block, CompilationUnit, ConstructorDecl,
-    Expression, ExpressionKind, FieldDecl, Ident, Literal, LocalVarDecl, Member, MethodDecl,
-    Modifier, Parameter, PrimitiveType, QualifiedName, Statement, TypeDeclKind, TypeRef,
-    TypeRefKind, UnaryOperator,
+    Annotation, AssignmentOperator, BinaryOperator, Block, BorrowDecl, CompilationUnit,
+    ConstructorDecl, Expression, ExpressionKind, FieldDecl, Ident, Literal, LocalVarDecl, Member,
+    MethodDecl, Modifier, OwnershipKind, Parameter, PrimitiveType, QualifiedName, Statement,
+    TypeDeclKind, TypeRef, TypeRefKind, UnaryOperator,
 };
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity};
 use tegal_hir::{
-    BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirEnumVariant, HirExpr,
-    HirExprKind, HirField, HirFunction, HirLocal, HirModule, HirParameter, HirStatement, HirType,
-    HirUnit, LocalId, MemberVisibility, ModuleId, Type, TypeDefId, TypeKind,
+    BorrowKind, BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirEnumVariant,
+    HirExpr, HirExprKind, HirField, HirFunction, HirLocal, HirModule, HirParameter, HirStatement,
+    HirType, HirUnit, LocalId, MemberVisibility, ModuleId, Type, TypeDefId, TypeKind,
 };
 use tegal_source::SourceSpan;
+
+mod safety;
 
 /// The result of checking one compilation unit.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -189,6 +209,7 @@ struct FunctionSignature {
     visibility: MemberVisibility,
     is_static: bool,
     is_abstract: bool,
+    is_unsafe: bool,
     parameters: Vec<Type>,
     return_type: Type,
     span: SourceSpan,
@@ -199,6 +220,8 @@ struct LocalBinding {
     id: LocalId,
     ty: Type,
     is_final: bool,
+    borrow: Option<BorrowKind>,
+    ownership: Option<OwnershipKind>,
     span: SourceSpan,
 }
 
@@ -208,6 +231,8 @@ struct FnContext {
     type_params: Vec<String>,
     is_static: bool,
     is_constructor: bool,
+    is_unsafe: bool,
+    unsafe_depth: usize,
     return_type: Type,
     scopes: Vec<HashMap<String, LocalBinding>>,
     loop_depth: usize,
@@ -229,6 +254,8 @@ impl FnContext {
             type_params,
             is_static,
             is_constructor,
+            is_unsafe: false,
+            unsafe_depth: 0,
             return_type,
             scopes: vec![HashMap::new()],
             loop_depth: 0,
@@ -242,6 +269,8 @@ impl FnContext {
                 id,
                 ty,
                 is_final: false,
+                borrow: None,
+                ownership: None,
                 span,
             });
         }
@@ -284,6 +313,7 @@ impl Checker {
         self.register_members(units);
         self.check_inheritance_rules();
         self.lower_bodies(units);
+        safety::analyze(&self.hir, &mut self.diagnostics);
     }
 
     // ------------------------------------------------------------------
@@ -1119,6 +1149,55 @@ impl Checker {
             );
             return;
         }
+        let inherited_no_heap = self
+            .hir
+            .function(inherited_id)
+            .is_some_and(|function| function.is_no_heap);
+        if inherited_no_heap
+            && !self
+                .hir
+                .function(method_id)
+                .is_some_and(|function| function.is_no_heap)
+        {
+            self.error_related(
+                "TGL-E2027",
+                format!(
+                    "method '{own_name}' in class '{class_name}' overrides a @NoHeap method and must also be @NoHeap"
+                ),
+                own.span,
+                "@NoHeap method declared here",
+                inherited.span,
+            );
+        }
+        let own_unsafe = self
+            .hir
+            .function(method_id)
+            .is_some_and(|function| function.is_unsafe);
+        let inherited_unsafe = self
+            .hir
+            .function(inherited_id)
+            .is_some_and(|function| function.is_unsafe);
+        if inherited_unsafe && !own_unsafe {
+            self.error_related(
+                "TGL-E2028",
+                format!(
+                    "method '{own_name}' in class '{class_name}' overrides an @Unsafe method and must also be @Unsafe"
+                ),
+                own.span,
+                "@Unsafe method declared here",
+                inherited.span,
+            );
+        } else if own_unsafe && !inherited_unsafe {
+            self.error_related(
+                "TGL-E2028",
+                format!(
+                    "method '{own_name}' in class '{class_name}' cannot add @Unsafe when overriding a safe method"
+                ),
+                own.span,
+                "inherited method declared here",
+                inherited.span,
+            );
+        }
         if own.is_static && inherited.is_static {
             if !self.signatures_match(&own, &inherited) {
                 self.error_related(
@@ -1222,9 +1301,9 @@ impl Checker {
             };
             let implemented = self.effective_method(id, &name).and_then(|method_id| {
                 let signature = self.function_signature(method_id)?;
-                (!signature.is_abstract && !signature.is_static).then_some(signature)
+                (!signature.is_abstract && !signature.is_static).then_some((method_id, signature))
             });
-            let Some(implementation) = implemented else {
+            let Some((implementation_id, implementation)) = implemented else {
                 if missing_reported.contains(&name) {
                     continue;
                 }
@@ -1272,6 +1351,60 @@ impl Checker {
                         "interface method declared here",
                         declared_signature.span,
                     );
+                } else if self
+                    .hir
+                    .function(declared)
+                    .is_some_and(|function| function.is_no_heap)
+                    && !self
+                        .hir
+                        .function(implementation_id)
+                        .is_some_and(|function| function.is_no_heap)
+                {
+                    self.error_related(
+                        "TGL-E2027",
+                        format!(
+                            "method '{name}' inherited from '{owner_name}' implements a @NoHeap method declared by '{interface_name}' and must also be @NoHeap"
+                        ),
+                        implementation.span,
+                        "@NoHeap method declared here",
+                        declared_signature.span,
+                    );
+                } else if self
+                    .hir
+                    .function(declared)
+                    .is_some_and(|function| function.is_unsafe)
+                    && !self
+                        .hir
+                        .function(implementation_id)
+                        .is_some_and(|function| function.is_unsafe)
+                {
+                    self.error_related(
+                        "TGL-E2028",
+                        format!(
+                            "method '{name}' inherited from '{owner_name}' implements an @Unsafe method declared by '{interface_name}' and must also be @Unsafe"
+                        ),
+                        implementation.span,
+                        "@Unsafe method declared here",
+                        declared_signature.span,
+                    );
+                } else if !self
+                    .hir
+                    .function(declared)
+                    .is_some_and(|function| function.is_unsafe)
+                    && self
+                        .hir
+                        .function(implementation_id)
+                        .is_some_and(|function| function.is_unsafe)
+                {
+                    self.error_related(
+                        "TGL-E2028",
+                        format!(
+                            "method '{name}' inherited from '{owner_name}' cannot add @Unsafe when implementing an interface method declared by '{interface_name}'"
+                        ),
+                        implementation.span,
+                        "interface method declared here",
+                        declared_signature.span,
+                    );
                 }
             }
         }
@@ -1292,6 +1425,8 @@ impl Checker {
             let Some(own_signature) = self.function_signature(function_id) else {
                 continue;
             };
+            let own_no_heap = function.is_no_heap;
+            let own_unsafe = function.is_unsafe;
             let name = function.name.clone();
             let mut seen = Vec::new();
             for parent in self.types[index].extends.clone() {
@@ -1318,6 +1453,46 @@ impl Checker {
                             "TGL-E2020",
                             format!(
                                 "method '{name}' in interface '{interface_name}' must match the inherited interface method"
+                            ),
+                            own_signature.span,
+                            "inherited method declared here",
+                            inherited_signature.span,
+                        );
+                    }
+                    let inherited_no_heap = self
+                        .hir
+                        .function(inherited_id)
+                        .is_some_and(|function| function.is_no_heap);
+                    if inherited_no_heap && !own_no_heap {
+                        self.error_related(
+                            "TGL-E2027",
+                            format!(
+                                "method '{name}' in interface '{interface_name}' overrides a @NoHeap method and must also be @NoHeap"
+                            ),
+                            own_signature.span,
+                            "@NoHeap method declared here",
+                            inherited_signature.span,
+                        );
+                    }
+                    let inherited_unsafe = self
+                        .hir
+                        .function(inherited_id)
+                        .is_some_and(|function| function.is_unsafe);
+                    if inherited_unsafe && !own_unsafe {
+                        self.error_related(
+                            "TGL-E2028",
+                            format!(
+                                "method '{name}' in interface '{interface_name}' overrides an @Unsafe method and must also be @Unsafe"
+                            ),
+                            own_signature.span,
+                            "@Unsafe method declared here",
+                            inherited_signature.span,
+                        );
+                    } else if own_unsafe && !inherited_unsafe {
+                        self.error_related(
+                            "TGL-E2028",
+                            format!(
+                                "method '{name}' in interface '{interface_name}' cannot add @Unsafe when overriding a safe method"
                             ),
                             own_signature.span,
                             "inherited method declared here",
@@ -1471,7 +1646,6 @@ impl Checker {
                             slots.push(MemberSlot::Function(id));
                         }
                         Member::Method(method) => {
-                            self.check_annotations(&method.annotations);
                             let (id, is_abstract) =
                                 self.register_method(type_index, owner, kind, method, &type_params);
                             if is_abstract && kind == TypeDeclKind::Class {
@@ -1657,6 +1831,9 @@ impl Checker {
             visibility,
             is_static: false,
             is_abstract: false,
+            is_no_heap: false,
+            is_unsafe: false,
+            is_destructor: false,
             parameters,
             return_type: Type::primitive(PrimitiveType::Void),
             body: None,
@@ -1681,6 +1858,7 @@ impl Checker {
         let is_abstract =
             kind == TypeDeclKind::Interface || method.modifiers.contains(&Modifier::Abstract);
         let is_final = method.modifiers.contains(&Modifier::Final);
+        let (is_no_heap, is_unsafe) = self.check_method_annotations(&method.annotations, method);
 
         if is_final && kind == TypeDeclKind::Interface {
             self.error(
@@ -1731,6 +1909,58 @@ impl Checker {
         let module = self.types[type_index].module;
         let return_type = self.resolve_type(module, &method.return_type, type_params);
         let parameters = self.register_parameters(module, &method.parameters, type_params);
+        let is_destructor = method.name.name == "drop";
+        if is_destructor {
+            if kind != TypeDeclKind::Class {
+                let label = match kind {
+                    TypeDeclKind::Interface => "interface",
+                    TypeDeclKind::Struct => "struct",
+                    TypeDeclKind::Enum => "enum",
+                    TypeDeclKind::Class => "class",
+                };
+                self.error(
+                    "TGL-E2031",
+                    format!("destructor 'drop' is only allowed in a class, not in {label}"),
+                    method.name.span,
+                );
+            } else {
+                if is_static {
+                    self.error(
+                        "TGL-E2031",
+                        "destructor 'drop' cannot be static".to_owned(),
+                        method.name.span,
+                    );
+                }
+                if is_abstract || method.body.is_none() {
+                    self.error(
+                        "TGL-E2031",
+                        "destructor 'drop' requires a body".to_owned(),
+                        method.name.span,
+                    );
+                }
+                if !parameters.is_empty() {
+                    self.error(
+                        "TGL-E2031",
+                        "destructor 'drop' cannot declare parameters".to_owned(),
+                        method.name.span,
+                    );
+                }
+                if !is_void_type(&return_type) {
+                    self.error(
+                        "TGL-E2031",
+                        "destructor 'drop' must return void".to_owned(),
+                        method.return_type.span,
+                    );
+                }
+                if is_unsafe {
+                    self.error(
+                        "TGL-E2031",
+                        "destructor 'drop' cannot be marked @Unsafe".to_owned(),
+                        method.name.span,
+                    );
+                }
+            }
+        }
 
         if let Some(existing) = self.types[type_index]
             .methods
@@ -1788,6 +2018,9 @@ impl Checker {
             visibility,
             is_static,
             is_abstract,
+            is_no_heap,
+            is_unsafe,
+            is_destructor,
             parameters,
             return_type,
             body: None,
@@ -2001,6 +2234,7 @@ impl Checker {
             false,
             signature.return_type.clone(),
         );
+        ctx.is_unsafe = signature.is_unsafe;
         for parameter in parameters {
             ctx.declare_parameter(
                 parameter.local,
@@ -2312,6 +2546,7 @@ impl Checker {
         match statement {
             Statement::Block(block) => HirStatement::Block(self.check_block(ctx, block, true)),
             Statement::LocalVar(local) => self.check_local_var(ctx, local),
+            Statement::Borrow(borrow) => self.check_borrow_decl(ctx, borrow),
             Statement::Expression { expression, span } => {
                 let lowered = self.check_expr(ctx, expression);
                 HirStatement::Expression {
@@ -2374,6 +2609,15 @@ impl Checker {
                 HirStatement::Continue { span: *span }
             }
             Statement::Empty { span } => HirStatement::Empty { span: *span },
+            Statement::Unsafe { block, span } => {
+                ctx.unsafe_depth += 1;
+                let lowered = self.check_block(ctx, block, true);
+                ctx.unsafe_depth -= 1;
+                HirStatement::Unsafe {
+                    block: lowered,
+                    span: *span,
+                }
+            }
         }
     }
 
@@ -2382,6 +2626,9 @@ impl Checker {
             .initializer
             .as_ref()
             .map(|initializer| self.check_value(ctx, initializer));
+        if let Some(initial) = &initializer {
+            self.reject_ephemeral_upgrade(initial, "an initializer");
+        }
 
         let has_explicit_type = local.ty.is_some();
         let ty = match &local.ty {
@@ -2437,11 +2684,11 @@ impl Checker {
                         &format!("cannot initialize '{}'", local.name.name),
                     );
                 }
-                (None, _) => {
+                (None, _) if local.is_final => {
                     self.error(
                         "TGL-E2009",
                         format!(
-                            "local variable '{}' must be initialized in the initial typed subset",
+                            "final local variable '{}' must be initialized",
                             local.name.name
                         ),
                         local.span,
@@ -2451,11 +2698,128 @@ impl Checker {
             }
         }
 
+        if let Some(ownership) = local.ownership {
+            if local.storage.is_some() {
+                self.error(
+                    "TGL-E2032",
+                    format!(
+                        "'{}' ownership cannot be combined with a storage modifier",
+                        ownership.keyword()
+                    ),
+                    local.span,
+                );
+            }
+            if !ty.is_error() && !self.is_shared_class_type(&ty) {
+                self.error(
+                    "TGL-E2032",
+                    format!(
+                        "'{}' ownership requires a non-nullable class type, found '{ty}'",
+                        ownership.keyword()
+                    ),
+                    local.span,
+                );
+            }
+            match &initializer {
+                None => {
+                    self.error(
+                        "TGL-E2032",
+                        format!(
+                            "'{}' binding '{}' requires an initializer",
+                            ownership.keyword(),
+                            local.name.name
+                        ),
+                        local.span,
+                    );
+                }
+                Some(initial) => {
+                    let allowed = match ownership {
+                        OwnershipKind::Shared => {
+                            matches!(initial.kind, HirExprKind::New { .. })
+                                || matches!(
+                                    &initial.kind,
+                                    HirExprKind::Local(id)
+                                        if self.local_ownership(ctx, *id)
+                                            == Some(OwnershipKind::Shared)
+                                )
+                        }
+                        OwnershipKind::Weak => matches!(
+                            &initial.kind,
+                            HirExprKind::Local(id)
+                                if self.local_ownership(ctx, *id) == Some(OwnershipKind::Shared)
+                        ),
+                    };
+                    if !allowed {
+                        let requirement = match ownership {
+                            OwnershipKind::Shared => "'new ...' or another 'shared' binding",
+                            OwnershipKind::Weak => "a 'shared' binding",
+                        };
+                        self.error(
+                            "TGL-E2032",
+                            format!(
+                                "'{}' binding '{}' requires an initializer of {requirement}",
+                                ownership.keyword(),
+                                local.name.name
+                            ),
+                            local.span,
+                        );
+                    }
+                    if ownership == OwnershipKind::Shared {
+                        if let HirExprKind::New { type_def, .. } = &initial.kind {
+                            if self.class_chain_has_destructor(*type_def) {
+                                let name = self.types[type_def.raw() as usize].name.clone();
+                                self.error(
+                                    "TGL-E2032",
+                                    format!(
+                                        "class '{name}' has a destructor and cannot be allocated as 'shared' in this subset"
+                                    ),
+                                    local.span,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(storage) = local.storage {
+            if local.ownership.is_none() {
+                if !ty.is_error() && !self.is_borrowable_type(&ty) {
+                    self.error(
+                        "TGL-E2029",
+                        format!(
+                            "'{}' storage requires a class or interface type, found '{ty}'",
+                            storage.keyword()
+                        ),
+                        local.span,
+                    );
+                }
+                let has_new_initializer = matches!(
+                    local
+                        .initializer
+                        .as_ref()
+                        .map(|initializer| &initializer.kind),
+                    Some(ExpressionKind::New { .. })
+                );
+                if !has_new_initializer {
+                    self.error(
+                        "TGL-E2029",
+                        format!(
+                            "'{}' storage requires an initializer of the form 'new ...'",
+                            storage.keyword()
+                        ),
+                        local.span,
+                    );
+                }
+            }
+        }
+
         let id = self.next_local();
         let binding = LocalBinding {
             id,
             ty: ty.clone(),
             is_final: local.is_final,
+            borrow: None,
+            ownership: local.ownership,
             span: local.name.span,
         };
         if let Some(existing) = self.lookup_local(ctx, &local.name.name) {
@@ -2476,11 +2840,232 @@ impl Checker {
                 name: local.name.name.clone(),
                 ty,
                 is_final: local.is_final,
+                storage: local.storage,
+                ownership: local.ownership,
+                borrow: None,
                 span: local.span,
             },
             initializer,
             span: local.span,
         }
+    }
+
+    fn check_borrow_decl(&mut self, ctx: &mut FnContext, borrow: &BorrowDecl) -> HirStatement {
+        let kind = if borrow.is_mutable {
+            BorrowKind::Exclusive
+        } else {
+            BorrowKind::Shared
+        };
+        let module = self.module_of(ctx.owner);
+        let declared_ty = borrow.ty.as_ref().map(|type_ref| {
+            let mut resolved = self.resolve_type(module, type_ref, &ctx.type_params);
+            if is_void_type(&resolved) {
+                self.error(
+                    "TGL-E2005",
+                    format!("borrow '{}' cannot have type void", borrow.name.name),
+                    type_ref.span,
+                );
+                resolved = Type::error();
+            }
+            resolved
+        });
+
+        let mut owner: Option<(LocalId, Type)> = None;
+        let mut initializer = None;
+        match &borrow.initializer.kind {
+            ExpressionKind::Identifier(ident) => match self.resolve_name(ctx, &ident.name) {
+                ResolvedName::Local(binding) => {
+                    if binding.borrow.is_some() {
+                        self.error(
+                            "TGL-E2026",
+                            format!(
+                                "cannot borrow '{}' because it is already a borrow binding",
+                                ident.name
+                            ),
+                            ident.span,
+                        );
+                    } else if binding.ownership.is_some() {
+                        self.error(
+                            "TGL-E2033",
+                            format!(
+                                "cannot borrow '{}' because it is a shared or weak reference binding",
+                                ident.name
+                            ),
+                            ident.span,
+                        );
+                    } else {
+                        initializer = Some(HirExpr {
+                            ty: binding.ty.clone(),
+                            kind: HirExprKind::Local(binding.id),
+                            span: borrow.initializer.span,
+                        });
+                        owner = Some((binding.id, binding.ty));
+                    }
+                }
+                ResolvedName::Field(_) | ResolvedName::Type => {
+                    self.error(
+                        "TGL-E2026",
+                        "borrow initializer must name a local variable".to_owned(),
+                        borrow.initializer.span,
+                    );
+                }
+                ResolvedName::Unresolved => {
+                    self.error(
+                        "TGL-E2007",
+                        format!("unresolved name '{}'", ident.name),
+                        ident.span,
+                    );
+                }
+            },
+            _ => {
+                let _ = self.check_value(ctx, &borrow.initializer);
+                self.error(
+                    "TGL-E2026",
+                    "borrow initializer must name a local variable".to_owned(),
+                    borrow.initializer.span,
+                );
+            }
+        }
+
+        let ty = match (&declared_ty, &owner) {
+            (Some(declared), Some((_, owner_ty))) => {
+                if !self.is_borrowable_type(declared) {
+                    self.error(
+                        "TGL-E2026",
+                        format!("borrow requires a class or interface type, found '{declared}'"),
+                        borrow.span,
+                    );
+                }
+                if declared != owner_ty {
+                    self.error(
+                        "TGL-E2006",
+                        format!("cannot borrow '{owner_ty}' as '{declared}'"),
+                        borrow.span,
+                    );
+                }
+                declared.clone()
+            }
+            (Some(declared), None) => {
+                if !self.is_borrowable_type(declared) {
+                    self.error(
+                        "TGL-E2026",
+                        format!("borrow requires a class or interface type, found '{declared}'"),
+                        borrow.span,
+                    );
+                }
+                declared.clone()
+            }
+            (None, Some((_, owner_ty))) => {
+                if !self.is_borrowable_type(owner_ty) {
+                    self.error(
+                        "TGL-E2026",
+                        format!("borrow requires a class or interface type, found '{owner_ty}'"),
+                        borrow.span,
+                    );
+                }
+                owner_ty.clone()
+            }
+            (None, None) => Type::error(),
+        };
+
+        let id = self.next_local();
+        let binding = LocalBinding {
+            id,
+            ty: ty.clone(),
+            is_final: false,
+            borrow: Some(kind),
+            ownership: None,
+            span: borrow.name.span,
+        };
+        if let Some(existing) = self.lookup_local(ctx, &borrow.name.name) {
+            self.error_related(
+                "TGL-E2003",
+                format!("duplicate local variable '{}'", borrow.name.name),
+                borrow.name.span,
+                "first declared here",
+                existing.span,
+            );
+        } else if let Some(scope) = ctx.scopes.last_mut() {
+            scope.insert(borrow.name.name.clone(), binding);
+        }
+
+        HirStatement::Local {
+            local: HirLocal {
+                id,
+                name: borrow.name.name.clone(),
+                ty,
+                is_final: false,
+                storage: None,
+                ownership: None,
+                borrow: Some(kind),
+                span: borrow.span,
+            },
+            initializer,
+            span: borrow.span,
+        }
+    }
+
+    fn is_borrowable_type(&self, ty: &Type) -> bool {
+        if ty.array_dimensions > 0 || ty.is_error() {
+            return ty.is_error();
+        }
+        let TypeKind::Named {
+            definition: Some(id),
+            ..
+        } = &ty.kind
+        else {
+            return false;
+        };
+        matches!(
+            self.types[id.raw() as usize].kind,
+            TypeDeclKind::Class | TypeDeclKind::Interface
+        )
+    }
+
+    fn is_shared_class_type(&self, ty: &Type) -> bool {
+        if ty.nullable || ty.array_dimensions > 0 || ty.is_error() {
+            return ty.is_error();
+        }
+        let TypeKind::Named {
+            definition: Some(id),
+            ..
+        } = &ty.kind
+        else {
+            return false;
+        };
+        self.types[id.raw() as usize].kind == TypeDeclKind::Class
+    }
+
+    fn local_ownership(&self, ctx: &FnContext, id: LocalId) -> Option<OwnershipKind> {
+        ctx.scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.values())
+            .find(|binding| binding.id == id)
+            .and_then(|binding| binding.ownership)
+    }
+
+    fn class_chain_has_destructor(&self, type_id: TypeDefId) -> bool {
+        let mut current = Some(type_id);
+        let mut seen = HashSet::new();
+        while let Some(id) = current {
+            if !seen.insert(id) {
+                break;
+            }
+            let Some(info) = self.types.get(id.raw() as usize) else {
+                break;
+            };
+            if info
+                .methods
+                .get("drop")
+                .and_then(|method| self.hir.function(*method))
+                .is_some_and(|function| function.is_destructor)
+            {
+                return true;
+            }
+            current = info.extends.first().copied();
+        }
+        false
     }
 
     fn check_return(
@@ -2491,6 +3076,7 @@ impl Checker {
     ) -> HirStatement {
         let lowered_value = if let Some(expression) = value {
             let lowered = self.check_expr(ctx, expression);
+            self.reject_ephemeral_upgrade(&lowered, "a return value");
             if ctx.is_constructor {
                 self.error(
                     "TGL-E2011",
@@ -2873,6 +3459,7 @@ impl Checker {
         let Some(signature) = self.function_signature(method_id) else {
             return HirExpr::error(expression.span);
         };
+        self.reject_destructor_call(method_id, expression.span);
         let _ = self.require_accessible_member(
             ctx,
             MemberAccess {
@@ -2908,6 +3495,7 @@ impl Checker {
         };
         let lowered_arguments =
             self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span);
+        self.require_unsafe_boundary(ctx, method_id, expression.span);
         HirExpr {
             ty: signature.return_type,
             kind: HirExprKind::Call {
@@ -3106,6 +3694,28 @@ impl Checker {
         }
     }
 
+    fn require_unsafe_boundary(&mut self, ctx: &FnContext, target: FunctionId, span: SourceSpan) {
+        let Some((name, is_unsafe, declaration_span)) = self
+            .hir
+            .function(target)
+            .map(|function| (function.name.clone(), function.is_unsafe, function.span))
+        else {
+            return;
+        };
+        if !is_unsafe || ctx.is_unsafe || ctx.unsafe_depth > 0 {
+            return;
+        }
+        self.error_related(
+            "TGL-E2028",
+            format!(
+                "call to @Unsafe method '{name}' requires an unsafe block or an @Unsafe method"
+            ),
+            span,
+            "@Unsafe method declared here",
+            declaration_span,
+        );
+    }
+
     fn check_call(
         &mut self,
         ctx: &mut FnContext,
@@ -3137,6 +3747,21 @@ impl Checker {
         }
     }
 
+    fn reject_destructor_call(&mut self, method_id: FunctionId, span: SourceSpan) {
+        if self
+            .hir
+            .function(method_id)
+            .is_some_and(|function| function.is_destructor)
+        {
+            self.error(
+                "TGL-E2031",
+                "destructor 'drop' is invoked by the compiler and cannot be called directly"
+                    .to_owned(),
+                span,
+            );
+        }
+    }
+
     fn check_unqualified_call(
         &mut self,
         ctx: &mut FnContext,
@@ -3156,6 +3781,7 @@ impl Checker {
         let Some(signature) = self.function_signature(method_id) else {
             return HirExpr::error(expression.span);
         };
+        self.reject_destructor_call(method_id, expression.span);
         let _ = self.require_accessible_member(
             ctx,
             MemberAccess {
@@ -3184,6 +3810,7 @@ impl Checker {
         };
         let lowered_arguments =
             self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span);
+        self.require_unsafe_boundary(ctx, method_id, expression.span);
         HirExpr {
             ty: signature.return_type,
             kind: HirExprKind::Call {
@@ -3206,6 +3833,40 @@ impl Checker {
         if matches!(receiver.kind, ExpressionKind::Super) {
             return self.check_super_member_call(ctx, expression, receiver, name, arguments);
         }
+        if let ExpressionKind::Identifier(ident) = &receiver.kind {
+            if let ResolvedName::Local(binding) = self.resolve_name(ctx, &ident.name) {
+                if binding.ownership == Some(OwnershipKind::Weak) {
+                    if name.name == "upgrade" {
+                        if !arguments.is_empty() {
+                            self.error(
+                                "TGL-E2010",
+                                format!("expected 0 arguments, found {}", arguments.len()),
+                                expression.span,
+                            );
+                        }
+                        let weak = HirExpr {
+                            ty: binding.ty.clone(),
+                            kind: HirExprKind::Local(binding.id),
+                            span: receiver.span,
+                        };
+                        return HirExpr {
+                            ty: binding.ty.with_nullable(true),
+                            kind: HirExprKind::WeakUpgrade {
+                                weak: Box::new(weak),
+                            },
+                            span: expression.span,
+                        };
+                    }
+                    self.error(
+                        "TGL-E2033",
+                        format!("weak reference '{}' only supports 'upgrade()'", ident.name),
+                        name.span,
+                    );
+                    let _ = self.check_call_arguments(ctx, arguments, None, expression.span);
+                    return HirExpr::error(expression.span);
+                }
+            }
+        }
         if let Some(type_id) = self.type_receiver(ctx, receiver) {
             let type_name = self.types[type_id.raw() as usize].name.clone();
             let Some(method_id) = self.lookup_method(type_id, &name.name) else {
@@ -3220,6 +3881,7 @@ impl Checker {
             let Some(signature) = self.function_signature(method_id) else {
                 return HirExpr::error(expression.span);
             };
+            self.reject_destructor_call(method_id, expression.span);
             let _ = self.require_accessible_member(
                 ctx,
                 MemberAccess {
@@ -3247,6 +3909,7 @@ impl Checker {
                 Some(&signature.parameters),
                 expression.span,
             );
+            self.require_unsafe_boundary(ctx, method_id, expression.span);
             return HirExpr {
                 ty: signature.return_type,
                 kind: HirExprKind::Call {
@@ -3277,6 +3940,7 @@ impl Checker {
         let Some(signature) = self.function_signature(method_id) else {
             return HirExpr::error(expression.span);
         };
+        self.reject_destructor_call(method_id, expression.span);
         let _ = self.require_accessible_member(
             ctx,
             MemberAccess {
@@ -3290,6 +3954,7 @@ impl Checker {
         );
         let lowered_arguments =
             self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span);
+        self.require_unsafe_boundary(ctx, method_id, expression.span);
         HirExpr {
             ty: signature.return_type,
             kind: HirExprKind::Call {
@@ -3330,6 +3995,7 @@ impl Checker {
         let mut arguments = Vec::with_capacity(arguments_ast.len());
         for argument in arguments_ast {
             let lowered = self.check_value(ctx, argument);
+            self.reject_ephemeral_upgrade(&lowered, "a call argument");
             if !lowered.ty.is_error() && !is_printable(&lowered.ty) {
                 self.error(
                     "TGL-E2006",
@@ -3378,6 +4044,7 @@ impl Checker {
         let mut arguments = Vec::with_capacity(arguments_ast.len());
         for (index, argument) in arguments_ast.iter().enumerate() {
             let lowered = self.check_value(ctx, argument);
+            self.reject_ephemeral_upgrade(&lowered, "a call argument");
             if let Some(parameters) = expected {
                 if let Some(parameter_ty) = parameters.get(index) {
                     self.check_assignable(
@@ -3646,6 +4313,7 @@ impl Checker {
     ) -> HirExpr {
         let target = self.check_lvalue(ctx, target_ast);
         let value = self.check_value(ctx, value_ast);
+        self.reject_ephemeral_upgrade(&value, "an assignment value");
         if operator == AssignmentOperator::Assign {
             self.check_assignable(&target.ty, &value.ty, value_ast.span, "cannot assign value");
         } else if !target.ty.is_error() {
@@ -3675,6 +4343,44 @@ impl Checker {
                 );
             }
         }
+        if let HirExprKind::Local(id) = &target.kind {
+            let id = *id;
+            if let Some(ownership) = self.local_ownership(ctx, id) {
+                match ownership {
+                    OwnershipKind::Weak => {
+                        self.error(
+                            "TGL-E2033",
+                            "cannot assign to a weak reference binding".to_owned(),
+                            target_ast.span,
+                        );
+                    }
+                    OwnershipKind::Shared if operator != AssignmentOperator::Assign => {
+                        self.error(
+                            "TGL-E2033",
+                            "shared binding supports only simple '=' assignment".to_owned(),
+                            expression.span,
+                        );
+                    }
+                    OwnershipKind::Shared => {
+                        let allowed = matches!(&value.kind, HirExprKind::New { .. })
+                            || matches!(
+                                &value.kind,
+                                HirExprKind::Local(source)
+                                    if self.local_ownership(ctx, *source)
+                                        == Some(OwnershipKind::Shared)
+                            );
+                        if !allowed {
+                            self.error(
+                                "TGL-E2032",
+                                "shared binding assignment requires 'new ...' or another 'shared' binding"
+                                    .to_owned(),
+                                value_ast.span,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         let ty = target.ty.clone();
         HirExpr {
             ty,
@@ -3691,7 +4397,15 @@ impl Checker {
         match &target.kind {
             ExpressionKind::Identifier(ident) => match self.resolve_name(ctx, &ident.name) {
                 ResolvedName::Local(binding) => {
-                    if binding.is_final {
+                    if binding.borrow.is_some() {
+                        self.error_related(
+                            "TGL-E2026",
+                            format!("cannot assign to borrow binding '{}'", ident.name),
+                            ident.span,
+                            "borrow declared here",
+                            binding.span,
+                        );
+                    } else if binding.is_final {
                         self.error_related(
                             "TGL-E2008",
                             format!("cannot assign to final variable '{}'", ident.name),
@@ -3923,6 +4637,18 @@ impl Checker {
             );
         }
         lowered
+    }
+
+    fn reject_ephemeral_upgrade(&mut self, expression: &HirExpr, position: &str) {
+        if upgrade_result(expression) {
+            self.error(
+                "TGL-E2033",
+                format!(
+                    "'upgrade()' produces a temporary reference valid only in its enclosing expression; it cannot be used as {position} (compare it with null instead)"
+                ),
+                expression.span,
+            );
+        }
     }
 
     fn check_assignable(
@@ -4160,6 +4886,7 @@ impl Checker {
             visibility: function.visibility,
             is_static: function.is_static,
             is_abstract: function.is_abstract,
+            is_unsafe: function.is_unsafe,
             parameters: function
                 .parameters
                 .iter()
@@ -4208,6 +4935,70 @@ impl Checker {
                 annotation.span,
             );
         }
+    }
+
+    fn check_method_annotations(
+        &mut self,
+        annotations: &[Annotation],
+        method: &MethodDecl,
+    ) -> (bool, bool) {
+        let mut no_heap_span: Option<SourceSpan> = None;
+        let mut unsafe_span: Option<SourceSpan> = None;
+        for annotation in annotations {
+            if qualified_name(&annotation.name) == "NoHeap" {
+                if let Some(first_span) = no_heap_span {
+                    self.error_related(
+                        "TGL-E2003",
+                        format!(
+                            "duplicate annotation '@NoHeap' on method '{}'",
+                            method.name.name
+                        ),
+                        annotation.span,
+                        "first declared here",
+                        first_span,
+                    );
+                } else {
+                    no_heap_span = Some(annotation.span);
+                }
+            } else if qualified_name(&annotation.name) == "Unsafe" {
+                if let Some(first_span) = unsafe_span {
+                    self.error_related(
+                        "TGL-E2003",
+                        format!(
+                            "duplicate annotation '@Unsafe' on method '{}'",
+                            method.name.name
+                        ),
+                        annotation.span,
+                        "first declared here",
+                        first_span,
+                    );
+                } else {
+                    unsafe_span = Some(annotation.span);
+                }
+            } else {
+                self.error(
+                    "TGL-E2002",
+                    format!(
+                        "annotation '@{}' is not supported yet",
+                        qualified_name(&annotation.name)
+                    ),
+                    annotation.span,
+                );
+            }
+        }
+        if let (Some(no_heap_span), Some(unsafe_span)) = (no_heap_span, unsafe_span) {
+            self.error_related(
+                "TGL-E2028",
+                format!(
+                    "method '{}' cannot be both @NoHeap and @Unsafe",
+                    method.name.name
+                ),
+                unsafe_span,
+                "@NoHeap declared here",
+                no_heap_span,
+            );
+        }
+        (no_heap_span.is_some(), unsafe_span.is_some())
     }
 
     fn error(&mut self, code: &str, message: String, span: SourceSpan) {
@@ -4281,6 +5072,14 @@ fn visibility_rank(visibility: MemberVisibility) -> u8 {
         MemberVisibility::Module => 1,
         MemberVisibility::Protected => 2,
         MemberVisibility::Public => 3,
+    }
+}
+
+fn upgrade_result(expression: &HirExpr) -> bool {
+    match &expression.kind {
+        HirExprKind::WeakUpgrade { .. } => true,
+        HirExprKind::Move(inner) => upgrade_result(inner),
+        _ => false,
     }
 }
 
@@ -4502,7 +5301,7 @@ fn block_returns(block: &HirBlock) -> bool {
 fn statement_returns(statement: &HirStatement) -> bool {
     match statement {
         HirStatement::Return { .. } => true,
-        HirStatement::Block(block) => block_returns(block),
+        HirStatement::Block(block) | HirStatement::Unsafe { block, .. } => block_returns(block),
         HirStatement::If {
             then_branch,
             else_branch: Some(else_branch),

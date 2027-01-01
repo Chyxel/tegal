@@ -1,10 +1,10 @@
 //! Integration tests for name resolution, type checking, and HIR lowering.
 
-use tegal_ast::PrimitiveType;
+use tegal_ast::{OwnershipKind, PrimitiveType, StorageClass};
 use tegal_diagnostics::Diagnostic;
 use tegal_hir::{
-    BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, MemberVisibility, ModuleId,
-    Type, TypeKind,
+    BorrowKind, BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, MemberVisibility,
+    ModuleId, Type, TypeKind,
 };
 use tegal_parser::parse;
 use tegal_source::FileId;
@@ -1098,7 +1098,7 @@ fn nullability_of_inferred_locals_and_void_expressions() {
     assert_has_code(
         r#"class A {
     void f() {
-        int x;
+        final int x;
     }
 }
 "#,
@@ -2466,5 +2466,1754 @@ class Derived extends Base {
 }
 "#,
         "TGL-E2019",
+    );
+}
+
+#[test]
+fn definite_assignment_accepts_assignment_before_use() {
+    let unit = check_ok(
+        r#"class A {
+    int f() {
+        int x;
+        x = 5;
+        return x;
+    }
+}
+"#,
+    );
+    assert!(method(&unit, 0, "f").body.is_some());
+}
+
+#[test]
+fn definite_assignment_joins_branches() {
+    check_ok(
+        r#"class A {
+    int f(boolean c) {
+        int x;
+        if (c) {
+            x = 1;
+        } else {
+            x = 2;
+        }
+        return x;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class A {
+    int f(boolean c) {
+        int x;
+        if (c) {
+            x = 1;
+        }
+        return x;
+    }
+}
+"#,
+        "TGL-E2022",
+    );
+}
+
+#[test]
+fn definite_assignment_reports_read_before_initialization() {
+    assert_has_code(
+        r#"class A {
+    int f() {
+        int x;
+        return x;
+    }
+}
+"#,
+        "TGL-E2022",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x;
+        int y = x;
+    }
+}
+"#,
+        "TGL-E2022",
+    );
+}
+
+#[test]
+fn move_invalidates_source_until_reinitialization() {
+    check_ok(
+        r#"class A {
+    String f() {
+        String s = "x";
+        String moved = move s;
+        s = "y";
+        return s;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class A {
+    String f() {
+        String s = "x";
+        String moved = move s;
+        return s;
+    }
+}
+"#,
+        "TGL-E2024",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        int x = 1;
+        int y = move (x + 1);
+    }
+}
+"#,
+        "TGL-E2023",
+    );
+}
+
+#[test]
+fn borrow_declarations_lower_to_alias_locals() {
+    let unit = check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class A {
+    int f(Box b) {
+        borrow Box view = b;
+        return view.value;
+    }
+
+    int g(Box b) {
+        borrow mut Box edit = b;
+        edit.value = 1;
+        return edit.value;
+    }
+}
+"#,
+    );
+    let body = method(&unit, 1, "f").body.as_ref().unwrap();
+    let HirStatement::Local {
+        local, initializer, ..
+    } = &body.statements[0]
+    else {
+        panic!("expected borrow local");
+    };
+    assert_eq!(local.borrow, Some(BorrowKind::Shared));
+    assert!(matches!(
+        initializer.as_ref().unwrap().kind,
+        HirExprKind::Local(_)
+    ));
+    let body = method(&unit, 1, "g").body.as_ref().unwrap();
+    let HirStatement::Local { local, .. } = &body.statements[0] else {
+        panic!("expected borrow local");
+    };
+    assert_eq!(local.borrow, Some(BorrowKind::Exclusive));
+}
+
+#[test]
+fn shared_borrows_allow_multiple_borrows_and_field_reads() {
+    check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class A {
+    int f(Box b) {
+        int total;
+        {
+            borrow Box first = b;
+            borrow Box second = b;
+            total = first.value + second.value;
+        }
+        b.value = 3;
+        return total;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn overlapping_borrows_are_rejected() {
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        borrow mut Box edit = b;
+        int read = view.value;
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow mut Box edit = b;
+        borrow Box view = b;
+        edit.value = 1;
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow mut Box first = b;
+        borrow mut Box second = b;
+        first.value = 1;
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+}
+
+#[test]
+fn exclusive_borrows_allow_mutation_and_release_at_scope_end() {
+    check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void set(int value) {
+        this.value = value;
+    }
+}
+
+class A {
+    int f(Box b) {
+        int result;
+        {
+            borrow mut Box edit = b;
+            edit.value = 7;
+            edit.set(8);
+            result = edit.value;
+        }
+        {
+            borrow Box view = b;
+            result = result + view.value;
+        }
+        b.value = 9;
+        return result;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn borrow_owner_cannot_be_moved_assigned_or_used_as_value_while_borrowed() {
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        var moved = move b;
+        int read = view.value;
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        b = new Box();
+        int read = view.value;
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+
+    void set(int value) {
+        this.value = value;
+    }
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        view.set(1);
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        view.value = 1;
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+}
+
+#[test]
+fn invalid_borrow_declarations_and_uses_are_rejected() {
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        Box copy = view;
+    }
+}
+"#,
+        "TGL-E2026",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        view = b;
+    }
+}
+"#,
+        "TGL-E2026",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box view = b;
+        borrow Box again = view;
+    }
+}
+"#,
+        "TGL-E2026",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = 1;
+        borrow var view = x;
+    }
+}
+"#,
+        "TGL-E2026",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    Box make() {
+        return new Box();
+    }
+
+    void f() {
+        borrow Box view = make();
+    }
+}
+"#,
+        "TGL-E2026",
+    );
+}
+
+#[test]
+fn borrow_regions_end_at_last_use() {
+    check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void set(int value) {
+        this.value = value;
+    }
+}
+
+class A {
+    int f(Box b, boolean flag) {
+        borrow mut Box edit = b;
+        edit.value = 1;
+        edit.set(2);
+        b.value = 3;
+        borrow Box view = b;
+        int total = 0;
+        while (flag) {
+            total = total + view.value;
+        }
+        b.value = 4;
+        return total;
+    }
+}
+"#,
+    );
+    check_ok(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b) {
+        borrow Box unused = b;
+        b.value = 1;
+    }
+}
+"#,
+    );
+    check_ok(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b, boolean flag) {
+        borrow Box view = b;
+        while (flag) {
+            boolean keep = view.value > 0;
+        }
+        borrow mut Box edit = b;
+        edit.value = 1;
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn borrows_used_in_loops_stay_live_across_the_loop() {
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    void f(Box b, boolean flag) {
+        borrow mut Box edit = b;
+        while (flag) {
+            edit.value = 1;
+            b.value = 2;
+        }
+    }
+}
+"#,
+        "TGL-E2025",
+    );
+}
+
+#[test]
+fn no_heap_methods_are_verified_transitively() {
+    let unit = check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class A {
+    @NoHeap
+    static int read(Box b) {
+        borrow Box view = b;
+        return view.value;
+    }
+
+    @NoHeap
+    int readField() {
+        return this.value;
+    }
+
+    int value;
+}
+"#,
+    );
+    assert!(method(&unit, 1, "read").is_no_heap);
+    assert!(method(&unit, 1, "readField").is_no_heap);
+}
+
+#[test]
+fn no_heap_methods_reject_allocation_and_unproven_calls() {
+    assert_has_code(
+        r#"class Box {
+    int value;
+}
+
+class A {
+    @NoHeap
+    static void bad() {
+        Box b = new Box();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+class A {
+    static void allocates() {
+        Box b = new Box();
+    }
+
+    @NoHeap
+    static void bad() {
+        allocates();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"class A {
+    @NoHeap
+    static void bad() {
+        System.out.println("x");
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    check_ok(
+        r#"class A {
+    @NoHeap
+    static void good() {
+    }
+
+    static void caller() {
+        good();
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn no_heap_inference_accepts_unannotated_allocation_free_helpers() {
+    let unit = check_ok(
+        r#"class A {
+    int value;
+
+    static int helper(int x) {
+        return x + 1;
+    }
+
+    static int recursive(int x) {
+        if (x <= 0) {
+            return 0;
+        }
+        return recursive(x - 1);
+    }
+
+    int instanceHelper() {
+        return this.value;
+    }
+
+    @NoHeap
+    static int use(int x) {
+        int a = helper(x);
+        return recursive(a);
+    }
+
+    @NoHeap
+    int useInstance() {
+        return instanceHelper();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "helper").is_no_heap);
+    assert!(!method(&unit, 0, "recursive").is_no_heap);
+    assert!(!method(&unit, 0, "instanceHelper").is_no_heap);
+    assert!(method(&unit, 0, "use").is_no_heap);
+    assert!(method(&unit, 0, "useInstance").is_no_heap);
+}
+
+#[test]
+fn no_heap_inference_rejects_transitive_and_virtual_allocations() {
+    assert_has_code(
+        r#"class Box {
+}
+
+class A {
+    static void allocates() {
+        Box b = new Box();
+    }
+
+    static void helper() {
+        allocates();
+    }
+
+    @NoHeap
+    static void bad() {
+        helper();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+class Base {
+    int value() {
+        return 1;
+    }
+}
+
+class Derived extends Base {
+    int value() {
+        Box b = new Box();
+        return 2;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    check_ok(
+        r#"class Base {
+    int value() {
+        return 1;
+    }
+}
+
+class Derived extends Base {
+    int value() {
+        return 2;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.value();
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"interface I {
+    int value();
+}
+
+class Impl implements I {
+    public int value() {
+        return 1;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    check_ok(
+        r#"class Box {
+}
+
+class Base {
+    int value() {
+        return 1;
+    }
+}
+
+class Derived extends Base {
+    int value() {
+        Box b = new Box();
+        return 2;
+    }
+}
+
+class User {
+    static int ordinary(Base b) {
+        return b.value();
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn no_heap_contract_is_preserved_by_overrides() {
+    check_ok(
+        r#"class Base {
+    @NoHeap
+    int value() {
+        return 1;
+    }
+}
+
+class Derived extends Base {
+    @NoHeap
+    int value() {
+        return 2;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class Base {
+    @NoHeap
+    int value() {
+        return 1;
+    }
+}
+
+class Derived extends Base {
+    int value() {
+        return 2;
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+}
+
+#[test]
+fn no_heap_contracts_are_accepted_on_abstract_and_interface_methods() {
+    let unit = check_ok(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+abstract class Base {
+    @NoHeap
+    abstract int size();
+}
+"#,
+    );
+    assert!(method(&unit, 0, "value").is_no_heap);
+    assert!(method(&unit, 1, "size").is_no_heap);
+}
+
+#[test]
+fn no_heap_contracts_must_be_preserved_by_implementations() {
+    check_ok(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+class A implements I {
+    @NoHeap
+    public int value() {
+        return 1;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+class A implements I {
+    public int value() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    check_ok(
+        r#"abstract class Base {
+    @NoHeap
+    abstract int size();
+}
+
+class A extends Base {
+    @NoHeap
+    int size() {
+        return 2;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"abstract class Base {
+    @NoHeap
+    abstract int size();
+}
+
+class A extends Base {
+    int size() {
+        return 2;
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+class Base {
+    public int value() {
+        return 1;
+    }
+}
+
+class A extends Base implements I {
+}
+"#,
+        "TGL-E2027",
+    );
+    check_ok(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+class Base {
+    @NoHeap
+    public int value() {
+        return 1;
+    }
+}
+
+class A extends Base implements I {
+}
+"#,
+    );
+}
+
+#[test]
+fn no_heap_contracts_are_preserved_across_interface_extension() {
+    check_ok(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+interface J extends I {
+    @NoHeap
+    int value();
+}
+"#,
+    );
+    assert_has_code(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+interface J extends I {
+    int value();
+}
+"#,
+        "TGL-E2027",
+    );
+}
+
+#[test]
+fn no_heap_contracts_govern_calls_through_abstract_and_interface_types() {
+    check_ok(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+abstract class Base {
+    @NoHeap
+    abstract int size();
+}
+
+class A {
+    @NoHeap
+    static int useInterface(I i) {
+        return i.value();
+    }
+
+    @NoHeap
+    static int useAbstract(Base b) {
+        return b.size();
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"interface I {
+    int value();
+}
+
+class A {
+    @NoHeap
+    static int useInterface(I i) {
+        return i.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+}
+
+#[test]
+fn unknown_annotations_remain_rejected() {
+    assert_has_code(
+        r#"class A {
+    @Override
+    void f() {
+    }
+}
+"#,
+        "TGL-E2002",
+    );
+}
+
+#[test]
+fn unsafe_blocks_and_calls_require_a_boundary() {
+    check_ok(
+        r#"class A {
+    @Unsafe
+    static int raw() {
+        return 1;
+    }
+
+    int safeCaller() {
+        unsafe {
+            return A.raw();
+        }
+    }
+
+    @Unsafe
+    int unsafeCaller() {
+        return A.raw();
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class A {
+    @Unsafe
+    static int raw() {
+        return 1;
+    }
+
+    int caller() {
+        return A.raw();
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn unsafe_blocks_in_safe_methods_are_accepted_without_special_ops() {
+    check_ok(
+        r#"class A {
+    int f() {
+        unsafe {
+            int x = 1;
+            return x;
+        }
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn unsafe_annotation_is_lowered_to_hir() {
+    let unit = check_ok(
+        r#"class A {
+    @Unsafe
+    int raw() {
+        unsafe {
+            return 1;
+        }
+    }
+
+    @NoHeap
+    int fast() {
+        return 1;
+    }
+}
+"#,
+    );
+    let raw = method(&unit, 0, "raw");
+    assert!(raw.is_unsafe);
+    assert!(!raw.is_no_heap);
+    let body = raw.body.as_ref().unwrap();
+    assert!(matches!(
+        body.statements.as_slice(),
+        [HirStatement::Unsafe { .. }]
+    ));
+    let fast = method(&unit, 0, "fast");
+    assert!(!fast.is_unsafe);
+    assert!(fast.is_no_heap);
+}
+
+#[test]
+fn unsafe_contract_is_preserved_across_overrides() {
+    check_ok(
+        r#"class Base {
+    @Unsafe
+    int read() {
+        return 1;
+    }
+}
+
+class Sub extends Base {
+    @Unsafe
+    int read() {
+        return 2;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class Base {
+    @Unsafe
+    int read() {
+        return 1;
+    }
+}
+
+class Sub extends Base {
+    int read() {
+        return 2;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class Base {
+    int read() {
+        return 1;
+    }
+}
+
+class Sub extends Base {
+    @Unsafe
+    int read() {
+        return 2;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn unsafe_contract_is_preserved_on_interface_implementations_and_extension() {
+    check_ok(
+        r#"interface I {
+    @Unsafe
+    int read();
+}
+
+interface J extends I {
+    @Unsafe
+    int read();
+}
+
+class A implements I {
+    @Unsafe
+    public int read() {
+        return 1;
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"interface I {
+    @Unsafe
+    int read();
+}
+
+class A implements I {
+    public int read() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"interface I {
+    @Unsafe
+    int read();
+}
+
+interface J extends I {
+    int read();
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn unsafe_contract_governs_calls_through_interface_types() {
+    check_ok(
+        r#"interface I {
+    @Unsafe
+    int read();
+}
+
+class A {
+    int g(I i) {
+        unsafe {
+            return i.read();
+        }
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"interface I {
+    @Unsafe
+    int read();
+}
+
+class A {
+    int g(I i) {
+        return i.read();
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn invalid_unsafe_annotations_are_reported() {
+    assert_has_code(
+        r#"class A {
+    @NoHeap
+    @Unsafe
+    static int f() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class A {
+    @Unsafe
+    @Unsafe
+    int f() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"@Unsafe
+class A {
+}
+"#,
+        "TGL-E2002",
+    );
+    assert_has_code(
+        r#"class A {
+    @Unsafe
+    A() {
+    }
+}
+"#,
+        "TGL-E2002",
+    );
+}
+
+#[test]
+fn unsafe_contract_governs_abstract_declarations() {
+    check_ok(
+        r#"abstract class Base {
+    @Unsafe
+    abstract int read();
+}
+
+class Sub extends Base {
+    @Unsafe
+    int read() {
+        return 1;
+    }
+}
+
+class A {
+    int g(Base b) {
+        unsafe {
+            return b.read();
+        }
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"abstract class Base {
+    @Unsafe
+    abstract int read();
+}
+
+class A {
+    int g(Base b) {
+        return b.read();
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"abstract class Base {
+    @Unsafe
+    abstract int read();
+}
+
+class Sub extends Base {
+    int read() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn explicit_storage_modifiers_are_recorded_in_hir() {
+    let unit = check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        stack Box a = new Box(1);
+        heap final Box b = new Box(2);
+        inline var c = new Box(3);
+        System.out.println(a.value + b.value + c.value);
+    }
+}
+"#,
+    );
+    let main = method(&unit, 1, "main");
+    let body = main.body.as_ref().expect("main body");
+    let locals: Vec<_> = body
+        .statements
+        .iter()
+        .filter_map(|statement| match statement {
+            HirStatement::Local { local, .. } => Some(local),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(locals.len(), 3);
+    assert_eq!(locals[0].storage, Some(StorageClass::Stack));
+    assert!(!locals[0].is_final);
+    assert_eq!(locals[1].storage, Some(StorageClass::Heap));
+    assert!(locals[1].is_final);
+    assert_eq!(locals[2].storage, Some(StorageClass::Inline));
+}
+
+#[test]
+fn invalid_storage_declarations_are_reported() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        stack int x = 1;
+    }
+}
+"#,
+        "TGL-E2029",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        heap Box b = null;
+    }
+}
+"#,
+        "TGL-E2029",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        inline Box b;
+    }
+}
+"#,
+        "TGL-E2029",
+    );
+}
+
+#[test]
+fn destructor_declarations_are_lowered_to_hir() {
+    let unit = check_ok(
+        r#"class Resource {
+    void drop() {
+        int x = 1;
+    }
+}
+"#,
+    );
+    let drop = method(&unit, 0, "drop");
+    assert!(drop.is_destructor);
+    assert!(!drop.is_static);
+    assert!(drop.body.is_some());
+}
+
+#[test]
+fn invalid_destructor_declarations_are_reported() {
+    assert_has_code(
+        r#"class A {
+    static void drop() {
+    }
+}
+"#,
+        "TGL-E2031",
+    );
+    assert_has_code(
+        r#"class A {
+    void drop(int x) {
+    }
+}
+"#,
+        "TGL-E2031",
+    );
+    assert_has_code(
+        r#"class A {
+    int drop() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2031",
+    );
+    assert_has_code(
+        r#"interface I {
+    void drop();
+}
+"#,
+        "TGL-E2031",
+    );
+    assert_has_code(
+        r#"abstract class A {
+    abstract void drop();
+}
+"#,
+        "TGL-E2031",
+    );
+    assert_has_code(
+        r#"class A {
+    @Unsafe
+    void drop() {
+    }
+}
+"#,
+        "TGL-E2031",
+    );
+}
+
+#[test]
+fn destructors_cannot_be_called_directly() {
+    assert_has_code(
+        r#"class A {
+    void drop() {
+    }
+
+    void f() {
+        A a = new A();
+        a.drop();
+    }
+}
+"#,
+        "TGL-E2031",
+    );
+}
+
+#[test]
+fn shared_and_weak_bindings_are_recorded_in_hir() {
+    let unit = check_ok(
+        r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        shared Box first = new Box(1);
+        shared Box second = first;
+        weak Box observer = first;
+        first.value = 5;
+        boolean alive = observer.upgrade() != null;
+        first = new Box(2);
+        System.out.println(first.value + second.value);
+    }
+}
+"#,
+    );
+    let main = method(&unit, 1, "main");
+    let body = main.body.as_ref().expect("main body");
+    let ownerships: Vec<_> = body
+        .statements
+        .iter()
+        .filter_map(|statement| match statement {
+            HirStatement::Local { local, .. } => Some(local.ownership),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ownerships,
+        vec![
+            Some(OwnershipKind::Shared),
+            Some(OwnershipKind::Shared),
+            Some(OwnershipKind::Weak),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn invalid_shared_and_weak_declarations_are_reported() {
+    assert_has_code(
+        r#"class A {
+    void f() {
+        shared int x = 1;
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b;
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box? b = new Box();
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        Box plain = new Box();
+        shared Box b = plain;
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Resource {
+    void drop() {
+    }
+}
+
+class A {
+    void f() {
+        shared Resource r = new Resource();
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared stack Box b = new Box();
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        Box plain = new Box();
+        weak Box w = plain;
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        weak Box w = new Box();
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"interface Shape {
+}
+
+class A {
+    void f() {
+        shared Shape s = new Shape();
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+}
+
+#[test]
+fn shared_and_weak_bindings_reject_unsupported_use() {
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        Box copy = b;
+    }
+}
+"#,
+        "TGL-E2033",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+
+    int get() {
+        return 1;
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        int x = b.get();
+    }
+}
+"#,
+        "TGL-E2033",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        borrow Box view = b;
+    }
+}
+"#,
+        "TGL-E2033",
+    );
+    assert_has_code(
+        r#"class Box {
+    int value;
+
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        weak Box w = b;
+        int x = w.value;
+    }
+}
+"#,
+        "TGL-E2033",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        weak Box w = b;
+        w = b;
+    }
+}
+"#,
+        "TGL-E2033",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        Box plain = new Box();
+        b = plain;
+    }
+}
+"#,
+        "TGL-E2032",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    void f() {
+        shared Box b = new Box();
+        weak Box w = b;
+        Box copy = w.upgrade();
+    }
+}
+"#,
+        "TGL-E2033",
+    );
+    assert_has_code(
+        r#"class Box {
+    Box() {
+    }
+}
+
+class A {
+    static void consume(Box b) {
+    }
+
+    void f() {
+        shared Box b = new Box();
+        weak Box w = b;
+        A.consume(w.upgrade());
+    }
+}
+"#,
+        "TGL-E2033",
     );
 }

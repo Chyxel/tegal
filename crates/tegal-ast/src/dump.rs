@@ -141,6 +141,14 @@ fn write_statement(out: &mut String, depth: usize, statement: &Statement) {
         }
         Statement::LocalVar(local) => {
             out.push_str("local-var ");
+            if let Some(storage) = local.storage {
+                out.push_str(storage.keyword());
+                out.push(' ');
+            }
+            if let Some(ownership) = local.ownership {
+                out.push_str(ownership.keyword());
+                out.push(' ');
+            }
             if local.is_final {
                 out.push_str("final ");
             }
@@ -156,6 +164,23 @@ fn write_statement(out: &mut String, depth: usize, statement: &Statement) {
                 out.push_str(" = ");
                 out.push_str(&expression_text(initializer));
             }
+            out.push('\n');
+        }
+        Statement::Borrow(borrow) => {
+            out.push_str("borrow-local ");
+            if borrow.is_mutable {
+                out.push_str("mut ");
+            }
+            match &borrow.ty {
+                Some(ty) => {
+                    out.push_str(&type_text(ty));
+                    out.push(' ');
+                }
+                None => out.push_str("var "),
+            }
+            out.push_str(&borrow.name.name);
+            out.push_str(" = ");
+            out.push_str(&expression_text(&borrow.initializer));
             out.push('\n');
         }
         Statement::Expression { expression, .. } => {
@@ -186,6 +211,12 @@ fn write_statement(out: &mut String, depth: usize, statement: &Statement) {
         } => {
             let _ = writeln!(out, "while {}", expression_text(condition));
             write_statement(out, depth + 1, body);
+        }
+        Statement::Unsafe { block, .. } => {
+            out.push_str("unsafe\n");
+            for statement in &block.statements {
+                write_statement(out, depth + 1, statement);
+            }
         }
         Statement::Break { .. } => out.push_str("break\n"),
         Statement::Continue { .. } => out.push_str("continue\n"),

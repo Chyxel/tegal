@@ -55,7 +55,8 @@ to match this diagram. Several names above are aspirational (`tegal-driver`, `te
 `tegal-ownership`, `tegal-borrowck`, `tegal-ir`, `tegal-incremental`, `tegal-codegen-llvm`,
 `tegal-metadata`, `tegal-lsp`, `tegal-test`, and `tools/gresik`); the native backend crate
 actually implemented in Phase 3 is `tegal-backend-cranelift`, and the formatter and benchmark
-crates are `tegal-fmt` and `tegal-bench` (see §2.1).
+crates are `tegal-fmt` and `tegal-bench` (see §2.1). Gresik is deferred to Phase 9 and will
+be implemented in Tegal instead of as a Rust crate under `tools/` (ADR 0014).
 
 ### 2.1 Current implementation
 
@@ -76,20 +77,39 @@ The workspace contains only crates with implemented content so far:
 - Phase 4 OOP subset: `tegal-hir`, `tegal-typeck`, `tegal-mir`,
   `tegal-backend-cranelift`, and `runtime/tegal_runtime.c` gain the initial object model
   (ADR `docs/adr/0008-member-visibility.md`, ADR `docs/adr/0011-oop-object-model.md`).
+- Phase 5 static memory-safety subset: `tegal-typeck` enforces `@Unsafe` method
+  contracts and the `unsafe { ... }` call boundary, while `tegal-typeck::safety` checks
+  definite assignment, explicit `move`, lexical `borrow`/`borrow mut`, and `@NoHeap`
+  contracts (concrete methods and abstract/interface declarations) over typed HIR
+  (ADR `docs/adr/0012-initial-memory-safety-analysis.md`); `tegal-mir::escape` adds
+  interprocedural parameter escape summaries and selects frame stack storage for
+  non-escaping `NewObject` instructions (ADR
+  `docs/adr/0013-escape-analysis-and-stack-placement.md`), and the Cranelift backend emits
+  those as zero-initialized stack slots without an allocator call.
 
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
 formatting, structural AST dumping, whole-program name resolution across one or more
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
-values per ADR 0009), type checking, lowering to typed HIR, lowering to backend-neutral MIR, Cranelift object-file
+values per ADR 0009), type checking, lowering to typed HIR and static memory-safety
+analysis (Phase 5 subset per ADR 0012), lowering to backend-neutral MIR plus escape
+analysis and automatic stack placement (Phase 5 per ADR 0013), Cranelift object-file
 code generation for the implemented Phase 3/Phase 4 subset (including the initial OOP
 object model per ADR 0011), native linking with a system C compiler driver and
 a minimal C runtime, optional DWARF 4 line-table and function debug information for that
 subset (ADR 0010), and lexical/syntax/semantic/code-generation diagnostics.
-Ownership/borrow checking, the LLVM backend, optimization passes, incremental compilation,
-local-variable/type debug information, arrays/structs at runtime, and the standard library
-are not yet implemented. The remaining crates
-are introduced as later roadmap phases reach them. Phase 8 ecosystem primitives
+Lifetime/region inference beyond last-use borrow regions, reclamation of escaping heap
+objects, runtime ownership/borrow operations, the LLVM
+backend, optimization passes, incremental compilation, local-variable/type debug
+information, arrays/structs at runtime, and the standard library are not yet
+implemented (the Phase 5 subset covers definite assignment, explicit move, lexical
+borrows with last-use regions, the `@Unsafe`/`unsafe` boundary gate, `@NoHeap` including
+whole-program inference, stack placement of
+non-escaping allocations, explicit `stack`/`heap`/`inline` storage modifiers,
+deterministic `tegal_free` deallocation of non-escaping explicit `heap` locals at scope
+exits, and the `drop()` destructor protocol for non-escaping allocations;
+ADR 0012, ADR 0013, ADR 0015, ADR 0016, ADR 0017, ADR 0018, ADR 0019, ADR 0020). The remaining crates
+are introduced as later roadmap phases reach them. Phase 7 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
 yet.
@@ -207,6 +227,13 @@ Ownership analysis should produce explicit operations in MIR:
 The borrow checker must be control-flow aware. Do not implement ownership as a collection of
 local syntax checks.
 
+Phase 5 status: deterministic destruction emits `DropObject`/`FreeObject` markers
+(ADR 0016, ADR 0017, ADR 0020), and explicit local `shared`/`weak` bindings emit
+`NewSharedObject`, `RetainShared`, `WeakDowngrade`, `WeakUpgrade`, and
+`ReleaseObject { Shared | Weak }` (ADR 0021). `move` and `borrow`/`borrow mut` remain
+static-only operations lowered as ordinary reference copies; Initialize/Move/Borrow/
+EndBorrow MIR instructions and interprocedural region inference are not implemented.
+
 ## 9. Runtime and ABI
 
 No VM is present. A minimal runtime may provide allocator hooks, ARC support, panic/termination,
@@ -231,10 +258,21 @@ and constructors have an implicit first `this` parameter and are emitted as ordi
 functions with deterministic `tegal_fn_<id>` symbols; static fields are module-local
 8-byte globals (`tegal_global_<index>`). Dynamic dispatch uses generated compare/branch
 dispatcher functions keyed by declared receiver type and method instead of virtual
-tables. The runtime adds `tegal_alloc` (calloc-based, zero-initialized, never freed) and
-`tegal_null_check` (writes `tegal runtime error: null reference` to stderr and exits with
-status 1). There is no GC, reference counting, or destruction yet; Phase 5 owns ownership
-semantics and memory safety.
+tables. The runtime adds `tegal_alloc` (calloc-based, zero-initialized, never freed for
+escaping objects), `tegal_free` (deterministic release emitted at lexical scope exits for
+non-escaping explicit `heap` locals; ADR 0016, ADR 0017), and `tegal_null_check` (writes
+`tegal runtime error: null reference` to stderr and exits with status 1). There is no
+GC or implicit reference counting; explicit `shared`/`weak` local bindings use the
+isolated `tegal_shared_new` / `tegal_shared_retain` / `tegal_shared_release` /
+`tegal_weak_new` / `tegal_weak_release` / `tegal_weak_upgrade` helpers with non-atomic
+`int64` counts in a `[strong][weak][payload]` block (ADR 0021), and ordinary objects
+never use them. `DropObject` lowers to a direct call of the derived-first
+`drop()` destructor chain at scope exit for non-escaping allocations (ADR 0020); Phase 5
+owns ownership semantics
+and memory safety. Its static analysis subset (ADR 0012) does not change this runtime
+boundary, escape analysis (ADR 0013) emits a frame stack slot instead of a `tegal_alloc`
+call for `new` objects that cannot outlive their frame, and explicit storage modifiers
+(ADR 0015) pin storage or reject escaping frame allocations.
 
 Module model (`docs/adr/0006-multi-file-modules.md`): each source file passed to a
 `tegalc` command is a module. `tegal-hir` records modules (`HirModule`) and the declaring
@@ -242,7 +280,7 @@ module of every type; `tegal-typeck::check_program` checks all modules together.
 identity is `<package>.<Name>`, simple names resolve through local declarations, explicit
 imports, and the same package, and non-public types are rejected across modules with
 `TGL-E2018`. There is no source-path-based import discovery yet; Gresik will supply
-source sets in Phase 6.
+source sets in Phase 9.
 
 Proposed ecosystem architecture (not implemented): layout/allocator control would carry
 explicit layout and allocation information into HIR/MIR; C ABI FFI, raw sockets/`pcap`/

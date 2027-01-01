@@ -16,22 +16,49 @@ allocation/deallocation. Safe code must obey statically checked ownership and li
 Frame-bound storage. Values cannot escape the lifetime of their owning frame unless moved
 to a valid longer-lived storage location through an explicit, safe operation.
 
+Status (Phase 5 partial, ADR 0013, ADR 0015): escape analysis automatically places
+non-escaping `new` objects in a frame slot; explicit `stack` pins a local `new`
+declaration to a frame slot and is rejected with `TGL-E2030` when the reference escapes
+the declaring function or the allocation sits in a block that may execute more than once.
+
 ### Heap
 
 Dynamically allocated storage. Allocation is reclaimed when ownership ends, using deterministic
 destruction. The compiler must not silently introduce heap allocation into a verified no-heap path.
 
-Phase 4 status (ADR 0011): `new` explicitly allocates zero-initialized heap storage through
-the runtime helper `tegal_alloc`; the block is never freed, and there is no GC, reference
-counting, or deterministic destruction yet. Ownership, borrowing, and destruction below are
-Phase 5 targets and are not implemented. Receiver accesses run a runtime null check
-(`tegal_null_check`) that terminates the process with exit status 1, so the current subset
-is a runtime-checked boundary rather than a memory-safety guarantee.
+Phase 5 status (ADR 0011, ADR 0012, ADR 0013): `new` allocates zero-initialized storage; an
+object that provably cannot outlive its frame is placed in a frame stack slot by escape
+analysis (ADR 0013), and every other `new` calls the runtime helper `tegal_alloc`. Heap
+blocks that escape are never freed, and there is no GC or implicit reference counting;
+explicit `shared`/`weak` local bindings use opt-in counts (ADR 0021, §6).
+ADR 0016 adds deterministic deallocation through
+`tegal_free` for explicit `heap` locals; ADR 0017 extends this to scope-exact release at
+every lexical scope exit (nested blocks, loops, `return`, `break`, and `continue`) when
+the allocation cannot escape the function or its declaring lexical scope. Escaping heap
+objects, automatic heap placements, and objects whose reference is copied to an
+outer-scope local are still never reclaimed. ADR 0020 adds a deterministic user-defined
+destructor protocol: a non-escaping allocation whose class (or a base class) declares
+`void drop()` runs its derived-first destructor chain at scope exit, before any
+`tegal_free` release; escaping allocations never run destructors. Explicit `heap` local
+storage modifiers (ADR 0015) pin an allocation to
+`tegal_alloc` so escape analysis never moves it to a frame slot; explicit `stack` and
+`inline` modifiers are rejected when the reference escapes or the allocation may repeat
+(`TGL-E2030`). The initial Phase 5 static analysis (ADR 0012) rejects reads before
+definite assignment, use after explicit `move`, overlapping or conflicting lexical
+borrows, and allocation/unverified calls inside `@NoHeap` methods. Receiver accesses still
+run a runtime null check (`tegal_null_check`) that terminates the process with exit status
+1, so the current subset is a runtime-checked boundary rather than a full memory-safety
+guarantee.
 
 ### Inline
 
 A value stored directly inside another value or aggregate, with no separate allocation for
 that value. Inline does not mean “no memory”; it means no separate heap object allocation.
+
+Status (Phase 5 partial, ADR 0015): `inline` is accepted as an explicit local storage
+modifier for `new` declarations and currently uses the same zero-initialized frame slot
+as `stack` with the same escape and repeat-execution rejection (`TGL-E2030`). Embedding a
+value's fields inside another object's layout is not implemented.
 
 ### Static
 
@@ -49,9 +76,16 @@ The compiler should distinguish:
 - May allocate.
 - Unknown/unverified.
 
-Unknown is not equivalent to no-heap. `@NoHeap` and no-heap verification are not
-implemented yet; in the Phase 4 subset `new` is an explicit allocation that a future
-verified no-heap function must not perform.
+Unknown is not equivalent to no-heap. Phase 5 (ADR 0012) implements `@NoHeap` on concrete
+methods and as a contract on abstract/interface methods: the type checker verifies the
+method body transitively and rejects `new`, constructor/`super(...)` calls, builtin
+`print`/`println` calls, calls to methods without `@NoHeap`, overrides/implementations that
+drop the annotation, and interface methods that drop an inherited `@NoHeap` contract
+(`TGL-E2027`). Calls through a `@NoHeap` abstract/interface contract are accepted because
+implementations are required to preserve it. Whole-program inference over concrete
+helpers is implemented (ADR 0019); abstract/interface inference,
+separate-compilation summaries, and runtime/library verification are not implemented;
+the minimal C runtime remains unverified.
 
 ## 4. Ownership
 
@@ -61,6 +95,16 @@ binding. Destruction occurs once when ownership ends.
 Implicit inference is allowed only when semantics are unambiguous. Explicit `move` is available
 to make transfers clear.
 
+Status (Phase 5 subset, ADR 0012, ADR 0013): explicit `move` on a local binding is parsed and
+checked; using the source before reassignment reports `TGL-E2024`, and non-local move
+targets report `TGL-E2023`. Escape analysis in `tegal-mir` uses interprocedural parameter
+escape summaries to choose frame stack storage for `new` objects whose reference cannot
+outlive the frame; objects that are returned, stored into fields or globals, passed to
+escaping parameter positions, or allocated in a control-flow cycle stay on the heap.
+Implicit move inference and move into longer-lived storage are not implemented;
+deterministic destruction of non-escaping explicit `heap` locals is implemented in MIR
+(ADR 0016, ADR 0017); code generation treats `move` as a copy.
+
 ## 5. Borrowing
 
 - Shared borrows permit read access.
@@ -68,6 +112,17 @@ to make transfers clear.
 - A borrow cannot outlive its owner.
 - Reborrowing and field-sensitive borrowing require explicit rules.
 - Lifetimes/regions are inferred internally; advanced annotations may be introduced only if needed.
+
+Status (Phase 5 partial, ADR 0012, ADR 0018): `borrow [mut] [Type|var] name = owner;`
+declares a shared or exclusive borrow of a local class/interface binding, visible only
+inside its declaring block. Multiple shared borrows are accepted; any overlapping exclusive
+borrow or conflicting use reports `TGL-E2025`; invalid declaration or use of a borrow
+binding reports `TGL-E2026`. Shared borrows permit field reads only, exclusive borrows
+permit field reads/writes and method calls. Borrow regions are inferred from last use at
+statement granularity: a borrow ends after the last statement of its declaring block that
+uses it, and a loop that uses a borrow keeps the region live across the whole loop.
+Interprocedural or field-sensitive regions, field splitting, reborrowing, explicit region
+annotations, and runtime borrow tracking are not implemented.
 
 ## 6. Shared ownership
 
@@ -77,19 +132,66 @@ strong cycles can leak and must be broken using weak references or explicit desi
 The language must distinguish thread-safe shared ownership from non-thread-safe local shared
 ownership. Atomic reference counts have different costs and semantics.
 
-Status: explicit `shared`/`weak` ARC is a design target and is not implemented. `AGENTS.md`
-rule 6 forbids implicit or hot-path reference-counting overhead, so any concrete ARC runtime
-requires an explicit ADR; the hot-path budget remains open in `docs/DECISIONS.md`.
+Status (Phase 5 partial, ADR 0021): explicit `shared` and `weak` local bindings of
+non-nullable class types are implemented as an opt-in ARC subset. Ordinary objects are
+never reference-counted, and no retain/release operations are emitted for ordinary
+allocation, copying, parameter passing, returns, field access, or method calls. A
+`shared` binding is initialized from `new Class(...)` or another `shared` binding
+(retaining one strong reference), and `shared` assignment accepts only simple `=` from
+`new` or another `shared` binding (evaluating the new value first, then releasing the old
+reference). A `weak` binding is initialized from a `shared` binding, does not increment
+the strong count, and supports only `upgrade()`; an upgrade returns a nullable temporary
+strong reference that is released after the enclosing statement or condition and may
+only be compared with `null` in this subset (`TGL-E2033` for wider uses). Invalid
+declarations, initializers, and assignments report `TGL-E2032`, and classes with a
+`drop()` in their inheritance chain cannot be allocated as `shared` (`TGL-E2032`).
+Bindings release at their lexical scope exit in reverse declaration order (normal
+blocks, branches, loops, before `return`, and before `break`/`continue`). The runtime
+keeps non-atomic `int64` strong/weak counts in a `[strong][weak][payload]` heap block;
+counts are plain integers because this subset has no threads. Strong cycles leak and
+must be broken with weak references or explicit design; weak handles keep the block
+allocated until released, and `upgrade()` returns null after the last strong release.
+The `AGENTS.md` rule 6 exception is recorded in ADR 0021: reference counting is allowed
+only for explicit `shared`/`weak` bindings and never on ordinary hot paths. Shared
+fields/parameters/returns/arrays/interfaces, destructors at zero strong count, cycle
+collection, and a thread-safe/atomic variant are not implemented.
 
 ## 7. Destruction and failure
 
 Specify drop order for fields and locals, partial initialization cleanup, destructor restrictions,
 panic during destruction, and unwinding/abort behavior. A destructor must not run twice.
 
+Status (Phase 5 partial, ADR 0016, ADR 0017, ADR 0020): non-escaping explicit `heap`
+locals are released deterministically through `tegal_free` at their lexical scope exit,
+including nested blocks, loops, `return`, `break`, and `continue`; allocations that
+escape the function or their declaring scope are removed from release and never freed.
+A class may declare the compiler-invoked destructor `void drop()` (ADR 0020); non-escaping
+objects whose class or base class declares one run the most-derived-first destructor
+chain at scope exit in reverse declaration order, before any `tegal_free` release.
+Invalid destructor declarations and direct calls are rejected (`TGL-E2031`). There is no
+field-by-field drop order, partial-initialization cleanup, panic/unwinding protocol, or
+runtime double-destruction check beyond the static confinement rules, and escaping heap
+objects remain unreclaimed. Shared objects use scope-exact reference release instead of
+`drop()` in the ADR 0021 subset: a class whose inheritance chain declares `drop()` cannot
+be allocated as `shared` (`TGL-E2032`), and destructors at zero strong count remain
+unimplemented.
+
 ## 8. Unsafe code
 
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
+
+Phase 5 subset status (ADR 0012): methods may be annotated `@Unsafe`, including as
+contracts on abstract and interface method declarations. Calling an `@Unsafe` method
+requires the call site to be inside an `unsafe { ... }` block or inside another
+`@Unsafe` method (`TGL-E2028`), and overrides, implementations, and interface
+refinements must preserve `@Unsafe`. `unsafe` blocks are lexically scoped and accepted
+in any method, but they are currently boundary markers only: raw-pointer operations,
+manual allocation, unchecked casts, inline assembly, and C ABI FFI calls are not
+implemented, so no operation requires an `unsafe` block today and code generation is
+unchanged. `@Unsafe` cannot be combined with `@NoHeap` (`TGL-E2028`), a `@NoHeap`
+method rejects `unsafe` blocks (`TGL-E2027`), and all other semantic checks apply
+inside `@Unsafe` methods.
 
 ## 9. Safety test matrix
 
@@ -111,6 +213,34 @@ Must accept:
 - Valid inline aggregate storage.
 - Valid static immutable data.
 - Explicit shared ownership with weak-cycle breaking.
+
+Phase 5 subset coverage (ADR 0012, ADR 0013): the checker currently rejects
+read-before-initialization, use-after-move on locals, overlapping borrows, borrows of
+moved/uninitialized owners, and heap allocation or unverified calls in `@NoHeap` methods.
+It accepts multiple shared borrows, one exclusive borrow, explicit move followed by
+reinitialization, shared/exclusive field access, and owner reuse after the last use of a
+borrow (last-use borrow regions, ADR 0018). Escape analysis keeps references that
+cannot outlive their frame inside the frame instead of the heap. The `@Unsafe`/`unsafe`
+call gate and override preservation are checked statically (`TGL-E2028`), although no
+raw-pointer or FFI operation exists to place inside an `unsafe` block yet. Use-after-free,
+double destruction, dangling cross-frame borrows, data races, and FFI/raw-pointer rules
+remain targets for later Phase 5 work because the corresponding runtime/storage/concurrency
+features are not implemented. Explicit `shared`/`weak` local bindings (ADR 0021) provide
+a partial ARC subset: opt-in non-atomic reference counts for `shared`/`weak` local
+bindings, deterministic release at scope exit, and `weak.upgrade()` null checks
+(including after the last strong release). Shared fields/parameters/returns, destructors
+at zero strong count, cycle collection, thread-safe atomic ownership, and wider upgrade
+result uses remain unimplemented, so this is not full ARC or a full memory-safety claim.
+Explicit `stack`/`heap`/`inline`
+local storage modifiers (ADR 0015) are validated in type checking (`TGL-E2029`) and MIR
+escape analysis (`TGL-E2030`): a non-escaping `stack`/`inline` allocation is accepted and
+confined to its frame, and an escaping or loop-allocated one is rejected. ADR 0016 and
+ADR 0017 release non-escaping explicit `heap` locals through `tegal_free` at every
+lexical scope exit (`return`, `break`, `continue`, and normal block ends) when the
+allocation cannot escape the function or its declaring scope, and ADR 0020 runs the
+derived-first `drop()` destructor chain at those exits before the release for
+non-escaping allocations; reclamation of escaping heap objects, field drop order, and
+panic/unwind behavior remain unimplemented.
 
 ### Proposed additions for ecosystem primitives (not implemented)
 

@@ -75,6 +75,6 @@ workload.
 - No per-phase breakdown beyond lex vs parse vs parse+typeck, and no memory/allocation
   measurement.
 - No cold/warm compilation or incremental reuse benchmarks until those features exist.
-- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8) are
+- Proposed ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 7) are
   not implemented and therefore have no benchmarks.
 - Not a substitute for the performance workstream in `docs/ROADMAP.md`.

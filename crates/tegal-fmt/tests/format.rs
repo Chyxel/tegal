@@ -102,6 +102,22 @@ enum Color {
 
 enum Empty {}
 "#,
+    r#"
+class Guard {
+    @Unsafe
+    int raw() {
+        unsafe {
+            int x = 1;
+            return x;
+        }
+    }
+
+    int safe() {
+        unsafe {}
+        return 0;
+    }
+}
+"#,
 ];
 
 fn parse_ok(source: &str) -> tegal_ast::CompilationUnit {
@@ -312,6 +328,58 @@ fn invalid_source_returns_diagnostics() {
         lexical
             .iter()
             .any(|diagnostic| diagnostic.code().as_str() == "TGL-E0001")
+    );
+}
+
+#[test]
+fn formats_borrow_declarations() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{void f(Box b){borrow Box view=b;borrow mut var edit=b;}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    void f(Box b) {\n        borrow Box view = b;\n        borrow mut var edit = b;\n    }\n}\n"
+    );
+}
+
+#[test]
+fn formats_unsafe_blocks_and_annotations() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{@Unsafe int raw(){unsafe{int x=1;return x;}}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    @Unsafe\n    int raw() {\n        unsafe {\n            int x = 1;\n            return x;\n        }\n    }\n}\n"
+    );
+}
+
+#[test]
+fn formats_explicit_storage_modifiers() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{void f(){stack User a=new User();heap final User b=new User();inline var c=new User();}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    void f() {\n        stack User a = new User();\n        heap final User b = new User();\n        inline var c = new User();\n    }\n}\n"
+    );
+}
+
+#[test]
+fn formats_shared_and_weak_declarations() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{void f(Box b){shared Box first=new Box();shared var second=first;weak Box observer=first;}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    void f(Box b) {\n        shared Box first = new Box();\n        shared var second = first;\n        weak Box observer = first;\n    }\n}\n"
     );
 }
 

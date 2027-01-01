@@ -287,8 +287,22 @@ impl Printer {
                 self.block_text(block);
                 self.out.push('\n');
             }
+            Statement::Unsafe { block, .. } => {
+                self.push_indent();
+                self.out.push_str("unsafe ");
+                self.block_text(block);
+                self.out.push('\n');
+            }
             Statement::LocalVar(local) => {
                 self.push_indent();
+                if let Some(storage) = local.storage {
+                    self.out.push_str(storage.keyword());
+                    self.out.push(' ');
+                }
+                if let Some(ownership) = local.ownership {
+                    self.out.push_str(ownership.keyword());
+                    self.out.push(' ');
+                }
                 if local.is_final {
                     self.out.push_str("final ");
                 }
@@ -304,6 +318,24 @@ impl Printer {
                     self.out.push_str(" = ");
                     self.write_expr(initializer, PREC_ASSIGNMENT);
                 }
+                self.out.push_str(";\n");
+            }
+            Statement::Borrow(borrow) => {
+                self.push_indent();
+                self.out.push_str("borrow ");
+                if borrow.is_mutable {
+                    self.out.push_str("mut ");
+                }
+                match &borrow.ty {
+                    Some(ty) => {
+                        self.out.push_str(&type_text(ty));
+                        self.out.push(' ');
+                    }
+                    None => self.out.push_str("var "),
+                }
+                self.out.push_str(&borrow.name.name);
+                self.out.push_str(" = ");
+                self.write_expr(&borrow.initializer, PREC_ASSIGNMENT);
                 self.out.push_str(";\n");
             }
             Statement::Expression { expression, .. } => {

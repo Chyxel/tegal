@@ -1,7 +1,7 @@
-# 0007 — Proposed ecosystem primitives (coverage-first, Phase 8)
+# 0007 — Proposed ecosystem primitives (coverage-first, Phase 7)
 
 **Status:** Proposed (not implemented)  
-**Roadmap milestone:** Phase 8 — Advanced language and ecosystem (proposed)
+**Roadmap milestone:** Phase 7 — Advanced language and ecosystem (proposed)
 
 ## Context
 
@@ -14,7 +14,7 @@ boundary is explicit without implying that any of it exists.
 ## Decision (proposal only)
 
 Record the following as **proposed / planned**, coverage-first scope in
-`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8, and the open decisions in
+`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 7, and the open decisions in
 `docs/DECISIONS.md`. None is implemented, mature, audited, or part of the current
 grammar (ADR 0002) or compiler pipeline.
 
@@ -55,7 +55,7 @@ counting, explicit `unsafe` boundaries, no hidden allocation in verified
 
 ## Consequences
 
-- Every item remains an unchecked Phase 8 item labelled proposed/planned; nothing
+- Every item remains an unchecked Phase 7 item labelled proposed/planned; nothing
   here is an implementation claim.
 - Each sub-track requires its own accepted ADR, syntax/ABI specification,
   positive and negative tests, diagnostics, and audit before leaving proposed

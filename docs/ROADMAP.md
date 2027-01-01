@@ -18,10 +18,18 @@
 complete, Phase 1 is implemented for the initial grammar subset, Phase 2 is implemented
 for the initial typed subset (ADR 0004, ADR 0009), and Phase 3 is implemented for the
 initial native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phase 4
-implements an initial OOP subset (ADR 0008, ADR 0011); Phases 5–7 and
-Phase 9 have no implementation yet. Phase 8's ecosystem primitives are
-**proposed / planned** coverage-first scope: not implemented, not mature, and not audited.
-This file is the canonical roadmap; there is no separate root `ROADMAP.md`.
+implements an initial OOP subset (ADR 0008, ADR 0011), and Phase 5 implements an initial
+static memory-safety analysis subset with the `@Unsafe`/`unsafe` boundary gate (ADR 0012),
+last-use borrow regions (ADR 0018), escape analysis and automatic stack placement for
+frame-confined allocations (ADR 0013), explicit `stack`/`heap`/`inline` storage modifiers
+(ADR 0015), and deterministic deallocation of non-escaping explicit `heap` locals
+(ADR 0016, ADR 0017); the rest of Phase 5,
+Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
+deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
+in Tegal itself instead of depending on a Rust bootstrap implementation (ADR 0014).
+Phase 7's ecosystem primitives are **proposed / planned** coverage-first scope: not
+implemented, not mature, and not audited. This file is the canonical roadmap; there is no
+separate root `ROADMAP.md`.
 
 ## Phase 0 — Design and repository foundation
 
@@ -88,7 +96,8 @@ the initial subset; ADR 0010; no local-variable, type, or PDB information yet).
 
 Implemented for the initial OOP subset in ADR 0008 and ADR 0011 (exit gate met for that
 subset; generics, nested types, method/constructor overloading, arrays, runtime structs,
-enum payloads, exceptions, and destructors/GC/reference counting remain unimplemented):
+enum payloads, exceptions, and GC/reference counting remain unimplemented; user-defined
+destructors are covered by the Phase 5 `drop()` protocol, ADR 0020):
 
 - [x] Classes and object layout (8-byte type-id header plus 8-byte field slots; no arrays
   or structs in objects yet; ADR 0011).
@@ -109,37 +118,77 @@ enum payloads, exceptions, and destructors/GC/reference counting remain unimplem
 
 ## Phase 5 — Memory safety
 
-- [ ] Initialization and definite-assignment analysis.
-- [ ] Ownership model and move semantics.
-- [ ] Shared and exclusive borrow checking.
-- [ ] Lifetime/region inference.
-- [ ] Escape analysis and stack placement.
-- [ ] Heap allocation and deterministic destruction.
-- [ ] Inline and static storage.
-- [ ] Explicit ARC and weak references.
-- [ ] Unsafe boundary and FFI rules.
-- [ ] No-heap transitive call-graph verification.
-- [ ] Positive and negative safety test suites.
+Initial static analysis subset and `@Unsafe`/`unsafe` boundary gate implemented in
+ADR 0012, last-use borrow regions in ADR 0018, whole-program `@NoHeap` inference in
+ADR 0019, escape analysis with stack placement implemented in ADR 0013, explicit local
+storage modifiers implemented in ADR 0015, deterministic deallocation of non-escaping
+explicit `heap` locals implemented in ADR 0016 with scope-exact destruction in ADR 0017,
+the deterministic `drop()` destructor protocol in ADR 0020, and explicit `shared`/`weak`
+local bindings with opt-in ARC in ADR 0021 (partially complete: the
+exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
+reclamation of escaping heap objects, inline aggregate embedding and static object
+storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
+thread-safe variants), raw-pointer/FFI rules, and abstract/interface no-heap
+inference remain unimplemented):
+
+- [x] Initialization and definite-assignment analysis (locals with an explicit type may be
+  declared without an initializer and are tracked to definite assignment across branches
+  and loops; `TGL-E2022`).
+- [x] Ownership model and move semantics (explicit `move` on a local invalidates the source
+  until reassignment; implicit moves and destruction are not implemented; `TGL-E2023`,
+  `TGL-E2024`).
+- [x] Shared and exclusive borrow checking (`borrow`/`borrow mut` bindings of local
+  class/interface values; overlapping or conflicting use is rejected; field splitting and
+  reborrowing are not implemented; `TGL-E2025`, `TGL-E2026`; last-use borrow regions in
+  ADR 0018).
+- [ ] Lifetime/region inference (partial: borrow regions are inferred from last use at
+  statement granularity within the declaring block, and a loop that uses a borrow keeps
+  the region live across the loop; interprocedural, field-sensitive, explicit-annotation
+  regions, field splitting, and runtime borrow tracking are not implemented; ADR 0018).
+- [x] Escape analysis and stack placement (interprocedural parameter escape summaries to a
+  fixed point over the unit; `NewObject` in a non-cyclic block whose reference cannot
+  escape is emitted as a zero-initialized frame slot instead of a `tegal_alloc` call;
+  escaping, returned, escaping-argument, and loop-allocated objects stay on the heap;
+  region inference and partial escape are not implemented; ADR 0013).
+- [ ] Heap allocation and deterministic destruction (partial: non-escaping explicit
+  `heap` locals are released through `tegal_free` at their lexical scope exit,
+  including nested blocks, loops, `return`, `break`, and `continue` (ADR 0016,
+  ADR 0017); classes may declare `void drop()`, and non-escaping allocations run the
+  derived-first destructor chain at scope exit before any release (ADR 0020;
+  `TGL-E2031`); escaping heap objects and automatic heap placements that escape are
+  still never freed, and field drop order, panic/unwind behavior, and partial
+  initialization cleanup remain unimplemented).
+- [ ] Inline and static storage (partial: explicit `stack`/`heap`/`inline` local storage
+  modifiers are implemented with escape and repeat-execution rejection in ADR 0015;
+  `inline` uses a zero-initialized frame slot with no field embedding, and static object
+  initialization/order remains unimplemented; `TGL-E2029`, `TGL-E2030`).
+- [ ] Explicit ARC and weak references (partial: `shared` and `weak` local bindings of
+  non-nullable class types are implemented in ADR 0021 as an opt-in ARC subset with
+  non-atomic C runtime counts, deterministic scope-exit release, retain-on-alias,
+  weak downgrade, and `upgrade()` null checks; ordinary objects are never
+  reference-counted; `TGL-E2032`, `TGL-E2033`; shared fields/parameters/returns, arrays,
+  interfaces, destructors at zero strong count, cycle collection, and thread-safe atomic
+  ownership remain unimplemented).
+- [x] Unsafe boundary annotation and call gate (`@Unsafe` methods, including
+  abstract/interface declarations, require callers to be inside an `unsafe` block or
+  another `@Unsafe` method; overrides, implementations, and interface refinements must
+  preserve `@Unsafe`; `@Unsafe` cannot be combined with `@NoHeap`; `TGL-E2028`).
+  `unsafe` blocks are boundary markers only: raw-pointer operations, unchecked casts,
+  inline assembly, and C ABI FFI calls are not implemented.
+- [ ] Raw-pointer operations and C ABI FFI rules.
+- [x] No-heap transitive call-graph verification (`@NoHeap` on concrete methods rejects
+  allocation, constructor/builtin calls, and calls to functions not proven allocation-free;
+  abstract/interface `@NoHeap` contracts and preservation by overrides and implementations
+  are checked; whole-program inference over the source call graph including dispatch
+  closures is implemented in ADR 0019; abstract/interface inference, separate-compilation
+  summaries, and runtime/library verification are not implemented; `TGL-E2027`).
+- [x] Positive and negative safety test suites (static subset per ADR 0012; runtime
+  ownership, deterministic release/destructor, and explicit shared/weak ARC tests
+  added; remaining runtime rejection tests remain future work).
 
 **Exit gate:** safety claims are backed by a written formal-ish rule set and extensive rejection tests.
 
-## Phase 6 — Gresik
-
-- [ ] `gresik.properties` parser.
-- [ ] `gresik.yaml` schema.
-- [ ] `settings.yaml` schema.
-- [ ] Project discovery and source sets.
-- [ ] Task graph.
-- [ ] Development/release profiles.
-- [ ] Local path dependencies.
-- [ ] Dependency scopes.
-- [ ] `gresik.lock` format.
-- [ ] Build, run, check, test, clean, add, remove, update.
-- [ ] Reproducibility tests.
-
-**Exit gate:** Gresik can build, test, and lock a multi-module Tegal project.
-
-## Phase 7 — Incremental and parallel compiler
+## Phase 6 — Incremental and parallel compiler
 
 - [ ] Definition identity model.
 - [ ] Stable content hashing.
@@ -154,11 +203,11 @@ enum payloads, exceptions, and destructors/GC/reference counting remain unimplem
 
 **Exit gate:** changing a function body reuses unrelated results without stale-code correctness bugs.
 
-## Phase 8 — Advanced language and ecosystem
+## Phase 7 — Advanced language and ecosystem
 
-Phase 8 combines the originally planned advanced-language and tooling items with the
+Phase 7 combines the originally planned advanced-language and tooling items with the
 coverage-first ecosystem primitives proposed in `docs/LANGUAGE_SPEC.md` §15 and proposed
-ADR 0007. All Phase 8 items remain unchecked and **proposed / planned**, not implemented.
+ADR 0007. All Phase 7 items remain unchecked and **proposed / planned**, not implemented.
 
 ### Core language, tooling, and runtime (planned)
 
@@ -229,11 +278,11 @@ ADR 0007. All Phase 8 items remain unchecked and **proposed / planned**, not imp
   significantly changes the type checker.
 
 **Exit gate:** a usable developer preview supports real projects and has documented
-limitations. The Phase 8 ecosystem sub-tracks are coverage-first **proposed / planned**
+limitations. The Phase 7 ecosystem sub-tracks are coverage-first **proposed / planned**
 items: their checkboxes remain open until implemented, tested, audited, and documented; no
 proposed primitive counts as complete merely because it is listed here.
 
-## Phase 9 — Tegal self-hosting
+## Phase 8 — Tegal self-hosting
 
 - [ ] Stabilize compiler data structures and language subset.
 - [ ] Implement core compiler modules in Tegal.
@@ -246,6 +295,28 @@ proposed primitive counts as complete merely because it is listed here.
 - [ ] Optionally reduce Rust implementation to platform/runtime shims.
 
 **Exit gate:** a documented, reproducible stage-2 compiler is built by a stage-1 Tegal compiler, with tests passing. Self-hosting is not complete merely because some compiler tools are written in Tegal.
+
+## Phase 9 — Gresik
+
+Originally sequenced as Phase 6 immediately after Phase 5 and planned as a Rust workspace
+tool under `tools/gresik/`. Deferred to the end of the roadmap so Gresik is implemented in
+Tegal itself after self-hosting, without an early Rust bootstrap dependency (ADR 0014).
+Not started.
+
+- [ ] Implement Gresik in Tegal (no Rust Gresik implementation).
+- [ ] `gresik.properties` parser.
+- [ ] `gresik.yaml` schema.
+- [ ] `settings.yaml` schema.
+- [ ] Project discovery and source sets.
+- [ ] Task graph.
+- [ ] Development/release profiles.
+- [ ] Local path dependencies.
+- [ ] Dependency scopes.
+- [ ] `gresik.lock` format.
+- [ ] Build, run, check, test, clean, add, remove, update.
+- [ ] Reproducibility tests.
+
+**Exit gate:** Gresik can build, test, and lock a multi-module Tegal project.
 
 ## Performance workstream (continuous)
 

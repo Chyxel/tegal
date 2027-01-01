@@ -37,7 +37,7 @@ fn version_flag_exits_successfully() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!("tegalc {}\n", env!("CARGO_PKG_VERSION"))
+        "tegalc pre-alpha-0.00.1\n"
     );
 }
 
@@ -271,6 +271,31 @@ fn hir_prints_typed_hir_for_valid_source() {
     assert!(stdout.contains("function #0 A.f()"));
     assert!(stdout.contains("local #0 x: int = int(1): int"));
     assert!(stdout.contains("return local#0: int"));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn hir_dumps_unsafe_annotations_and_blocks() {
+    let path = temp_source(
+        "hir-unsafe.tgl",
+        "class A {\n    @Unsafe\n    int raw() {\n        unsafe {\n            return 1;\n        }\n    }\n}\n",
+    );
+
+    let output = tegalc().arg("hir").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("function #0 A.raw unsafe(): int"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("unsafe\n"), "{stdout}");
+    assert!(stdout.contains("return int(1): int"), "{stdout}");
     assert!(output.stderr.is_empty());
 }
 
@@ -993,6 +1018,110 @@ fn build_compiles_and_runs_an_oop_program() {
     assert!(run.stderr.is_empty());
 }
 
+const STACK_OBJECT_PROGRAM: &str = "\
+class Counter {
+    int value;
+
+    Counter(int start) {
+        this.value = start;
+    }
+
+    int next() {
+        this.value = this.value + 1;
+        return this.value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        Counter counter = new Counter(3);
+        System.out.println(counter.next());
+        System.out.println(counter.value);
+    }
+}
+";
+
+#[test]
+fn build_compiles_and_runs_stack_allocated_objects() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-stack-object");
+    let source = dir.join("StackObject.tgl");
+    let executable = dir.join(exe_name("stack-object"));
+    std::fs::write(&source, STACK_OBJECT_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"4\n4\n");
+    assert!(run.stderr.is_empty());
+}
+
+const UNSAFE_BOUNDARY_PROGRAM: &str = "\
+class Guard {
+    @Unsafe
+    static int raw(int x) {
+        return x + 1;
+    }
+
+    static int safe(int x) {
+        unsafe {
+            return Guard.raw(x);
+        }
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        System.out.println(Guard.safe(41));
+    }
+}
+";
+
+#[test]
+fn build_compiles_and_runs_unsafe_boundary() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-unsafe-boundary");
+    let source = dir.join("UnsafeBoundary.tgl");
+    let executable = dir.join(exe_name("unsafe-boundary"));
+    std::fs::write(&source, UNSAFE_BOUNDARY_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"42\n");
+    assert!(run.stderr.is_empty());
+}
+
 const OOP_SHAPE_SOURCE: &str = "package app;
 
 public abstract class Shape {
@@ -1129,4 +1258,321 @@ fn build_reports_runtime_null_reference_and_exits_unsuccessfully() {
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+const MEMORY_SAFETY_PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void set(int value) {
+        this.value = value;
+    }
+
+    int get() {
+        return this.value;
+    }
+}
+
+class Main {
+    @NoHeap
+    static int readViaShared(Box b) {
+        borrow Box view = b;
+        return view.value;
+    }
+
+    public static void main(String[] args) {
+        Box b = new Box(40);
+        int first = Main.readViaShared(b);
+        {
+            borrow mut Box edit = b;
+            edit.set(first + 2);
+        }
+        System.out.println(b.get());
+        {
+            borrow Box view = b;
+            System.out.println(view.value);
+        }
+        System.out.println(Main.readViaShared(b));
+    }
+}
+"#;
+
+#[test]
+fn build_compiles_and_runs_phase5_memory_safety_sample() {
+    let dir = temp_dir("build-memory-safety");
+    let source = dir.join("MemorySafety.tgl");
+    let executable = dir.join(exe_name("memory-safety"));
+    std::fs::write(&source, MEMORY_SAFETY_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n42\n42\n");
+}
+
+const STORAGE_MODIFIERS_PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    int get() {
+        return this.value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        stack Box a = new Box(40);
+        heap Box b = new Box(2);
+        inline var c = new Box(0);
+        System.out.println(a.get() + b.get());
+        System.out.println(c.get());
+    }
+}
+"#;
+
+#[test]
+fn build_compiles_and_runs_explicit_storage_modifiers() {
+    let dir = temp_dir("build-storage-modifiers");
+    let source = dir.join("Storage.tgl");
+    let executable = dir.join(exe_name("storage-modifiers"));
+    std::fs::write(&source, STORAGE_MODIFIERS_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n0\n");
+}
+
+const SCOPED_DESTRUCTION_PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    int get() {
+        return this.value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        int total = 0;
+        int i = 0;
+        while (i < 5) {
+            heap Box box = new Box(i);
+            if (i == 1) {
+                i = i + 1;
+                continue;
+            }
+            if (i == 3) {
+                break;
+            }
+            total = total + box.get();
+            {
+                heap Box inner = new Box(10);
+                total = total + inner.get();
+            }
+            i = i + 1;
+        }
+        System.out.println(total);
+    }
+}
+"#;
+
+#[test]
+fn build_compiles_and_runs_scoped_heap_destruction() {
+    let dir = temp_dir("build-scoped-destruction");
+    let source = dir.join("Scoped.tgl");
+    let executable = dir.join(exe_name("scoped-destruction"));
+    std::fs::write(&source, SCOPED_DESTRUCTION_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"22\n");
+}
+
+const DESTRUCTOR_PROGRAM: &str = r#"class Resource {
+    int id;
+
+    Resource(int id) {
+        this.id = id;
+    }
+
+    void drop() {
+        System.out.println(this.id + 10);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Resource first = new Resource(1);
+        heap Resource second = new Resource(2);
+        {
+            inline Resource inner = new Resource(3);
+            System.out.println(inner.id);
+        }
+        System.out.println(second.id);
+    }
+}
+"#;
+
+#[test]
+fn build_compiles_and_runs_deterministic_destructors() {
+    let dir = temp_dir("build-destructors");
+    let source = dir.join("Destructors.tgl");
+    let executable = dir.join(exe_name("destructors"));
+    std::fs::write(&source, DESTRUCTOR_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"3\n13\n2\n12\n11\n");
+}
+
+const SHARED_WEAK_PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        shared Box first = new Box(7);
+        shared Box second = first;
+        weak Box observer = first;
+        System.out.println(first.value + second.value);
+        if (observer.upgrade() != null) {
+            System.out.println(1);
+        } else {
+            System.out.println(0);
+        }
+        {
+            shared Box alias = first;
+            first = new Box(20);
+            System.out.println(alias.value);
+        }
+        System.out.println(first.value + second.value);
+        if (observer.upgrade() != null) {
+            System.out.println(1);
+        } else {
+            System.out.println(0);
+        }
+        first = new Box(30);
+        System.out.println(first.value + second.value);
+        second = new Box(50);
+        if (observer.upgrade() != null) {
+            System.out.println(1);
+        } else {
+            System.out.println(0);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_compiles_and_runs_explicit_shared_and_weak_bindings() {
+    let dir = temp_dir("build-shared-weak");
+    let source = dir.join("SharedWeak.tgl");
+    let executable = dir.join(exe_name("shared-weak"));
+    std::fs::write(&source, SHARED_WEAK_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"14\n1\n7\n27\n1\n37\n0\n");
 }

@@ -8,6 +8,15 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The user-facing Tegal release label.
+///
+/// Cargo requires SemVer, where `pre-alpha-0.00.1` is not a valid version or
+/// pre-release identifier (a version needs a numeric major component and
+/// pre-release numeric identifiers must not have leading zeroes). The
+/// workspace therefore keeps the minimal valid `0.0.1` package version and
+/// exposes this exact label for compiler output and debug metadata.
+pub const TEGAL_VERSION: &str = "pre-alpha-0.00.1";
+
 /// Identifies a source file loaded into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FileId(u32);

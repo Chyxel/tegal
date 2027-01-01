@@ -54,7 +54,7 @@ The Tegal and Gresik icons and logos for this repository live in `resources/asse
 ## Proposed ecosystem package layout (not implemented)
 
 Status: **proposed / planned** coverage-first scope (`docs/LANGUAGE_SPEC.md` §15,
-`docs/ROADMAP.md` Phase 8). No `std/` tree exists in this workspace yet; do not create empty
+`docs/ROADMAP.md` Phase 7). No `std/` tree exists in this workspace yet; do not create empty
 directories for it until the roadmap reaches the relevant sub-track. Package/module names
 below are provisional and are open decisions in `docs/DECISIONS.md`.
 
@@ -74,6 +74,6 @@ Proposed logical grouping of the ecosystem primitives:
   filesystem/process, concurrency/synchronization, minimal reflection/derive/macros and
   built-in test harness. `Result`/error values are a core language concern.
 
-Gresik packaging and dependency resolution for these modules remain planned (Phase 6); the
+Gresik packaging and dependency resolution for these modules remain planned (Phase 9); the
 compiler workspace currently contains only the crates listed in `README.md` and
 `Cargo.toml`.

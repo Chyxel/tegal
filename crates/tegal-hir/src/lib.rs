@@ -9,7 +9,8 @@
 use std::fmt;
 
 use tegal_ast::{
-    AssignmentOperator, BinaryOperator, Literal, PrimitiveType, TypeDeclKind, UnaryOperator,
+    AssignmentOperator, BinaryOperator, Literal, OwnershipKind, PrimitiveType, StorageClass,
+    TypeDeclKind, UnaryOperator,
 };
 use tegal_source::{FileId, SourceSpan};
 
@@ -427,6 +428,26 @@ pub struct HirField {
     pub span: SourceSpan,
 }
 
+/// Whether a `borrow` binding is shared or exclusive.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BorrowKind {
+    /// A shared, read-only borrow written `borrow Type view = owner;`.
+    Shared,
+    /// An exclusive, mutable borrow written `borrow mut Type edit = owner;`.
+    Exclusive,
+}
+
+impl BorrowKind {
+    /// Returns the source keyword pair for this borrow kind.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Shared => "borrow",
+            Self::Exclusive => "borrow mut",
+        }
+    }
+}
+
 /// A lowered function, method, or constructor.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HirFunction {
@@ -444,6 +465,13 @@ pub struct HirFunction {
     pub is_static: bool,
     /// Whether the function is abstract or an interface method without a body.
     pub is_abstract: bool,
+    /// Whether the method carries a verified `@NoHeap` contract.
+    pub is_no_heap: bool,
+    /// Whether the method is marked `@Unsafe` and requires callers to prove
+    /// its contract inside an `unsafe` block.
+    pub is_unsafe: bool,
+    /// Whether this method is the class destructor `void drop()` (ADR 0020).
+    pub is_destructor: bool,
     /// Parameter declarations in source order.
     pub parameters: Vec<HirParameter>,
     /// The return type; constructors use `void`.
@@ -487,6 +515,12 @@ pub struct HirLocal {
     pub ty: Type,
     /// Whether the binding is `final`.
     pub is_final: bool,
+    /// The optional explicit storage class (`stack`, `heap`, or `inline`).
+    pub storage: Option<StorageClass>,
+    /// The optional explicit `shared` or `weak` ownership modifier.
+    pub ownership: Option<OwnershipKind>,
+    /// Whether this local is a `borrow` binding and which kind it is.
+    pub borrow: Option<BorrowKind>,
     /// The declaration source span.
     pub span: SourceSpan,
 }
@@ -539,6 +573,13 @@ pub enum HirStatement {
         /// The full statement span.
         span: SourceSpan,
     },
+    /// An `unsafe { ... }` block marking a caller-proven boundary.
+    Unsafe {
+        /// The statements inside the unsafe block.
+        block: HirBlock,
+        /// The full statement span.
+        span: SourceSpan,
+    },
     /// A `break` statement.
     Break {
         /// The full statement span.
@@ -567,6 +608,7 @@ impl HirStatement {
             | Self::Return { span, .. }
             | Self::If { span, .. }
             | Self::While { span, .. }
+            | Self::Unsafe { span, .. }
             | Self::Break { span }
             | Self::Continue { span }
             | Self::Empty { span } => *span,
@@ -711,6 +753,11 @@ pub enum HirExprKind {
     },
     /// An explicit `move` expression.
     Move(Box<HirExpr>),
+    /// A `weak` reference upgrade producing a nullable strong reference.
+    WeakUpgrade {
+        /// The weak binding being upgraded.
+        weak: Box<HirExpr>,
+    },
     /// A placeholder expression produced after an error.
     Error,
 }

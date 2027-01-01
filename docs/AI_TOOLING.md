@@ -51,7 +51,7 @@ ADR 0006 and ADR 0008, the initial OOP object model follows ADR 0011, and
 type-checked only). `tegalc fmt
 [--check | --write] <FILE>...` prints, checks, or rewrites canonical formatting; it does not
 preserve comments. JSON output and the remaining commands below are planned. Proposed
-ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8) are not
+ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 7) are not
 implemented and have no diagnostics, symbol/type metadata, or context-export surface yet;
 any future tooling must use stable codes and spans and remain labelled proposed/planned
 until implemented.

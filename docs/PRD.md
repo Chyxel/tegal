@@ -15,7 +15,7 @@
 # Detailed Product Requirements — Tegal and Gresik
 
 **Status:** draft requirements baseline. The executable subset currently implemented is
-described in `../README.md` and ADR 0001–0009; the root `../PRD.md` is the top-level
+described in `../README.md` and ADR 0001–0006 and ADR 0008–0013; the root `../PRD.md` is the top-level
 product summary. Features marked proposed/planned (including the ecosystem primitives in
 §3) are not implemented, mature, or audited.
 
@@ -113,7 +113,7 @@ Do not include secrets or entire environment variables by default.
 
 ### Proposed ecosystem primitive requirements (coverage-first, not implemented)
 
-The following requirements are **proposed / planned** Phase 8 scope (see
+The following requirements are **proposed / planned** Phase 7 scope (see
 `docs/LANGUAGE_SPEC.md` §15 and `docs/ROADMAP.md`). They preserve the no-GC,
 no-implicit-reference-counting, explicit-`unsafe`/C-ABI-boundary, and `@NoHeap` rules and
 must not be represented as implemented or audited.
@@ -207,35 +207,48 @@ Packages, imports, classes, methods, constructors, basic static dispatch.
 multi-file modules, imports, type and member visibility, classes/objects with fields,
 constructors, single inheritance, interfaces, abstract/final rules, static members, and
 static/dynamic dispatch work across native builds. Structs remain type-checked only
-(ADR 0009); generics, overloading, arrays, exceptions, and destructors/GC are not
-implemented yet.
+(ADR 0009); generics, overloading, arrays, exceptions, and GC are not implemented yet
+(user-defined destructors are covered by the Phase 5 `drop()` subset, ADR 0020).
 
 ### MVP-3: safe memory core
 Ownership, move, borrow, lifetime checking, deterministic destruction, and negative tests.
 
-**Status:** planned (Phase 5); not implemented.
+**Status:** partially met (Phase 5 subset, ADR 0012, ADR 0013, ADR 0015, ADR 0016,
+ADR 0017, ADR 0018, ADR 0019, ADR 0020):
+definite assignment, explicit `move` of locals, lexically scoped `borrow`/`borrow mut`
+with last-use regions, transitive and whole-program-inferred `@NoHeap` verification, the
+`@Unsafe`/`unsafe` call and override boundary gate, escape analysis with stack placement
+of frame-confined allocations, explicit `stack`/`heap`/`inline` storage modifiers with
+escape rejection, scope-exact deterministic `tegal_free` release of non-escaping explicit
+`heap` locals, and the deterministic `drop()` destructor protocol for non-escaping
+allocations are implemented and covered by positive/negative tests. Full lifetime/region
+inference, runtime ownership checks, reclamation of escaping heap objects, inline
+aggregate embedding and static object storage, ARC/weak references, and
+raw-pointer/C-ABI-FFI operations are not implemented.
 
 ### MVP-4: Gresik local builds
 Project config, source discovery, build tasks, lockfile format, local path dependencies.
 
-**Status:** planned (Phase 6); Gresik has not been started.
+**Status:** planned (Phase 9; deferred to the end of the roadmap from the original Phase 6
+slot); Gresik has not been started and will be implemented in Tegal itself after
+self-hosting (ADR 0014).
 
 ### MVP-5: incremental builds
 Definition cache, dependency invalidation, parallel compilation, persistence.
 
-**Status:** planned (Phase 7); not implemented.
+**Status:** planned (Phase 6); not implemented.
 
 ### MVP-6: ecosystem
 Generics, interfaces, ARC/weak references, LSP, standard library, package registry.
 
-**Status:** planned (Phase 8); not implemented. The coverage-first ecosystem primitives
-above are proposed Phase 8 scope and are not mature or audited.
+**Status:** planned (Phase 7); not implemented. The coverage-first ecosystem primitives
+above are proposed Phase 7 scope and are not mature or audited.
 
 ### MVP-7: self-hosting
 Tegal compiler components are implemented in Tegal and can build a reproducible compiler using
 a previously bootstrapped compiler.
 
-**Status:** planned (Phase 9); not implemented.
+**Status:** planned (Phase 8); not implemented.
 
 ## 7. Risks
 

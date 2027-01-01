@@ -57,4 +57,4 @@ in the initial foundation.
   `tegal-backend-cranelift`, `tegal-linker`, `runtime/tegal_runtime.c`, and
   `tegal-bench` (ADR 0004–0006).
 - `tegalc` now exposes `check`, `hir`, `mir`, `fmt`, and `build`; see
-  `README.md`. Proposed Phase 8 ecosystem primitives are not implemented.
+  `README.md`. Proposed Phase 7 ecosystem primitives are not implemented.

@@ -182,12 +182,14 @@ fn write_instruction(
             dest,
             type_id,
             size,
+            storage,
             ..
         } => {
             let _ = writeln!(
                 out,
-                "      local#{} = new type#{type_id} size {size}",
-                dest.raw()
+                "      local#{} = new {} type#{type_id} size {size}",
+                dest.raw(),
+                storage.mnemonic()
             );
         }
         MirInstruction::LoadField {
@@ -240,6 +242,64 @@ fn write_instruction(
         }
         MirInstruction::CheckNonNull { value, .. } => {
             let _ = writeln!(out, "      checknonnull local#{}", value.raw());
+        }
+        MirInstruction::DropObject {
+            object, destructor, ..
+        } => {
+            let MirCallee::Function(destructor) = destructor;
+            let _ = writeln!(
+                out,
+                "      drop local#{} via fn#{}",
+                object.raw(),
+                destructor.raw()
+            );
+        }
+        MirInstruction::FreeObject { object, .. } => {
+            let _ = writeln!(out, "      free local#{}", object.raw());
+        }
+        MirInstruction::NewSharedObject {
+            dest,
+            type_id,
+            size,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = newshared type#{type_id} size {size}",
+                dest.raw()
+            );
+        }
+        MirInstruction::RetainShared { dest, source, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = retain local#{}",
+                dest.raw(),
+                source.raw()
+            );
+        }
+        MirInstruction::ReleaseObject { object, kind, .. } => {
+            let _ = writeln!(
+                out,
+                "      release {} local#{}",
+                kind.mnemonic(),
+                object.raw()
+            );
+        }
+        MirInstruction::WeakDowngrade { dest, source, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = weak local#{}",
+                dest.raw(),
+                source.raw()
+            );
+        }
+        MirInstruction::WeakUpgrade { dest, weak, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = upgrade local#{}",
+                dest.raw(),
+                weak.raw()
+            );
         }
     }
 }

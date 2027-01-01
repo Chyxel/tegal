@@ -10,13 +10,17 @@
 
 **Status:** proposed user guide for the planned language. Examples may not compile until
 the corresponding roadmap features are implemented. For current implementation status and
-commands, see `README.md` and ADR 0001–0006, ADR 0008, ADR 0009, ADR 0010, and ADR 0011. The
+commands, see `README.md` and ADR 0001–0006, ADR 0008, ADR 0009, ADR 0010, ADR 0011,
+ADR 0012, and ADR 0013. The
 compiler today implements an initial subset through `tegalc` (`check`, `hir`, `mir`,
 `build`, and `fmt`), including the initial Phase 4 OOP object model (classes, fields,
 constructors, single inheritance, interfaces, abstract classes, static members, and
-static/dynamic dispatch; ADR 0011); ownership/borrowing, generics, arrays, runtime structs,
-and the proposed ecosystem primitives below are not implemented yet, and Gresik is not
-available.
+static/dynamic dispatch; ADR 0011), an initial static memory-safety analysis subset
+(definite assignment, explicit `move`, lexical `borrow`/`borrow mut`, and `@NoHeap`
+verification; ADR 0012), and escape analysis that places frame-confined `new` objects in
+stack slots (ADR 0013); lifetime/region inference, destruction, generics, arrays,
+runtime structs, and the proposed ecosystem primitives below are not implemented yet, and
+Gresik is not available.
 
 ## 1. Hello World
 
@@ -131,13 +135,44 @@ Use explicit ownership operations only when needed:
 borrow User view = local;
 ```
 
-Memory controls and ownership syntax are design targets only; the current grammar
-(ADR 0002) does not accept these declarations, and ownership/borrow checking is Phase 5.
+The `borrow` and `borrow mut` declaration forms above are accepted by the initial Phase 5
+subset for local class/interface bindings (ADR 0012), with last-use borrow regions
+(ADR 0018). The `stack`, `heap`, and `inline` storage modifiers are accepted on local
+`new` declarations (ADR 0015); an escaping or repeated `stack`/`inline` allocation is
+rejected. Full lifetime/region inference remains unimplemented. Objects created with
+`new` are placed in a frame stack slot when escape analysis proves the reference cannot
+outlive the allocating frame, and call `tegal_alloc` otherwise (ADR 0013); non-escaping
+explicit `heap` locals are released through `tegal_free` at their lexical scope exit
+(ADR 0016, ADR 0017). A class may declare a compiler-invoked `void drop()` destructor:
+non-escaping objects run the derived-first destructor chain at scope exit before any
+release (ADR 0020).
+
+```java
+class Guard {
+    @Unsafe
+    static int raw(int x) {
+        return x;
+    }
+
+    static int call(int x) {
+        unsafe {
+            return Guard.raw(x);
+        }
+    }
+}
+```
+
+`@Unsafe` methods and `unsafe { ... }` blocks are accepted as the initial Phase 5
+boundary gate (ADR 0012). Callers of an `@Unsafe` method must be inside an `unsafe`
+block or another `@Unsafe` method; overrides and interface implementations must
+preserve `@Unsafe`. `unsafe` blocks are boundary markers only today: raw pointers,
+inline assembly, and C ABI FFI are not implemented, so they do not change code
+generation.
 
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0011, and current
+0008–0013, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
@@ -148,7 +183,7 @@ type-checking-only or unsupported.
 
 ## 8. Proposed ecosystem tracks (not implemented)
 
-Coverage-first ecosystem primitives are **proposed / planned** Phase 8 scope
+Coverage-first ecosystem primitives are **proposed / planned** Phase 7 scope
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`). They are not implemented, mature, or
 audited, and no standard-library packages exist for them yet:
 

@@ -24,7 +24,7 @@ use gimli::write::{
 use gimli::{Encoding, Format, LineEncoding, LittleEndian};
 use object::write::{Object, Relocation, SectionKind, SymbolId};
 use object::{RelocationEncoding, RelocationFlags, RelocationKind};
-use tegal_source::{FileId, SourceMap, SourceSpan};
+use tegal_source::{FileId, SourceMap, SourceSpan, TEGAL_VERSION};
 
 use crate::BackendError;
 
@@ -173,7 +173,7 @@ pub(crate) fn write_dwarf(
         let entry = unit.get_mut(root);
         entry.set(
             gimli::DW_AT_producer,
-            AttributeValue::String(format!("tegalc {}", env!("CARGO_PKG_VERSION")).into_bytes()),
+            AttributeValue::String(format!("tegalc {TEGAL_VERSION}").into_bytes()),
         );
         // DWARF has no Tegal language code yet; `DW_LANG_C` describes the
         // scalar value model most closely until a code is registered.

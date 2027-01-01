@@ -14,14 +14,15 @@
 
 # Product Requirements Document — Tegal and Gresik
 
-**Status:** Draft baseline v0.1  
+**Status:** Draft pre-alpha-0.00.1  
 **Product:** Tegal programming language and Gresik build/package ecosystem
 
 **Related documents:** detailed functional requirements and release gates are in
 `docs/PRD.md`; accepted decisions are in `docs/DECISIONS.md`; phased implementation is in
-`docs/ROADMAP.md`; current workspace status and commands are in `README.md`. Phases 0–3
-implement an initial subset (ADR 0001–0006, ADR 0009), and a Phase 4 type-checking slice adds
-member visibility (ADR 0008). The ecosystem primitives in §9 are
+`docs/ROADMAP.md`; current workspace status and commands are in `README.md`. Phases 0–4
+implement initial subsets (ADR 0001–0006, ADR 0008–0011), and Phase 5 adds an initial
+static memory-safety analysis subset and `@Unsafe`/`unsafe` boundary gate (ADR 0012) plus
+escape analysis with automatic stack placement (ADR 0013). The ecosystem primitives in §9 are
 **proposed / planned** and are not implemented, mature, or audited.
 
 ## 1. Vision
@@ -129,6 +130,8 @@ over memory placement and native execution.
 ### Gresik
 
 - Gresik is a distinct build system and package manager, not Gradle.
+- Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting) and will be
+  implemented in Tegal itself rather than as an early Rust tool (ADR 0014).
 - Configuration uses `gresik.properties`, `gresik.yaml`, and `settings.yaml`.
 - There is no `.grsk` extension.
 - `gresik.lock` records resolved dependency versions and integrity information.
@@ -158,7 +161,7 @@ over memory placement and native execution.
 
 The first meaningful MVP is complete when it can:
 
-**Current status (ADR 0001–0006, ADR 0008, ADR 0009):** items 1–6 are implemented for the documented initial
+**Current status (ADR 0001–0006, ADR 0008–0012):** items 1–6 are implemented for the documented initial
 subset (including multi-file builds with explicit source lists); item 7 (incremental cache
 reuse) is not implemented; item 8 has unit, integration, and golden tests but no separate
 language conformance suite yet. Do not claim more than the tested subset.
@@ -172,9 +175,11 @@ language conformance suite yet. Do not claim more than the tested subset.
 7. Reuse cached compilation results when an unchanged definition is rebuilt.
 8. Run compiler tests and language conformance tests.
 
-Ownership, borrowing, inheritance, LLVM, Gresik (local builds and registry), and self-hosting
-are subsequent milestones; they must not be represented as MVP capabilities until implemented
-and tested.
+Full ownership/lifetime checking and deterministic destruction, LLVM, Gresik (local builds and
+registry), and self-hosting are subsequent milestones; they must not be represented as MVP
+capabilities until implemented and tested. Phase 4 inheritance and the Phase 5 static
+memory-safety subset with the `@Unsafe`/`unsafe` boundary gate and stack placement are only
+the initial subsets recorded in ADR 0011, ADR 0012, and ADR 0013.
 
 ## 8. Success metrics
 
@@ -190,7 +195,7 @@ and tested.
 
 All items in this section are **proposed / planned**, coverage-first scope from the
 ecosystem design direction. None is implemented, mature, or audited; see
-`docs/LANGUAGE_SPEC.md` §15 and `docs/ROADMAP.md` Phase 8. They must keep Tegal's
+`docs/LANGUAGE_SPEC.md` §15 and `docs/ROADMAP.md` Phase 7. They must keep Tegal's
 no-GC, no-implicit-reference-counting, explicit-`unsafe`/C-ABI-boundary, and `@NoHeap`
 constraints intact.
 

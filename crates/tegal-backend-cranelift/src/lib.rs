@@ -33,8 +33,8 @@ use std::fmt;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
 use cranelift_codegen::ir::{
-    AbiParam, InstBuilder, MemFlagsData, Signature, SourceLoc, TrapCode, Type as ClType, Value,
-    types,
+    AbiParam, InstBuilder, MemFlagsData, Signature, SourceLoc, StackSlotData, StackSlotKind,
+    TrapCode, Type as ClType, Value, types,
 };
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_codegen::settings;
@@ -43,7 +43,8 @@ use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use tegal_mir::{
     MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirGlobal, MirGlobalId,
-    MirInstruction, MirLocalId, MirTerminator, MirType, MirUnaryOp, MirUnit,
+    MirInstruction, MirLocalId, MirObjectStorage, MirReleaseKind, MirTerminator, MirType,
+    MirUnaryOp, MirUnit,
 };
 use tegal_source::{SourceMap, SourceSpan};
 
@@ -268,7 +269,14 @@ struct RuntimeFunctions {
     print_str: FuncId,
     print_newline: FuncId,
     alloc: FuncId,
+    free: FuncId,
     null_check: FuncId,
+    shared_new: FuncId,
+    shared_retain: FuncId,
+    shared_release: FuncId,
+    weak_new: FuncId,
+    weak_release: FuncId,
+    weak_upgrade: FuncId,
 }
 
 fn declare_external(
@@ -308,7 +316,29 @@ fn declare_runtime(
         print_str: declare_external(module, "tegal_print_str", &[pointer_type], &[])?,
         print_newline: declare_external(module, "tegal_print_newline", &[], &[])?,
         alloc: declare_external(module, "tegal_alloc", &[types::I64], &[pointer_type])?,
+        free: declare_external(module, "tegal_free", &[pointer_type], &[])?,
         null_check: declare_external(module, "tegal_null_check", &[pointer_type], &[])?,
+        shared_new: declare_external(
+            module,
+            "tegal_shared_new",
+            &[types::I64, types::I64],
+            &[pointer_type],
+        )?,
+        shared_retain: declare_external(
+            module,
+            "tegal_shared_retain",
+            &[pointer_type],
+            &[pointer_type],
+        )?,
+        shared_release: declare_external(module, "tegal_shared_release", &[pointer_type], &[])?,
+        weak_new: declare_external(module, "tegal_weak_new", &[pointer_type], &[pointer_type])?,
+        weak_release: declare_external(module, "tegal_weak_release", &[pointer_type], &[])?,
+        weak_upgrade: declare_external(
+            module,
+            "tegal_weak_upgrade",
+            &[pointer_type],
+            &[pointer_type],
+        )?,
     })
 }
 
@@ -916,8 +946,9 @@ impl FunctionEmitter<'_> {
                 dest,
                 type_id,
                 size,
+                storage,
                 ..
-            } => self.emit_new_object(builder, *dest, *type_id, *size),
+            } => self.emit_new_object(builder, *dest, *type_id, *size, *storage),
             MirInstruction::LoadField {
                 dest,
                 object,
@@ -948,6 +979,92 @@ impl FunctionEmitter<'_> {
                 self.call_runtime(builder, null_check, &[reference]);
                 Ok(())
             }
+            MirInstruction::DropObject {
+                object, destructor, ..
+            } => self.emit_call(builder, None, *destructor, &[*object]),
+            MirInstruction::FreeObject { object, .. } => {
+                let (reference, reference_type) = self.use_local(builder, *object)?;
+                if reference_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "object free in function '{}' requires a reference, found '{reference_type}'",
+                        self.function.name
+                    )));
+                }
+                let free = self.runtime.free;
+                self.call_runtime(builder, free, &[reference]);
+                Ok(())
+            }
+            MirInstruction::NewSharedObject {
+                dest,
+                type_id,
+                size,
+                ..
+            } => {
+                let dest_type = self.local_type(*dest)?;
+                if dest_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "shared allocation in function '{}' requires a reference destination, found '{dest_type}'",
+                        self.function.name
+                    )));
+                }
+                let size_value = builder.ins().iconst(types::I64, *size as i64);
+                let type_value = builder.ins().iconst(types::I64, *type_id as i64);
+                let helper = self.runtime.shared_new;
+                let reference =
+                    self.call_runtime_value(builder, helper, &[size_value, type_value])?;
+                self.define_local(builder, *dest, reference)
+            }
+            MirInstruction::RetainShared { dest, source, .. } => {
+                let (reference, reference_type) = self.use_local(builder, *source)?;
+                if reference_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "shared retain in function '{}' requires a reference source, found '{reference_type}'",
+                        self.function.name
+                    )));
+                }
+                let helper = self.runtime.shared_retain;
+                let retained = self.call_runtime_value(builder, helper, &[reference])?;
+                self.define_local(builder, *dest, retained)
+            }
+            MirInstruction::ReleaseObject { object, kind, .. } => {
+                let (reference, reference_type) = self.use_local(builder, *object)?;
+                if reference_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "reference release in function '{}' requires a reference, found '{reference_type}'",
+                        self.function.name
+                    )));
+                }
+                let helper = match kind {
+                    MirReleaseKind::Shared => self.runtime.shared_release,
+                    MirReleaseKind::Weak => self.runtime.weak_release,
+                };
+                self.call_runtime(builder, helper, &[reference]);
+                Ok(())
+            }
+            MirInstruction::WeakDowngrade { dest, source, .. } => {
+                let (reference, reference_type) = self.use_local(builder, *source)?;
+                if reference_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "weak reference in function '{}' requires a reference source, found '{reference_type}'",
+                        self.function.name
+                    )));
+                }
+                let helper = self.runtime.weak_new;
+                let weak = self.call_runtime_value(builder, helper, &[reference])?;
+                self.define_local(builder, *dest, weak)
+            }
+            MirInstruction::WeakUpgrade { dest, weak, .. } => {
+                let (reference, reference_type) = self.use_local(builder, *weak)?;
+                if reference_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "weak upgrade in function '{}' requires a reference, found '{reference_type}'",
+                        self.function.name
+                    )));
+                }
+                let helper = self.runtime.weak_upgrade;
+                let upgraded = self.call_runtime_value(builder, helper, &[reference])?;
+                self.define_local(builder, *dest, upgraded)
+            }
         }
     }
 
@@ -957,6 +1074,7 @@ impl FunctionEmitter<'_> {
         dest: MirLocalId,
         type_id: u64,
         size: u64,
+        storage: MirObjectStorage,
     ) -> Result<(), BackendError> {
         let dest_type = self.local_type(dest)?;
         if dest_type != MirType::Reference {
@@ -965,15 +1083,55 @@ impl FunctionEmitter<'_> {
                 self.function.name
             )));
         }
-        let size_value = builder.ins().iconst(types::I64, size as i64);
-        let alloc = self.runtime.alloc;
-        let alloc_ref = self.module.declare_func_in_func(alloc, builder.func);
-        let call = builder.ins().call(alloc_ref, &[size_value]);
-        let reference = builder
-            .inst_results(call)
-            .first()
-            .copied()
-            .ok_or_else(|| BackendError::new("tegal_alloc did not produce a reference"))?;
+        let reference =
+            match storage {
+                MirObjectStorage::Heap => {
+                    let size_value = builder.ins().iconst(types::I64, size as i64);
+                    let alloc = self.runtime.alloc;
+                    let alloc_ref = self.module.declare_func_in_func(alloc, builder.func);
+                    let call = builder.ins().call(alloc_ref, &[size_value]);
+                    builder.inst_results(call).first().copied().ok_or_else(|| {
+                        BackendError::new("tegal_alloc did not produce a reference")
+                    })?
+                }
+                MirObjectStorage::Stack | MirObjectStorage::Inline => {
+                    if size == 0 || size % 8 != 0 {
+                        return Err(BackendError::new(format!(
+                            "stack object in function '{}' has unsupported size {size}",
+                            self.function.name
+                        )));
+                    }
+                    let slot_size = u32::try_from(size).map_err(|_| {
+                        BackendError::new(format!(
+                            "stack object in function '{}' is too large for a stack slot",
+                            self.function.name
+                        ))
+                    })?;
+                    let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                        StackSlotKind::ExplicitSlot,
+                        slot_size,
+                        3,
+                    ));
+                    let pointer_type = self.pointer_type;
+                    let reference = builder.ins().stack_addr(pointer_type, slot, 0);
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let mut offset: u64 = 0;
+                    while offset < size {
+                        let offset_value = i32::try_from(offset).map_err(|_| {
+                            BackendError::new(format!(
+                                "stack object in function '{}' exceeds the addressable slot offset",
+                                self.function.name
+                            ))
+                        })?;
+                        let address = builder.ins().stack_addr(pointer_type, slot, offset_value);
+                        builder
+                            .ins()
+                            .store(MemFlagsData::trusted(), zero, address, 0);
+                        offset += 8;
+                    }
+                    reference
+                }
+            };
         let type_id_value = builder.ins().iconst(types::I64, type_id as i64);
         builder
             .ins()
@@ -1470,6 +1628,21 @@ impl FunctionEmitter<'_> {
     ) {
         let function_ref = self.module.declare_func_in_func(function_id, builder.func);
         builder.ins().call(function_ref, arguments);
+    }
+
+    fn call_runtime_value(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        function_id: FuncId,
+        arguments: &[Value],
+    ) -> Result<Value, BackendError> {
+        let function_ref = self.module.declare_func_in_func(function_id, builder.func);
+        let call = builder.ins().call(function_ref, arguments);
+        builder
+            .inst_results(call)
+            .first()
+            .copied()
+            .ok_or_else(|| BackendError::new("runtime helper did not produce a value"))
     }
 
     fn emit_terminator(

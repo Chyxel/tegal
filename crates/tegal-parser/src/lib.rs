@@ -9,10 +9,11 @@
 //! Parser syntax errors currently use the code `TGL-E1000`.
 
 use tegal_ast::{
-    Annotation, AssignmentOperator, BinaryOperator, Block, CompilationUnit, ConstructorDecl,
-    EnumVariant, Expression, ExpressionKind, FieldDecl, Ident, ImportDecl, Literal, LocalVarDecl,
-    Member, MethodDecl, Modifier, NamedType, PackageDecl, Parameter, PrimitiveType, QualifiedName,
-    Statement, TypeDecl, TypeDeclKind, TypeParameter, TypeRef, TypeRefKind, UnaryOperator,
+    Annotation, AssignmentOperator, BinaryOperator, Block, BorrowDecl, CompilationUnit,
+    ConstructorDecl, EnumVariant, Expression, ExpressionKind, FieldDecl, Ident, ImportDecl,
+    Literal, LocalVarDecl, Member, MethodDecl, Modifier, NamedType, OwnershipKind, PackageDecl,
+    Parameter, PrimitiveType, QualifiedName, Statement, StorageClass, TypeDecl, TypeDeclKind,
+    TypeParameter, TypeRef, TypeRefKind, UnaryOperator,
 };
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use tegal_lexer::{Token, TokenKind, lex};
@@ -819,7 +820,15 @@ impl<'a> Parser<'a> {
                     span: self.join(start.span(), self.last_span()),
                 })
             }
-            TokenKind::Final | TokenKind::Var => self.parse_local_var_decl(),
+            TokenKind::Borrow => self.parse_borrow_decl(),
+            TokenKind::Unsafe => self.parse_unsafe_statement(),
+            TokenKind::Stack
+            | TokenKind::Heap
+            | TokenKind::Inline
+            | TokenKind::Shared
+            | TokenKind::Weak
+            | TokenKind::Final
+            | TokenKind::Var => self.parse_local_var_decl(),
             _ if self.is_local_var_start() => self.parse_local_var_decl(),
             _ => self.parse_expression_statement(),
         }
@@ -874,7 +883,33 @@ impl<'a> Parser<'a> {
 
     fn parse_local_var_decl(&mut self) -> Option<Statement> {
         let start = self.peek();
-        let is_final = self.eat(TokenKind::Final).is_some();
+        let mut storage = None;
+        let mut ownership = None;
+        let mut is_final = false;
+        loop {
+            let kind = self.peek().kind();
+            if let Some(parsed) = storage_class_from(kind) {
+                if storage.is_some() {
+                    break;
+                }
+                storage = Some(parsed);
+                self.advance();
+            } else if let Some(parsed) = ownership_kind_from(kind) {
+                if ownership.is_some() {
+                    break;
+                }
+                ownership = Some(parsed);
+                self.advance();
+            } else if kind == TokenKind::Final {
+                if is_final {
+                    break;
+                }
+                is_final = true;
+                self.advance();
+            } else {
+                break;
+            }
+        }
         let ty = if self.eat(TokenKind::Var).is_some() {
             None
         } else {
@@ -888,6 +923,8 @@ impl<'a> Parser<'a> {
         };
         let _ = self.expect_kind(TokenKind::Semicolon, "';' after variable declaration");
         Some(Statement::LocalVar(LocalVarDecl {
+            storage,
+            ownership,
             is_final,
             ty,
             name,
@@ -896,14 +933,62 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    fn parse_borrow_decl(&mut self) -> Option<Statement> {
+        let start = self.advance();
+        let is_mutable = self.eat(TokenKind::Mut).is_some();
+        let ty = if self.eat(TokenKind::Var).is_some() {
+            None
+        } else {
+            Some(self.parse_type_ref()?)
+        };
+        let name = self.expect_identifier("borrow binding name")?;
+        let _ = self.expect_kind(TokenKind::Assign, "'=' in borrow declaration");
+        let initializer = self.parse_expression()?;
+        let _ = self.expect_kind(TokenKind::Semicolon, "';' after borrow declaration");
+        Some(Statement::Borrow(BorrowDecl {
+            is_mutable,
+            ty,
+            name,
+            initializer,
+            span: self.join(start.span(), self.last_span()),
+        }))
+    }
+
+    fn parse_unsafe_statement(&mut self) -> Option<Statement> {
+        let start = self.advance();
+        if !self.check(TokenKind::LBrace) {
+            let found = self.peek();
+            self.error(
+                found.span(),
+                format!(
+                    "expected '{{' after 'unsafe', found {}",
+                    found.kind().describe()
+                ),
+            );
+            return None;
+        }
+        let block = self.parse_block();
+        Some(Statement::Unsafe {
+            block,
+            span: self.join(start.span(), self.last_span()),
+        })
+    }
+
     fn is_local_var_start(&self) -> bool {
         let tokens = self.tokens;
         let mut index = self.pos;
 
-        if tokens
-            .get(index)
-            .is_some_and(|token| token.kind() == TokenKind::Final)
-        {
+        while tokens.get(index).is_some_and(|token| {
+            matches!(
+                token.kind(),
+                TokenKind::Final
+                    | TokenKind::Stack
+                    | TokenKind::Heap
+                    | TokenKind::Inline
+                    | TokenKind::Shared
+                    | TokenKind::Weak
+            )
+        }) {
             index += 1;
         }
 
@@ -1385,6 +1470,23 @@ fn is_type_decl_starter(kind: TokenKind) -> bool {
             | TokenKind::Final
             | TokenKind::Abstract
     )
+}
+
+fn ownership_kind_from(kind: TokenKind) -> Option<OwnershipKind> {
+    match kind {
+        TokenKind::Shared => Some(OwnershipKind::Shared),
+        TokenKind::Weak => Some(OwnershipKind::Weak),
+        _ => None,
+    }
+}
+
+fn storage_class_from(kind: TokenKind) -> Option<StorageClass> {
+    Some(match kind {
+        TokenKind::Stack => StorageClass::Stack,
+        TokenKind::Heap => StorageClass::Heap,
+        TokenKind::Inline => StorageClass::Inline,
+        _ => return None,
+    })
 }
 
 fn modifier_from(kind: TokenKind) -> Option<Modifier> {

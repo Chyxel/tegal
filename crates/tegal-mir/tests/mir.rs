@@ -3,7 +3,7 @@
 use tegal_diagnostics::Diagnostic;
 use tegal_mir::{
     MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirFunctionId, MirInstruction,
-    MirLocalId, MirTerminator, MirType, MirUnit, dump, lower,
+    MirLocalId, MirObjectStorage, MirReleaseKind, MirTerminator, MirType, MirUnit, dump, lower,
 };
 use tegal_parser::parse;
 use tegal_source::FileId;
@@ -981,4 +981,1017 @@ class Main {
     assert_eq!(local_type(main, dest), MirType::Boolean);
     assert_eq!(local_type(main, MirLocalId::new(0)), MirType::Reference);
     let _ = dump::unit(&unit);
+}
+
+fn new_object_storages(function: &MirFunction) -> Vec<MirObjectStorage> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            MirInstruction::NewObject { storage, .. } => Some(*storage),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn non_escaping_object_uses_stack_storage() {
+    const PROGRAM: &str = r#"class Counter {
+    int value;
+
+    Counter(int start) {
+        this.value = start;
+    }
+}
+
+class Main {
+    static int read(Counter counter) {
+        return counter.value;
+    }
+
+    public static void main(String[] args) {
+        Counter counter = new Counter(3);
+        counter.value = counter.value + 1;
+        System.out.println(read(counter));
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        new_object_storages(main),
+        vec![MirObjectStorage::Stack],
+        "counter never outlives Main.main"
+    );
+    assert!(
+        dump::unit(&unit).contains("new stack type#"),
+        "MIR dump must show stack storage"
+    );
+}
+
+#[test]
+fn returned_object_uses_heap_storage() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    static Box make() {
+        return new Box(7);
+    }
+
+    public static void main(String[] args) {
+        Box box = make();
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let make = function(&unit, "Main.make");
+    assert_eq!(new_object_storages(make), vec![MirObjectStorage::Heap]);
+}
+
+#[test]
+fn object_passed_to_escaping_parameter_uses_heap_storage() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    static Box keep(Box box) {
+        return box;
+    }
+
+    public static void main(String[] args) {
+        Box box = new Box(1);
+        Box kept = keep(box);
+        System.out.println(kept.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        new_object_storages(main),
+        vec![MirObjectStorage::Heap],
+        "keep returns its parameter, so the argument escapes"
+    );
+}
+
+#[test]
+fn object_allocated_in_loop_uses_heap_storage() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        int i = 0;
+        while (i < 3) {
+            Box box = new Box(i);
+            i = i + box.value + 1;
+        }
+        System.out.println(i);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        new_object_storages(main),
+        vec![MirObjectStorage::Heap],
+        "a loop block may execute the allocation more than once"
+    );
+}
+
+#[test]
+fn explicit_heap_local_uses_heap_storage() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    static Box make() {
+        heap Box box = new Box(1);
+        return box;
+    }
+
+    public static void main(String[] args) {
+        heap Box box = new Box(2);
+        System.out.println(box.value + make().value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    let make = function(&unit, "Main.make");
+    assert_eq!(
+        new_object_storages(main),
+        vec![MirObjectStorage::Heap],
+        "explicit heap storage must not be moved to the stack"
+    );
+    assert_eq!(new_object_storages(make), vec![MirObjectStorage::Heap]);
+    assert!(dump::unit(&unit).contains("new heap type#"));
+}
+
+#[test]
+fn explicit_stack_local_uses_stack_storage() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        stack Box box = new Box(1);
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(new_object_storages(main), vec![MirObjectStorage::Stack]);
+    assert!(dump::unit(&unit).contains("new stack type#"));
+}
+
+#[test]
+fn explicit_inline_local_uses_inline_storage() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        inline var box = new Box(1);
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(new_object_storages(main), vec![MirObjectStorage::Inline]);
+    assert!(dump::unit(&unit).contains("new inline type#"));
+}
+
+#[test]
+fn escaping_explicit_stack_local_is_rejected() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    static Box make() {
+        stack Box box = new Box(1);
+        return box;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Main.make().value);
+    }
+}
+"#;
+    let diagnostics = lower_source(PROGRAM).expect_err("escaping stack local must fail");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "TGL-E2030"),
+        "expected TGL-E2030 in {:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn escaping_explicit_inline_local_is_rejected() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    static Box make() {
+        inline Box box = new Box(1);
+        return box;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Main.make().value);
+    }
+}
+"#;
+    let diagnostics = lower_source(PROGRAM).expect_err("escaping inline local must fail");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "TGL-E2030"),
+        "expected TGL-E2030 in {:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn explicit_stack_local_in_loop_is_rejected() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        int i = 0;
+        while (i < 3) {
+            stack Box box = new Box(i);
+            i = i + box.value + 1;
+        }
+        System.out.println(i);
+    }
+}
+"#;
+    let diagnostics = lower_source(PROGRAM).expect_err("stack local in loop must fail");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "TGL-E2030"),
+        "expected TGL-E2030 in {:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+            .collect::<Vec<_>>()
+    );
+}
+
+fn free_objects(function: &MirFunction) -> Vec<MirLocalId> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            MirInstruction::FreeObject { object, .. } => Some(*object),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn non_escaping_explicit_heap_local_is_freed_before_return() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(1);
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(new_object_storages(main), vec![MirObjectStorage::Heap]);
+    assert_eq!(free_objects(main).len(), 1);
+    assert!(
+        dump::unit(&unit).contains("free local#"),
+        "MIR dump must show deterministic deallocation"
+    );
+    let return_blocks = main
+        .blocks
+        .iter()
+        .filter(|block| matches!(block.terminator, MirTerminator::Return { .. }))
+        .count();
+    assert_eq!(
+        free_objects(main).len(),
+        return_blocks,
+        "every return path must free the non-escaping heap object"
+    );
+}
+
+#[test]
+fn escaping_explicit_heap_local_is_not_freed() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    static Box make() {
+        heap Box box = new Box(1);
+        return box;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Main.make().value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let make = function(&unit, "Main.make");
+    assert_eq!(new_object_storages(make), vec![MirObjectStorage::Heap]);
+    assert!(
+        free_objects(make).is_empty(),
+        "returned heap objects must not be freed"
+    );
+}
+
+#[test]
+fn explicit_heap_local_stored_in_a_field_is_not_freed() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Holder {
+    Box box;
+
+    Holder(Box box) {
+        this.box = box;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(1);
+        Holder holder = new Holder(box);
+        System.out.println(holder.box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert!(
+        free_objects(main).is_empty(),
+        "objects stored into a field escape and must not be freed"
+    );
+}
+
+#[test]
+fn explicit_heap_local_in_nested_block_is_freed_at_scope_exit() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        int total = 0;
+        {
+            heap Box box = new Box(1);
+            total = box.value;
+        }
+        System.out.println(total);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    let block = &main.blocks[0];
+    let free_index = block
+        .instructions
+        .iter()
+        .position(|instruction| matches!(instruction, MirInstruction::FreeObject { .. }))
+        .expect("nested block heap local must be freed");
+    let print_index = block
+        .instructions
+        .iter()
+        .position(|instruction| matches!(instruction, MirInstruction::Print { .. }))
+        .expect("println must be lowered");
+    assert_eq!(free_objects(main).len(), 1);
+    assert!(
+        free_index < print_index,
+        "the release must happen at the nested block exit, not only before return"
+    );
+}
+
+#[test]
+fn explicit_heap_local_in_loop_is_freed_each_iteration() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        int i = 0;
+        while (i < 3) {
+            heap Box box = new Box(i);
+            i = i + box.value + 1;
+        }
+        System.out.println(i);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(new_object_storages(main), vec![MirObjectStorage::Heap]);
+    let frees = free_objects(main);
+    assert_eq!(
+        frees.len(),
+        1,
+        "loop-body heap local must be freed once per iteration"
+    );
+    assert!(
+        main.blocks.iter().any(|block| {
+            matches!(block.terminator, MirTerminator::Jump { .. })
+                && block
+                    .instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction, MirInstruction::FreeObject { .. }))
+        }),
+        "the release must be emitted at the loop body exit before jumping back"
+    );
+}
+
+#[test]
+fn explicit_heap_local_is_freed_before_break_and_continue() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        int i = 0;
+        while (i < 5) {
+            heap Box box = new Box(i);
+            if (i == 1) {
+                continue;
+            }
+            if (i == 3) {
+                break;
+            }
+            i = i + box.value + 1;
+        }
+        System.out.println(i);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        free_objects(main).len(),
+        3,
+        "normal iteration, continue, and break exits must each release the object"
+    );
+}
+
+#[test]
+fn explicit_heap_local_copied_to_outer_local_is_not_freed() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        Box outer;
+        {
+            heap Box box = new Box(1);
+            outer = box;
+        }
+        System.out.println(outer.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert!(
+        free_objects(main).is_empty(),
+        "a reference copied to an outer-scope local may outlive the scope exit"
+    );
+}
+
+fn drop_objects(function: &MirFunction) -> Vec<(MirLocalId, MirFunctionId)> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            MirInstruction::DropObject {
+                object,
+                destructor: MirCallee::Function(destructor),
+                ..
+            } => Some((*object, *destructor)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn function_id(unit: &MirUnit, name: &str) -> MirFunctionId {
+    unit.functions
+        .iter()
+        .find(|function| function.name == name)
+        .unwrap_or_else(|| panic!("missing function '{name}'"))
+        .id
+}
+
+#[test]
+fn destructor_runs_at_scope_exit_for_non_escaping_allocations() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        System.out.println(this.value);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box heapBox = new Box(1);
+        stack Box stackBox = new Box(2);
+        Box automatic = new Box(3);
+        System.out.println(heapBox.value + stackBox.value + automatic.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    let drops = drop_objects(main);
+    assert_eq!(
+        drops.len(),
+        3,
+        "every non-escaping allocation with a destructor must be destroyed at scope exit"
+    );
+    assert_eq!(
+        free_objects(main).len(),
+        1,
+        "only the explicit heap allocation is freed"
+    );
+    let box_drop = function_id(&unit, "Box.drop");
+    assert!(drops.iter().all(|(_, destructor)| *destructor == box_drop));
+    assert!(
+        dump::unit(&unit).contains("drop local#"),
+        "MIR dump must show destructor invocation"
+    );
+    // Destruction runs in reverse declaration order and, for the explicit
+    // heap local, before the release.
+    let instructions: Vec<_> = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect();
+    let drop_positions: Vec<usize> = instructions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, instruction)| {
+            matches!(instruction, MirInstruction::DropObject { .. }).then_some(index)
+        })
+        .collect();
+    let free_position = instructions
+        .iter()
+        .position(|instruction| matches!(instruction, MirInstruction::FreeObject { .. }))
+        .expect("free marker");
+    assert!(
+        drop_positions[0] < drop_positions[1] && drop_positions[1] < drop_positions[2],
+        "destructors must run in reverse declaration order"
+    );
+    assert!(
+        free_position > drop_positions[2],
+        "the explicit heap allocation must be destroyed before it is freed"
+    );
+}
+
+#[test]
+fn destructor_chain_runs_most_derived_first() {
+    const PROGRAM_OK: &str = r#"class Base {
+    void drop() {
+        System.out.println(1);
+    }
+}
+
+class Derived extends Base {
+    void drop() {
+        System.out.println(2);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        inline Derived derived = new Derived();
+        System.out.println(0);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM_OK);
+    let main = function(&unit, "Main.main");
+    let drops = drop_objects(main);
+    assert_eq!(
+        drops.len(),
+        2,
+        "both the derived and the base destructor must run"
+    );
+    assert_eq!(drops[0].1, function_id(&unit, "Derived.drop"));
+    assert_eq!(drops[1].1, function_id(&unit, "Base.drop"));
+}
+
+#[test]
+fn escaping_allocation_does_not_run_destructor() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        System.out.println(this.value);
+    }
+}
+
+class Main {
+    static Box make() {
+        heap Box box = new Box(1);
+        return box;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Main.make().value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let make = function(&unit, "Main.make");
+    assert!(
+        drop_objects(make).is_empty(),
+        "an allocation that escapes the function must not be destroyed"
+    );
+}
+
+#[test]
+fn destructor_runs_on_every_early_return_path() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        System.out.println(this.value);
+    }
+}
+
+class Main {
+    static int check(int arg) {
+        heap Box box = new Box(arg);
+        if (arg > 0) {
+            return 1;
+        }
+        return 2;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(Main.check(-1));
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let check = function(&unit, "Main.check");
+    assert_eq!(
+        drop_objects(check).len(),
+        2,
+        "each return path must destroy the non-escaping allocation once"
+    );
+}
+
+fn instruction_count(function: &MirFunction, predicate: impl Fn(&MirInstruction) -> bool) -> usize {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter(|instruction| predicate(instruction))
+        .count()
+}
+
+#[test]
+fn shared_locals_allocate_retain_and_release_at_scope_exit() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        shared Box first = new Box(1);
+        shared Box second = first;
+        System.out.println(first.value + second.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::NewSharedObject { .. }
+        )),
+        1
+    );
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::RetainShared { .. }
+        )),
+        1,
+        "aliasing a shared binding retains one additional strong reference"
+    );
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::ReleaseObject {
+                kind: MirReleaseKind::Shared,
+                ..
+            }
+        )),
+        2,
+        "both shared bindings are released at scope exit"
+    );
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::ReleaseObject {
+                kind: MirReleaseKind::Weak,
+                ..
+            }
+        )),
+        0
+    );
+    let dump = dump::unit(&unit);
+    assert!(dump.contains("newshared"), "dump: {dump}");
+    assert!(dump.contains("retain"), "dump: {dump}");
+    assert!(dump.contains("release shared"), "dump: {dump}");
+}
+
+#[test]
+fn weak_bindings_downgrade_upgrade_and_release() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        shared Box first = new Box(1);
+        weak Box observer = first;
+        if (observer.upgrade() != null) {
+            System.out.println(1);
+        }
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::WeakDowngrade { .. }
+        )),
+        1
+    );
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::WeakUpgrade { .. }
+        )),
+        1
+    );
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::ReleaseObject {
+                kind: MirReleaseKind::Weak,
+                ..
+            }
+        )),
+        1,
+        "the weak binding is released at scope exit"
+    );
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::ReleaseObject {
+                kind: MirReleaseKind::Shared,
+                ..
+            }
+        )),
+        2,
+        "the upgraded temporary and the shared binding are both released"
+    );
+    let dump = dump::unit(&unit);
+    assert!(dump.contains("weak local#"), "dump: {dump}");
+    assert!(dump.contains("upgrade local#"), "dump: {dump}");
+    assert!(dump.contains("release weak"), "dump: {dump}");
+}
+
+#[test]
+fn shared_assignment_releases_previous_reference() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        shared Box first = new Box(1);
+        shared Box second = first;
+        first = new Box(2);
+        System.out.println(first.value + second.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        instruction_count(main, |instruction| matches!(
+            instruction,
+            MirInstruction::NewSharedObject { .. }
+        )),
+        2
+    );
+    let instructions: Vec<_> = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect();
+    let last_allocation = instructions
+        .iter()
+        .rposition(|instruction| matches!(instruction, MirInstruction::NewSharedObject { .. }))
+        .expect("shared allocation");
+    let first_release = instructions
+        .iter()
+        .position(|instruction| {
+            matches!(
+                instruction,
+                MirInstruction::ReleaseObject {
+                    kind: MirReleaseKind::Shared,
+                    ..
+                }
+            )
+        })
+        .expect("shared release");
+    assert_eq!(
+        instructions
+            .iter()
+            .filter(|instruction| matches!(
+                instruction,
+                MirInstruction::ReleaseObject {
+                    kind: MirReleaseKind::Shared,
+                    ..
+                }
+            ))
+            .count(),
+        3,
+        "the old reference plus both bindings at scope exit"
+    );
+    assert!(
+        first_release > last_allocation,
+        "the previous reference is released after evaluating the new allocation"
+    );
+}
+
+#[test]
+fn shared_allocation_with_escaping_constructor_is_rejected() {
+    const PROGRAM: &str = r#"class Holder {
+    Node node;
+
+    Holder() {
+    }
+}
+
+class Node {
+    Node(Holder holder) {
+        holder.node = this;
+    }
+}
+
+class Main {
+    static void make() {
+        Holder holder = new Holder();
+        shared Node node = new Node(holder);
+    }
+
+    public static void main(String[] args) {
+        System.out.println(0);
+    }
+}
+"#;
+    let errors = lower_errors(PROGRAM);
+    assert!(
+        errors
+            .iter()
+            .any(|(code, message)| code == "TGL-E2032" && message.contains("shared")),
+        "expected a shared constructor escape diagnostic in {errors:?}"
+    );
 }

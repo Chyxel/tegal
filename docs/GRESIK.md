@@ -8,9 +8,11 @@
 
 # Gresik — Build System and Package Manager
 
-**Status:** planned design (Phase 6). Gresik is not implemented yet; no Gresik
-executable, configuration parser, or lockfile tool exists in this repository. All commands
-and schemas below are proposed interfaces and must not be described as available.
+**Status:** planned design (Phase 9; deferred to the end of the roadmap from the original
+Phase 6 slot). Gresik is not implemented yet; no Gresik executable, configuration parser,
+or lockfile tool exists in this repository. All commands and schemas below are proposed
+interfaces and must not be described as available. Gresik will be implemented in Tegal
+itself after self-hosting instead of as an early Rust tool (ADR 0014).
 
 ## 1. Role
 
@@ -133,7 +135,7 @@ clear diagnostics.
 ## 8. Proposed ecosystem packages (not implemented)
 
 The coverage-first ecosystem primitives in `docs/LANGUAGE_SPEC.md` §15 and
-`docs/ROADMAP.md` Phase 8 (layout/allocators, packet/networking, window/graphics,
+`docs/ROADMAP.md` Phase 7 (layout/allocators, packet/networking, window/graphics,
 numeric/formal-proof math, and general ecosystem basics) are **proposed / planned** and not
 implemented. If they are delivered through Gresik, they should be versioned packages or
 bundled standard-library modules with the dependency scopes above, checksums and transitive

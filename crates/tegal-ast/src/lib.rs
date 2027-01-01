@@ -90,6 +90,56 @@ impl Modifier {
     }
 }
 
+/// An explicit storage class for a local variable initialized by `new`.
+///
+/// See `docs/LANGUAGE_SPEC.md` §9 and
+/// `docs/adr/0015-explicit-storage-modifiers.md`.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum StorageClass {
+    /// `stack`: frame-bound storage; the reference cannot escape the frame.
+    Stack,
+    /// `heap`: dynamic storage; escape analysis must not move it to a frame slot.
+    Heap,
+    /// `inline`: storage embedded in the declaring frame with no separate
+    /// heap object allocation; the reference cannot escape the frame.
+    Inline,
+}
+
+impl StorageClass {
+    /// Returns the source keyword for this storage class.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Stack => "stack",
+            Self::Heap => "heap",
+            Self::Inline => "inline",
+        }
+    }
+}
+
+/// Explicit shared or weak ownership for a local reference binding.
+///
+/// See `docs/LANGUAGE_SPEC.md` §11 and
+/// `docs/adr/0021-explicit-shared-weak-ownership.md`.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum OwnershipKind {
+    /// `shared`: a strong reference to a reference-counted object.
+    Shared,
+    /// `weak`: a non-owning reference that does not keep the object alive.
+    Weak,
+}
+
+impl OwnershipKind {
+    /// Returns the source keyword for this ownership kind.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Weak => "weak",
+        }
+    }
+}
+
 /// An annotation such as `@Override` or `@NoHeap`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Annotation {
@@ -365,6 +415,9 @@ pub enum Statement {
     Block(Block),
     /// A local variable declaration.
     LocalVar(LocalVarDecl),
+    /// A `borrow` declaration introducing a shared or exclusive view of a
+    /// local class-typed binding.
+    Borrow(BorrowDecl),
     /// An expression statement ending with a semicolon.
     Expression {
         /// The statement expression.
@@ -399,6 +452,13 @@ pub enum Statement {
         /// The span of the entire statement.
         span: SourceSpan,
     },
+    /// An `unsafe { ... }` block marking a caller-proven boundary.
+    Unsafe {
+        /// The statements inside the unsafe block.
+        block: Block,
+        /// The span from `unsafe` through `}`.
+        span: SourceSpan,
+    },
     /// A `break` statement.
     Break {
         /// The span including the semicolon.
@@ -423,10 +483,12 @@ impl Statement {
         match self {
             Self::Block(block) => block.span,
             Self::LocalVar(local) => local.span,
+            Self::Borrow(borrow) => borrow.span,
             Self::Expression { span, .. }
             | Self::Return { span, .. }
             | Self::If { span, .. }
             | Self::While { span, .. }
+            | Self::Unsafe { span, .. }
             | Self::Break { span }
             | Self::Continue { span }
             | Self::Empty { span } => *span,
@@ -437,6 +499,10 @@ impl Statement {
 /// A local variable declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalVarDecl {
+    /// The optional explicit storage class (`stack`, `heap`, or `inline`).
+    pub storage: Option<StorageClass>,
+    /// The optional explicit shared or weak ownership modifier.
+    pub ownership: Option<OwnershipKind>,
     /// Whether the declaration had the `final` modifier.
     pub is_final: bool,
     /// The explicit type, or `None` when declared with `var`.
@@ -445,6 +511,26 @@ pub struct LocalVarDecl {
     pub name: Ident,
     /// The optional initializer expression.
     pub initializer: Option<Expression>,
+    /// The span including the semicolon.
+    pub span: SourceSpan,
+}
+
+/// A `borrow` declaration.
+///
+/// The initializer must name a local class-typed binding. A shared borrow is
+/// written `borrow Type view = owner;` and an exclusive mutable borrow is
+/// written `borrow mut Type edit = owner;`; the type may be `var` to infer it
+/// from the borrowed binding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BorrowDecl {
+    /// Whether the declaration had the `mut` keyword.
+    pub is_mutable: bool,
+    /// The explicit borrowed type, or `None` when declared with `var`.
+    pub ty: Option<TypeRef>,
+    /// The declared borrow binding name.
+    pub name: Ident,
+    /// The borrowed local expression.
+    pub initializer: Expression,
     /// The span including the semicolon.
     pub span: SourceSpan,
 }

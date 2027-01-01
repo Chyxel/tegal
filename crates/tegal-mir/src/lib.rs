@@ -18,7 +18,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use tegal_ast::{
-    AssignmentOperator, BinaryOperator, Literal, PrimitiveType, TypeDeclKind, UnaryOperator,
+    AssignmentOperator, BinaryOperator, Literal, OwnershipKind, PrimitiveType, StorageClass,
+    TypeDeclKind, UnaryOperator,
 };
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use tegal_hir::{
@@ -29,6 +30,8 @@ use tegal_hir::{
 use tegal_source::SourceSpan;
 
 pub mod dump;
+
+mod escape;
 
 /// Identifies a function within one [`MirUnit`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -314,6 +317,51 @@ impl MirBinaryOp {
     }
 }
 
+/// The storage class chosen for an object allocation.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MirObjectStorage {
+    /// Dynamically allocated storage from the runtime `tegal_alloc` helper.
+    Heap,
+    /// Frame-local storage inside the allocating function's stack frame.
+    Stack,
+    /// Frame-embedded storage with no separate heap allocation; treated as a
+    /// frame slot by backends and required by explicit `inline` storage.
+    Inline,
+}
+
+impl MirObjectStorage {
+    /// Returns a stable mnemonic for dumps and diagnostics.
+    #[must_use]
+    pub const fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Heap => "heap",
+            Self::Stack => "stack",
+            Self::Inline => "inline",
+        }
+    }
+}
+
+/// The reference kind released by [`MirInstruction::ReleaseObject`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MirReleaseKind {
+    /// A strong `shared` reference; the object is destroyed at zero strong references.
+    Shared,
+    /// A `weak` reference; the control block is freed when no strong or weak
+    /// references remain.
+    Weak,
+}
+
+impl MirReleaseKind {
+    /// Returns a stable mnemonic for dumps and diagnostics.
+    #[must_use]
+    pub const fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Weak => "weak",
+        }
+    }
+}
+
 /// The callee of a MIR call instruction.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum MirCallee {
@@ -398,9 +446,13 @@ pub enum MirInstruction {
         /// The originating source span.
         span: SourceSpan,
     },
-    /// Allocates a new object with the runtime `tegal_alloc` helper, stores
-    /// the runtime type id in the object header, and writes the reference to
-    /// `dest`.
+    /// Allocates a new zero-initialized object, stores the runtime type id in
+    /// the object header, and writes the reference to `dest`.
+    ///
+    /// Heap allocations call the runtime `tegal_alloc` helper; stack and
+    /// inline allocations reserve a frame slot sized for the object and never
+    /// call the heap allocator. Escape analysis in `tegal-mir` selects stack
+    /// storage only when the reference provably cannot outlive the frame.
     NewObject {
         /// The destination local of type [`MirType::Reference`].
         dest: MirLocalId,
@@ -408,6 +460,13 @@ pub enum MirInstruction {
         type_id: u64,
         /// The object size in bytes, including the header.
         size: u64,
+        /// Whether the object lives in the heap, the current frame, or is
+        /// embedded in the current frame (`inline`).
+        storage: MirObjectStorage,
+        /// Whether the storage class was requested explicitly in source.
+        /// Pinned allocations are not moved by escape analysis, and explicit
+        /// `stack`/`inline` allocations that escape are rejected (`TGL-E2030`).
+        pinned: bool,
         /// The originating source span.
         span: SourceSpan,
     },
@@ -459,6 +518,87 @@ pub enum MirInstruction {
         /// The originating source span.
         span: SourceSpan,
     },
+    /// Invokes a class destructor (`drop()`) for an owned object when its
+    /// lexical scope exits (ADR 0020).
+    ///
+    /// Lowering emits this marker for explicit `heap` allocations with a
+    /// destructor (before `FreeObject`) and for frame-local `stack`/`inline`
+    /// and automatic allocations with a destructor. Escape analysis keeps the
+    /// marker only when the allocation cannot escape the function and every
+    /// alias stays inside the declaring lexical scope.
+    DropObject {
+        /// The local holding the reference to destroy.
+        object: MirLocalId,
+        /// The destructor method invoked with `object` as its receiver.
+        destructor: MirCallee,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Deterministically releases a heap object through the runtime
+    /// `tegal_free` helper.
+    ///
+    /// Lowering emits this instruction at every lexical scope exit (including
+    /// `return`, `break`, and `continue` paths) for an explicit `heap` local
+    /// allocation. Escape analysis removes markers for allocations that escape
+    /// the function, escape their declaring lexical scope, or are not pinned
+    /// explicit `heap` allocations, so only provably confined objects are
+    /// released. Automatic heap placements are never released in this slice.
+    FreeObject {
+        /// The local holding the reference to release.
+        object: MirLocalId,
+        /// The originating allocation span.
+        span: SourceSpan,
+    },
+    /// Allocates a reference-counted `shared` object with strong count one
+    /// through the runtime `tegal_shared_new` helper (ADR 0021).
+    NewSharedObject {
+        /// The destination local receiving the object payload reference.
+        dest: MirLocalId,
+        /// The runtime type id stored at byte offset 0 of the payload.
+        type_id: u64,
+        /// The payload size in bytes, including the type-id header.
+        size: u64,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Retains a strong reference to a shared object into `dest`.
+    RetainShared {
+        /// The destination local holding the retained reference.
+        dest: MirLocalId,
+        /// The source local holding the existing shared reference.
+        source: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Releases a `shared` strong reference or a `weak` reference when a
+    /// binding's lexical scope exits or a shared binding is reassigned.
+    ReleaseObject {
+        /// The local holding the reference to release.
+        object: MirLocalId,
+        /// Whether a strong or weak reference is released.
+        kind: MirReleaseKind,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Creates a weak reference handle for a shared object payload.
+    WeakDowngrade {
+        /// The destination local holding the weak handle.
+        dest: MirLocalId,
+        /// The source local holding the shared payload reference.
+        source: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Upgrades a weak handle into a retained strong reference, or null when
+    /// the object is no longer strongly referenced.
+    WeakUpgrade {
+        /// The destination local receiving the payload reference or null.
+        dest: MirLocalId,
+        /// The local holding the weak handle.
+        weak: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
 }
 
 impl MirInstruction {
@@ -478,7 +618,14 @@ impl MirInstruction {
             | Self::StoreField { span, .. }
             | Self::LoadGlobal { span, .. }
             | Self::StoreGlobal { span, .. }
-            | Self::CheckNonNull { span, .. } => *span,
+            | Self::CheckNonNull { span, .. }
+            | Self::DropObject { span, .. }
+            | Self::FreeObject { span, .. }
+            | Self::NewSharedObject { span, .. }
+            | Self::RetainShared { span, .. }
+            | Self::ReleaseObject { span, .. }
+            | Self::WeakDowngrade { span, .. }
+            | Self::WeakUpgrade { span, .. } => *span,
         }
     }
 }
@@ -552,6 +699,10 @@ pub struct MirLocal {
     pub name: Option<String>,
     /// The local type.
     pub ty: MirType,
+    /// The lexical scope index of the local; scope `0` is the function scope.
+    /// Escaping analysis uses this to prove that a reference cannot outlive
+    /// its declaring scope before releasing it deterministically.
+    pub scope: u32,
 }
 
 /// A lowered MIR function.
@@ -569,6 +720,10 @@ pub struct MirFunction {
     pub parameters: Vec<MirLocalId>,
     /// All locals, parameters, and temporaries in declaration order.
     pub locals: Vec<MirLocal>,
+    /// Parent scope index for each lexical scope; scope `0` is the function
+    /// scope and is its own parent. A scope's parent is always allocated first
+    /// by lowering.
+    pub scope_parents: Vec<u32>,
     /// The return type.
     pub return_type: MirType,
     /// Basic blocks; block zero is the entry block.
@@ -588,6 +743,29 @@ impl MirFunction {
     #[must_use]
     pub fn block(&self, id: MirBlockId) -> Option<&MirBlock> {
         self.blocks.get(id.raw() as usize)
+    }
+
+    /// Returns whether lexical scope `inner` is `outer` or nested inside it.
+    #[must_use]
+    pub fn scope_within(&self, inner: u32, outer: u32) -> bool {
+        let mut current = inner;
+        let limit = self.scope_parents.len().saturating_add(1);
+        for _ in 0..limit {
+            if current == outer {
+                return true;
+            }
+            if current == 0 {
+                return false;
+            }
+            let Some(&parent) = self.scope_parents.get(current as usize) else {
+                return false;
+            };
+            if parent == current {
+                return false;
+            }
+            current = parent;
+        }
+        false
     }
 }
 
@@ -713,13 +891,18 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        if self.diagnostics.is_empty() {
-            Ok(MirUnit {
-                globals: self.globals,
-                functions,
-            })
+        if !self.diagnostics.is_empty() {
+            return Err(self.diagnostics);
+        }
+        let mut unit = MirUnit {
+            globals: self.globals,
+            functions,
+        };
+        let diagnostics = escape::assign_object_storage(&mut unit);
+        if diagnostics.is_empty() {
+            Ok(unit)
         } else {
-            Err(self.diagnostics)
+            Err(diagnostics)
         }
     }
 
@@ -881,7 +1064,8 @@ impl<'a> Lowerer<'a> {
             return_type,
         )?;
         lower.lower_body(function)?;
-        let (parameters, locals, blocks) = lower.finish(&function.name, function.span)?;
+        let (parameters, locals, blocks, scope_parents) =
+            lower.finish(&function.name, function.span)?;
         Ok(MirFunction {
             id,
             symbol: format!("tegal_fn_{}", id.raw()),
@@ -889,6 +1073,7 @@ impl<'a> Lowerer<'a> {
             exported: false,
             parameters,
             locals,
+            scope_parents,
             return_type,
             blocks,
             span: function.span,
@@ -915,7 +1100,7 @@ impl<'a> Lowerer<'a> {
             span: declaration.span,
         });
         let name = format!("{}.<default constructor>", declaration.name);
-        let (parameters, locals, blocks) = lower.finish(&name, declaration.span)?;
+        let (parameters, locals, blocks, scope_parents) = lower.finish(&name, declaration.span)?;
         Ok(MirFunction {
             id,
             symbol: format!("tegal_fn_{}", id.raw()),
@@ -923,6 +1108,7 @@ impl<'a> Lowerer<'a> {
             exported: false,
             parameters,
             locals,
+            scope_parents,
             return_type: MirType::Void,
             blocks,
             span: declaration.span,
@@ -971,6 +1157,7 @@ impl<'a> Lowerer<'a> {
             id: this_local,
             name: Some("this".to_owned()),
             ty: MirType::Reference,
+            scope: 0,
         });
         let mut parameters = vec![this_local];
         for parameter in &method.parameters {
@@ -989,6 +1176,7 @@ impl<'a> Lowerer<'a> {
                 id: local,
                 name: Some(parameter.name.clone()),
                 ty,
+                scope: 0,
             });
             parameters.push(local);
         }
@@ -1026,6 +1214,7 @@ impl<'a> Lowerer<'a> {
             id: tid,
             name: None,
             ty: MirType::U64,
+            scope: 0,
         });
         let mut blocks = Vec::new();
         if cases.is_empty() {
@@ -1053,12 +1242,14 @@ impl<'a> Lowerer<'a> {
                     id: type_local,
                     name: None,
                     ty: MirType::U64,
+                    scope: 0,
                 });
                 let condition_local = MirLocalId::new(locals.len() as u32);
                 locals.push(MirLocal {
                     id: condition_local,
                     name: None,
                     ty: MirType::Boolean,
+                    scope: 0,
                 });
                 let mut instructions = Vec::new();
                 if index == 0 {
@@ -1104,6 +1295,7 @@ impl<'a> Lowerer<'a> {
                         id: result,
                         name: None,
                         ty: return_type,
+                        scope: 0,
                     });
                     Some(result)
                 };
@@ -1137,6 +1329,7 @@ impl<'a> Lowerer<'a> {
             exported: false,
             parameters,
             locals,
+            scope_parents: vec![0],
             return_type,
             blocks,
             span,
@@ -1229,6 +1422,7 @@ impl<'a> Lowerer<'a> {
                 id: argument_local,
                 name: Some("args".to_owned()),
                 ty: MirType::Reference,
+                scope: 0,
             });
             instructions.push(MirInstruction::Const {
                 dest: argument_local,
@@ -1242,6 +1436,7 @@ impl<'a> Lowerer<'a> {
             id: zero_local,
             name: None,
             ty: MirType::Int,
+            scope: 0,
         });
         instructions.push(MirInstruction::Const {
             dest: zero_local,
@@ -1261,6 +1456,7 @@ impl<'a> Lowerer<'a> {
             exported: true,
             parameters: Vec::new(),
             locals,
+            scope_parents: vec![0],
             return_type: MirType::Int,
             blocks: vec![MirBlock {
                 id: MirBlockId::new(0),
@@ -1593,6 +1789,7 @@ fn collect_statement_requests(
 ) {
     match statement {
         HirStatement::Block(block) => collect_block_requests(unit, block, requests),
+        HirStatement::Unsafe { block, .. } => collect_block_requests(unit, block, requests),
         HirStatement::Local { initializer, .. } => {
             if let Some(initializer) = initializer {
                 collect_expr_requests(unit, initializer, requests);
@@ -1688,6 +1885,7 @@ fn collect_expr_requests(
             collect_expr_requests(unit, value, requests);
         }
         HirExprKind::Move(inner) => collect_expr_requests(unit, inner, requests),
+        HirExprKind::WeakUpgrade { weak } => collect_expr_requests(unit, weak, requests),
     }
 }
 
@@ -1821,7 +2019,7 @@ fn common_numeric_type(left: MirType, right: MirType) -> Option<MirType> {
     None
 }
 
-type LoweredBody = (Vec<MirLocalId>, Vec<MirLocal>, Vec<MirBlock>);
+type LoweredBody = (Vec<MirLocalId>, Vec<MirLocal>, Vec<MirBlock>, Vec<u32>);
 
 struct LowerError {
     code: &'static str,
@@ -1855,12 +2053,30 @@ fn make_diagnostic(code: &str, message: String, span: Option<SourceSpan>) -> Opt
 struct LoopTargets {
     break_block: MirBlockId,
     continue_block: MirBlockId,
+    /// Number of active lexical scopes when the loop body started; `break`
+    /// and `continue` release drop scopes nested deeper than this.
+    scope_depth: usize,
 }
 
 struct BlockBuilder {
     id: MirBlockId,
     instructions: Vec<MirInstruction>,
     terminator: Option<MirTerminator>,
+}
+
+/// A pending deterministic destruction queued for a lexical scope exit.
+#[derive(Clone)]
+struct PendingDrop {
+    /// The reference local produced by the allocation.
+    object: MirLocalId,
+    /// The allocation source span.
+    span: SourceSpan,
+    /// Destructor methods to invoke in order (most derived class first).
+    destructors: Vec<MirFunctionId>,
+    /// Whether the allocation is also released through `tegal_free`.
+    free: bool,
+    /// Explicit shared or weak reference release emitted at scope exit.
+    release: Option<MirReleaseKind>,
 }
 
 struct FnLower<'a> {
@@ -1875,6 +2091,18 @@ struct FnLower<'a> {
     blocks: Vec<BlockBuilder>,
     current: Option<MirBlockId>,
     loop_stack: Vec<LoopTargets>,
+    /// Parent scope index for each allocated lexical scope.
+    scope_parents: Vec<u32>,
+    /// Pending owned allocations per lexical scope, in declaration order;
+    /// scope `0` is the function scope.
+    scope_drops: Vec<Vec<PendingDrop>>,
+    /// Stack of currently active lexical scope indices (innermost last).
+    active_scopes: Vec<u32>,
+    /// Explicit ownership kind for lowered `shared`/`weak` bindings.
+    owned_locals: HashMap<MirLocalId, OwnershipKind>,
+    /// Temporaries holding a retained strong reference produced by
+    /// `weak.upgrade()`; they are released after the enclosing statement.
+    temp_releases: Vec<(MirLocalId, SourceSpan)>,
 }
 
 impl<'a> FnLower<'a> {
@@ -1898,6 +2126,11 @@ impl<'a> FnLower<'a> {
             blocks: Vec::new(),
             current: Some(MirBlockId::new(0)),
             loop_stack: Vec::new(),
+            scope_parents: vec![0],
+            scope_drops: vec![Vec::new()],
+            active_scopes: vec![0],
+            owned_locals: HashMap::new(),
+            temp_releases: Vec::new(),
         };
         lower.push_block();
         if is_instance {
@@ -1942,8 +2175,158 @@ impl<'a> FnLower<'a> {
 
     fn declare_local(&mut self, name: Option<String>, ty: MirType) -> MirLocalId {
         let id = MirLocalId::new(self.locals.len() as u32);
-        self.locals.push(MirLocal { id, name, ty });
+        let scope = self.current_scope();
+        self.locals.push(MirLocal {
+            id,
+            name,
+            ty,
+            scope,
+        });
         id
+    }
+
+    fn current_scope(&self) -> u32 {
+        self.active_scopes.last().copied().unwrap_or(0)
+    }
+
+    /// Enters a new lexical scope nested in the current one.
+    fn push_scope(&mut self) {
+        let parent = self.current_scope();
+        let id = self.scope_parents.len() as u32;
+        self.scope_parents.push(parent);
+        self.scope_drops.push(Vec::new());
+        self.active_scopes.push(id);
+    }
+
+    /// Leaves the innermost lexical scope, emitting `FreeObject` markers for
+    /// its pending explicit `heap` allocations when the current block is still
+    /// open. A terminated block (a `return`, `break`, or `continue` path) has
+    /// already emitted its own markers while unwinding.
+    fn exit_scope(&mut self) {
+        let Some(id) = self.active_scopes.pop() else {
+            return;
+        };
+        self.emit_pending_drops(id);
+        if let Some(drops) = self.scope_drops.get_mut(id as usize) {
+            drops.clear();
+        }
+    }
+
+    /// Queues an owned allocation for deterministic destruction when its
+    /// declaring lexical scope exits.
+    fn record_drop(
+        &mut self,
+        object: MirLocalId,
+        span: SourceSpan,
+        destructors: Vec<MirFunctionId>,
+        free: bool,
+    ) {
+        if destructors.is_empty() && !free {
+            return;
+        }
+        let scope = self.current_scope() as usize;
+        if let Some(drops) = self.scope_drops.get_mut(scope) {
+            drops.push(PendingDrop {
+                object,
+                span,
+                destructors,
+                free,
+                release: None,
+            });
+        }
+    }
+
+    /// Queues an explicit shared or weak release for a binding when its
+    /// declaring lexical scope exits (ADR 0021).
+    fn record_release(&mut self, object: MirLocalId, span: SourceSpan, kind: MirReleaseKind) {
+        let scope = self.current_scope() as usize;
+        if let Some(drops) = self.scope_drops.get_mut(scope) {
+            drops.push(PendingDrop {
+                object,
+                span,
+                destructors: Vec::new(),
+                free: false,
+                release: Some(kind),
+            });
+        }
+    }
+
+    /// Releases temporary strong references produced by `weak.upgrade()` in
+    /// the current block (ADR 0021).
+    fn emit_temp_releases(&mut self) {
+        let pending = std::mem::take(&mut self.temp_releases);
+        for (object, span) in pending {
+            self.emit(MirInstruction::ReleaseObject {
+                object,
+                kind: MirReleaseKind::Shared,
+                span,
+            });
+        }
+    }
+
+    /// Emits `DropObject` and `FreeObject` markers for `scope` in reverse
+    /// declaration order without consuming the pending entries, so sibling
+    /// control-flow paths still release the same allocations independently.
+    fn emit_pending_drops(&mut self, scope: u32) {
+        if self.current.is_none() {
+            return;
+        }
+        let pending: Vec<PendingDrop> = self
+            .scope_drops
+            .get(scope as usize)
+            .cloned()
+            .unwrap_or_default();
+        for drop in pending.into_iter().rev() {
+            for destructor in &drop.destructors {
+                self.emit(MirInstruction::DropObject {
+                    object: drop.object,
+                    destructor: MirCallee::Function(*destructor),
+                    span: drop.span,
+                });
+            }
+            if drop.free {
+                self.emit(MirInstruction::FreeObject {
+                    object: drop.object,
+                    span: drop.span,
+                });
+            }
+            if let Some(kind) = drop.release {
+                self.emit(MirInstruction::ReleaseObject {
+                    object: drop.object,
+                    kind,
+                    span: drop.span,
+                });
+            }
+        }
+    }
+
+    /// Releases every active scope, innermost first, before a `return` or an
+    /// implicit end-of-function return.
+    fn emit_all_pending_drops(&mut self) {
+        if self.current.is_none() {
+            return;
+        }
+        let active = self.active_scopes.clone();
+        for scope in active.into_iter().rev() {
+            self.emit_pending_drops(scope);
+        }
+    }
+
+    /// Releases scopes entered inside the innermost loop body before a `break`
+    /// or `continue` jump, leaving outer scopes alive.
+    fn emit_loop_exit_drops(&mut self, scope_depth: usize) {
+        if self.current.is_none() {
+            return;
+        }
+        let active: Vec<u32> = self
+            .active_scopes
+            .iter()
+            .skip(scope_depth)
+            .copied()
+            .collect();
+        for scope in active.into_iter().rev() {
+            self.emit_pending_drops(scope);
+        }
     }
 
     fn emit(&mut self, instruction: MirInstruction) {
@@ -1997,6 +2380,7 @@ impl<'a> FnLower<'a> {
             }
             self.lower_statement(statement)?;
         }
+        self.emit_all_pending_drops();
         if let Some(current) = self.current.take() {
             let span = body.span;
             let terminator = if self.return_type == MirType::Void {
@@ -2028,7 +2412,12 @@ impl<'a> FnLower<'a> {
                 terminator,
             });
         }
-        Ok((self.parameter_locals, self.locals, blocks))
+        Ok((
+            self.parameter_locals,
+            self.locals,
+            blocks,
+            self.scope_parents,
+        ))
     }
 
     fn emit_implicit_super_call(
@@ -2334,6 +2723,8 @@ impl<'a> FnLower<'a> {
         expression: &HirExpr,
         type_def: TypeDefId,
         arguments: &[HirExpr],
+        requested_storage: Option<MirObjectStorage>,
+        shared: bool,
     ) -> Result<Option<MirLocalId>, LowerError> {
         let unit = self.unit;
         let Some(declaration) = unit.type_decl(type_def) else {
@@ -2408,12 +2799,23 @@ impl<'a> FnLower<'a> {
             lowered_arguments.push(converted);
         }
         let dest = self.declare_local(None, MirType::Reference);
-        self.emit(MirInstruction::NewObject {
-            dest,
-            type_id: u64::from(type_def.raw()),
-            size,
-            span: expression.span,
-        });
+        if shared {
+            self.emit(MirInstruction::NewSharedObject {
+                dest,
+                type_id: u64::from(type_def.raw()),
+                size,
+                span: expression.span,
+            });
+        } else {
+            self.emit(MirInstruction::NewObject {
+                dest,
+                type_id: u64::from(type_def.raw()),
+                size,
+                storage: requested_storage.unwrap_or(MirObjectStorage::Heap),
+                pinned: requested_storage.is_some(),
+                span: expression.span,
+            });
+        }
         let mut call_arguments = Vec::with_capacity(lowered_arguments.len() + 1);
         call_arguments.push(dest);
         call_arguments.extend(lowered_arguments);
@@ -2453,15 +2855,62 @@ impl<'a> FnLower<'a> {
         }
     }
 
+    /// Resolves the destructor methods to run when an allocation of
+    /// `allocated` is destroyed: every class on the inheritance chain that
+    /// declares its own `drop()`, most derived first (ADR 0020).
+    fn destructor_chain(&self, allocated: TypeDefId) -> Result<Vec<MirFunctionId>, LowerError> {
+        let mut destructors = Vec::new();
+        for type_id in class_chain(self.unit, allocated) {
+            let Some(method_id) = find_own_method(self.unit, type_id, "drop") else {
+                continue;
+            };
+            let Some(function) = self.unit.function(method_id) else {
+                continue;
+            };
+            if !function.is_destructor {
+                continue;
+            }
+            let Some(callee) = self.context.function_map.get(&method_id).copied() else {
+                let owner_name = self
+                    .unit
+                    .type_decl(type_id)
+                    .map_or("<unknown>", |decl| decl.name.as_str());
+                return Err(LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "destructor '{}' of class '{owner_name}' has no code generated",
+                        function.name
+                    ),
+                    function.span,
+                ));
+            };
+            destructors.push(callee);
+        }
+        Ok(destructors)
+    }
+
     fn lower_statement(&mut self, statement: &HirStatement) -> Result<(), LowerError> {
         match statement {
             HirStatement::Block(block) => {
+                self.push_scope();
                 for nested in &block.statements {
                     if self.current.is_none() {
                         break;
                     }
                     self.lower_statement(nested)?;
                 }
+                self.exit_scope();
+                Ok(())
+            }
+            HirStatement::Unsafe { block, .. } => {
+                self.push_scope();
+                for nested in &block.statements {
+                    if self.current.is_none() {
+                        break;
+                    }
+                    self.lower_statement(nested)?;
+                }
+                self.exit_scope();
                 Ok(())
             }
             HirStatement::Local {
@@ -2488,20 +2937,193 @@ impl<'a> FnLower<'a> {
                 }
                 let target = self.declare_local(Some(local.name.clone()), ty);
                 self.local_map.insert(local.id, target);
-                if let Some(initializer) = initializer {
-                    let value = self.lower_value(initializer)?;
+                if let Some(ownership) = local.ownership {
+                    self.owned_locals.insert(target, ownership);
+                    let initializer = initializer.as_ref().ok_or_else(|| {
+                        LowerError::new(
+                            "TGL-E3003",
+                            format!(
+                                "internal MIR lowering error: '{}' binding '{}' has no initializer",
+                                ownership.keyword(),
+                                local.name
+                            ),
+                            local.span,
+                        )
+                    })?;
+                    let value = match ownership {
+                        OwnershipKind::Shared => match &initializer.kind {
+                            HirExprKind::New {
+                                type_def,
+                                arguments,
+                            } => self
+                                .lower_new(initializer, *type_def, arguments, None, true)?
+                                .ok_or_else(|| {
+                                    LowerError::new(
+                                        "TGL-E3003",
+                                        "internal MIR lowering error: shared 'new' did not produce a value"
+                                            .to_owned(),
+                                        initializer.span,
+                                    )
+                                })?,
+                            HirExprKind::Local(source) => {
+                                let source_local = self.local_map.get(source).copied().ok_or_else(|| {
+                                    LowerError::new(
+                                        "TGL-E3003",
+                                        "internal MIR lowering error: reference to undeclared shared local"
+                                            .to_owned(),
+                                        initializer.span,
+                                    )
+                                })?;
+                                let dest = self.declare_local(None, MirType::Reference);
+                                self.emit(MirInstruction::RetainShared {
+                                    dest,
+                                    source: source_local,
+                                    span: initializer.span,
+                                });
+                                dest
+                            }
+                            _ => {
+                                return Err(LowerError::new(
+                                    "TGL-E3003",
+                                    "internal MIR lowering error: unsupported shared initializer"
+                                        .to_owned(),
+                                    initializer.span,
+                                ));
+                            }
+                        },
+                        OwnershipKind::Weak => match &initializer.kind {
+                            HirExprKind::Local(source) => {
+                                let source_local = self.local_map.get(source).copied().ok_or_else(|| {
+                                    LowerError::new(
+                                        "TGL-E3003",
+                                        "internal MIR lowering error: reference to undeclared shared local"
+                                            .to_owned(),
+                                        initializer.span,
+                                    )
+                                })?;
+                                let dest = self.declare_local(None, MirType::Reference);
+                                self.emit(MirInstruction::WeakDowngrade {
+                                    dest,
+                                    source: source_local,
+                                    span: initializer.span,
+                                });
+                                dest
+                            }
+                            _ => {
+                                return Err(LowerError::new(
+                                    "TGL-E3003",
+                                    "internal MIR lowering error: unsupported weak initializer"
+                                        .to_owned(),
+                                    initializer.span,
+                                ));
+                            }
+                        },
+                    };
                     let value_ty = self.value_type(initializer)?;
-                    let converted = self.convert(value, value_ty, ty, initializer.span)?;
+                    let value = self.convert(value, value_ty, ty, initializer.span)?;
                     self.emit(MirInstruction::Copy {
                         dest: target,
-                        source: converted,
+                        source: value,
                         span: *span,
                     });
+                    let release = match ownership {
+                        OwnershipKind::Shared => MirReleaseKind::Shared,
+                        OwnershipKind::Weak => MirReleaseKind::Weak,
+                    };
+                    self.record_release(target, initializer.span, release);
+                    self.emit_temp_releases();
+                    return Ok(());
+                }
+                if let Some(initializer) = initializer {
+                    let value = match local.storage {
+                        Some(storage) => {
+                            let HirExprKind::New {
+                                type_def,
+                                arguments,
+                            } = &initializer.kind
+                            else {
+                                return Err(LowerError::new(
+                                    "TGL-E3001",
+                                    format!(
+                                        "'{}' storage on local variable '{}' requires a 'new' initializer",
+                                        storage.keyword(),
+                                        local.name
+                                    ),
+                                    local.span,
+                                ));
+                            };
+                            let requested = match storage {
+                                StorageClass::Stack => MirObjectStorage::Stack,
+                                StorageClass::Heap => MirObjectStorage::Heap,
+                                StorageClass::Inline => MirObjectStorage::Inline,
+                            };
+                            let Some(value) = self.lower_new(
+                                initializer,
+                                *type_def,
+                                arguments,
+                                Some(requested),
+                                false,
+                            )?
+                            else {
+                                return Err(LowerError::new(
+                                    "TGL-E3001",
+                                    format!(
+                                        "'{}' storage on local variable '{}' did not produce a value",
+                                        storage.keyword(),
+                                        local.name
+                                    ),
+                                    local.span,
+                                ));
+                            };
+                            if storage == StorageClass::Heap {
+                                let destructors = self.destructor_chain(*type_def)?;
+                                self.record_drop(value, initializer.span, destructors, true);
+                            } else {
+                                let destructors = self.destructor_chain(*type_def)?;
+                                self.record_drop(value, initializer.span, destructors, false);
+                            }
+                            let value_ty = self.value_type(initializer)?;
+                            self.convert(value, value_ty, ty, initializer.span)?
+                        }
+                        None => match &initializer.kind {
+                            HirExprKind::New {
+                                type_def,
+                                arguments,
+                            } => {
+                                let Some(value) =
+                                    self.lower_new(initializer, *type_def, arguments, None, false)?
+                                else {
+                                    return Err(LowerError::new(
+                                        "TGL-E3001",
+                                        "internal MIR lowering error: 'new' did not produce a value"
+                                            .to_owned(),
+                                        local.span,
+                                    ));
+                                };
+                                let destructors = self.destructor_chain(*type_def)?;
+                                self.record_drop(value, initializer.span, destructors, false);
+                                let value_ty = self.value_type(initializer)?;
+                                self.convert(value, value_ty, ty, initializer.span)?
+                            }
+                            _ => {
+                                let value = self.lower_value(initializer)?;
+                                let value_ty = self.value_type(initializer)?;
+                                self.convert(value, value_ty, ty, initializer.span)?
+                            }
+                        },
+                    };
+                    self.emit(MirInstruction::Copy {
+                        dest: target,
+                        source: value,
+                        span: *span,
+                    });
+                    self.emit_temp_releases();
                 }
                 Ok(())
             }
             HirStatement::Expression { expression, .. } => {
                 let _ = self.lower_expr(expression)?;
+                self.emit_temp_releases();
                 Ok(())
             }
             HirStatement::Return { value, span } => {
@@ -2530,6 +3152,8 @@ impl<'a> FnLower<'a> {
                         None
                     }
                 };
+                self.emit_temp_releases();
+                self.emit_all_pending_drops();
                 self.terminate(MirTerminator::Return {
                     value: converted,
                     span: *span,
@@ -2550,6 +3174,7 @@ impl<'a> FnLower<'a> {
                     MirType::Boolean,
                     condition.span,
                 )?;
+                self.emit_temp_releases();
                 let then_block = self.push_block();
                 let else_block = self.push_block();
                 let join_block = self.push_block();
@@ -2561,7 +3186,9 @@ impl<'a> FnLower<'a> {
                 });
 
                 self.current = Some(then_block);
+                self.push_scope();
                 self.lower_statement(then_branch)?;
+                self.exit_scope();
                 let then_open = self.current.is_some();
                 if then_open {
                     self.terminate(MirTerminator::Jump {
@@ -2572,7 +3199,9 @@ impl<'a> FnLower<'a> {
 
                 self.current = Some(else_block);
                 if let Some(else_branch) = else_branch {
+                    self.push_scope();
                     self.lower_statement(else_branch)?;
+                    self.exit_scope();
                 }
                 let else_open = self.current.is_some();
                 if else_open {
@@ -2611,6 +3240,7 @@ impl<'a> FnLower<'a> {
                     MirType::Boolean,
                     condition.span,
                 )?;
+                self.emit_temp_releases();
                 self.terminate(MirTerminator::Branch {
                     condition: condition_value,
                     then_block: body_block,
@@ -2618,11 +3248,15 @@ impl<'a> FnLower<'a> {
                     span: *span,
                 });
                 self.current = Some(body_block);
+                let loop_scope_depth = self.active_scopes.len();
                 self.loop_stack.push(LoopTargets {
                     break_block: exit_block,
                     continue_block: cond_block,
+                    scope_depth: loop_scope_depth,
                 });
+                self.push_scope();
                 self.lower_statement(body)?;
+                self.exit_scope();
                 self.loop_stack.pop();
                 if self.current.is_some() {
                     self.terminate(MirTerminator::Jump {
@@ -2642,6 +3276,8 @@ impl<'a> FnLower<'a> {
                     ));
                 };
                 let target = targets.break_block;
+                let scope_depth = targets.scope_depth;
+                self.emit_loop_exit_drops(scope_depth);
                 self.terminate(MirTerminator::Jump {
                     target,
                     span: *span,
@@ -2657,6 +3293,8 @@ impl<'a> FnLower<'a> {
                     ));
                 };
                 let target = targets.continue_block;
+                let scope_depth = targets.scope_depth;
+                self.emit_loop_exit_drops(scope_depth);
                 self.terminate(MirTerminator::Jump {
                     target,
                     span: *span,
@@ -2769,7 +3407,7 @@ impl<'a> FnLower<'a> {
             HirExprKind::New {
                 type_def,
                 arguments,
-            } => self.lower_new(expression, *type_def, arguments),
+            } => self.lower_new(expression, *type_def, arguments, None, false),
             HirExprKind::SuperCall { .. } => Err(LowerError::new(
                 "TGL-E3003",
                 "internal MIR lowering error: 'super(...)' outside a constructor prologue"
@@ -2793,6 +3431,17 @@ impl<'a> FnLower<'a> {
                 value,
             } => self.lower_assignment(expression, target, *operator, value),
             HirExprKind::Move(inner) => self.lower_expr(inner),
+            HirExprKind::WeakUpgrade { weak } => {
+                let weak_local = self.lower_value(weak)?;
+                let dest = self.declare_local(None, MirType::Reference);
+                self.emit(MirInstruction::WeakUpgrade {
+                    dest,
+                    weak: weak_local,
+                    span: expression.span,
+                });
+                self.temp_releases.push((dest, expression.span));
+                Ok(Some(dest))
+            }
             HirExprKind::Error => Err(LowerError::new(
                 "TGL-E3003",
                 "internal MIR lowering error: error placeholder expression".to_owned(),
@@ -3303,6 +3952,67 @@ impl<'a> FnLower<'a> {
         }
     }
 
+    fn lower_shared_assignment(
+        &mut self,
+        expression: &HirExpr,
+        target: MirLocalId,
+        target_ty: MirType,
+        value: &HirExpr,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let new_value = match &value.kind {
+            HirExprKind::New {
+                type_def,
+                arguments,
+            } => self
+                .lower_new(value, *type_def, arguments, None, true)?
+                .ok_or_else(|| {
+                    LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: shared 'new' did not produce a value"
+                            .to_owned(),
+                        value.span,
+                    )
+                })?,
+            HirExprKind::Local(source) => {
+                let source_local = self.local_map.get(source).copied().ok_or_else(|| {
+                    LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: reference to undeclared shared local"
+                            .to_owned(),
+                        value.span,
+                    )
+                })?;
+                let dest = self.declare_local(None, MirType::Reference);
+                self.emit(MirInstruction::RetainShared {
+                    dest,
+                    source: source_local,
+                    span: value.span,
+                });
+                dest
+            }
+            _ => {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: unsupported shared assignment".to_owned(),
+                    value.span,
+                ));
+            }
+        };
+        let value_ty = self.value_type(value)?;
+        let new_value = self.convert(new_value, value_ty, target_ty, value.span)?;
+        self.emit(MirInstruction::ReleaseObject {
+            object: target,
+            kind: MirReleaseKind::Shared,
+            span: expression.span,
+        });
+        self.emit(MirInstruction::Copy {
+            dest: target,
+            source: new_value,
+            span: expression.span,
+        });
+        Ok(Some(new_value))
+    }
+
     fn load_place(&mut self, place: &AssignmentPlace, dest: MirLocalId, span: SourceSpan) {
         match place {
             AssignmentPlace::Local { local, .. } => {
@@ -3366,6 +4076,13 @@ impl<'a> FnLower<'a> {
     ) -> Result<Option<MirLocalId>, LowerError> {
         let place = self.resolve_assignment_place(target)?;
         let target_ty = place.ty();
+        if operator == AssignmentOperator::Assign {
+            if let AssignmentPlace::Local { local, .. } = &place {
+                if self.owned_locals.get(local).copied() == Some(OwnershipKind::Shared) {
+                    return self.lower_shared_assignment(expression, *local, target_ty, value);
+                }
+            }
+        }
         match operator {
             AssignmentOperator::Assign => {
                 let value_local = self.lower_value(value)?;

@@ -403,14 +403,14 @@ checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
 name = "tegal-ast"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-source",
 ]
 
 [[package]]
 name = "tegal-backend-cranelift"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "tegal-bench"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-lexer",
  "tegal-parser",
@@ -437,14 +437,14 @@ dependencies = [
 
 [[package]]
 name = "tegal-diagnostics"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-source",
 ]
 
 [[package]]
 name = "tegal-fmt"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-ast",
  "tegal-diagnostics",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "tegal-hir"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-ast",
  "tegal-source",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "tegal-lexer"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-diagnostics",
  "tegal-source",
@@ -470,11 +470,11 @@ dependencies = [
 
 [[package]]
 name = "tegal-linker"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "tegal-mir"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-ast",
  "tegal-diagnostics",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "tegal-parser"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-ast",
  "tegal-diagnostics",
@@ -496,11 +496,11 @@ dependencies = [
 
 [[package]]
 name = "tegal-source"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "tegal-typeck"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-ast",
  "tegal-diagnostics",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "tegalc"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "tegal-backend-cranelift",
  "tegal-fmt",

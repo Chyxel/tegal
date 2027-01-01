@@ -38,6 +38,7 @@ validated by implementation and tests.
 | GC | None |
 | VM | None |
 | Compiler implementation | Rust first |
+| Build/package manager implementation | Tegal, after self-hosting (Phase 9; deferred from Phase 6; ADR 0014) |
 | Development backend | Cranelift |
 | Release backend | LLVM |
 | Compilation | Incremental, definition-oriented, parallel |
@@ -57,10 +58,17 @@ validated by implementation and tests.
 7. **Performance parity is a goal, not a guarantee.** Benchmark evidence is required.
 8. **The runtime boundary is not memory safety.** The code-generation subset links a minimal
    C runtime. Phase 3 used no heap allocation; Phase 4 adds explicit `new` allocation through
-   `tegal_alloc` (zero-initialized, never freed, no GC or reference counting) and receiver
+   `tegal_alloc` (zero-initialized, no GC or implicit reference counting; ADR 0021 adds
+   opt-in `shared`/`weak` runtime helpers only for explicit bindings; ADR 0016 adds
+   `tegal_free` for deterministic release of non-escaping explicit `heap` locals and
+   ADR 0017 releases them at every lexical scope exit, while escaping heap objects are
+   still never freed) and receiver
    null checks through `tegal_null_check` (terminates with exit status 1 on a null reference;
-   ADR 0011). The runtime is not verified no-heap and does not justify memory-safety claims
-   until Phase 5.
+   ADR 0011). The runtime is not verified no-heap and does not justify memory-safety claims;
+   the initial Phase 5 subset (ADR 0012) is a static analysis only and does not change the
+   runtime, allocations, or deallocation; ADR 0013 later selects frame stack slots for
+   `new` objects that provably cannot outlive their frame, so `tegal_alloc` is called only
+   for escaping allocations.
 9. **Multi-file builds use explicit source lists, not source paths.** Each source file passed
    to a `tegalc` command is a module; type identity is `<package>.<Name>`, imports are
    single-type, and non-public top-level types cannot be referenced across modules
@@ -70,18 +78,21 @@ validated by implementation and tests.
    any module (ADR 0011), and `public` to any module where the type is accessible
    (`TGL-E2019`, `docs/adr/0008-member-visibility.md`). Source-set and dependency
    discovery from project layout belongs to Gresik.
-10. **Proposed ecosystem primitives are coverage-first and unimplemented.** The Phase 8
+10. **Proposed ecosystem primitives are coverage-first and unimplemented.** The Phase 7
    primitives recorded in `docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`, and proposed ADR
    0007 (layout/allocators, packet/networking, window/graphics, numeric and formal-proof
    math, general ecosystem basics) are **proposed / planned**, not implemented, mature, or
    audited. They preserve the no-GC, no-implicit-reference-counting, explicit-`unsafe`/C-ABI
    boundary, and `@NoHeap` rules and must stay labelled proposed/planned in every document.
-11. **Explicit ARC needs an ADR before implementation.** `docs/LANGUAGE_SPEC.md` §11 and
-   `docs/PRD.md` FR-MEM-004 describe explicit `shared`/`weak` ARC as a design target, while
-   `AGENTS.md` rule 6 forbids implicit or hot-path reference-counting overhead. These are
-   not yet reconciled by an accepted ADR: no runtime ARC/refcounting implementation is
-   authorized, and any future exception requires an explicit ADR that keeps refcounting off
-   hot paths (still subject to Phase 5 safety verification).
+11. **Explicit ARC is an opt-in exception narrowed by ADR 0021.** `docs/LANGUAGE_SPEC.md`
+   §11 and `docs/PRD.md` FR-MEM-004 describe explicit `shared`/`weak` ARC as a design
+   target, while `AGENTS.md` rule 6 forbids implicit or hot-path reference-counting
+   overhead. ADR 0021 reconciles them with a narrow exception: only `shared`/`weak`
+   local bindings of non-nullable class types emit retain/release/downgrade/upgrade
+   operations and non-atomic C runtime counts; ordinary objects are never referenced
+   and those hot paths stay count-free. It is partial: shared fields/parameters/returns,
+   destructors at zero strong count, cycle collection, and thread-safe atomic ownership
+   require further design and a new ADR for the atomic/thread-safe variant.
 12. **Value-type grammar is front-end only; enum values are ordinals.** `struct` and `enum`
    declarations are parsed and type-checked (ADR 0009), but structs have no construction,
    layout, or runtime field access yet: `new` on a struct or enum is rejected (`TGL-E2009`)
@@ -107,23 +118,81 @@ validated by implementation and tests.
    interface methods (`TGL-E2021`); invalid inheritance/override/`super`/dispatch rules
    report `TGL-E2020`. Generics, nested types, overloading, varargs, interface default or
    static methods, `@Override` annotations, `instanceof`, casts, arrays, structs at
-   runtime, enum payloads, exceptions, and destructors/GC/reference counting remain
-   unimplemented. Non-nullable reference fields without initializers are zero-initialized
+   runtime, enum payloads, exceptions, and GC/reference counting remain
+   unimplemented (user-defined destructors are covered by the Phase 5 `drop()` protocol,
+   ADR 0020). Non-nullable reference fields without initializers are zero-initialized
    to null and caught by the runtime null check, not statically; Phase 4 is not a
    memory-safety claim.
+15. **Phase 5 begins with a static memory-safety analysis subset (ADR 0012).** Locals with
+   an explicit type may be declared without an initializer and are checked for definite
+   assignment (`TGL-E2022`); `var` and `final` still require initializers. Explicit `move`
+   on a local invalidates the source until reassignment (`TGL-E2023`, `TGL-E2024`), and
+   `borrow`/`borrow mut` declarations create shared/exclusive borrow bindings of local
+   class/interface values whose active regions are inferred from last use within the
+   declaring block (ADR 0018), with overlapping or conflicting use rejected
+   (`TGL-E2025`, `TGL-E2026`). `@NoHeap` is verified transitively for concrete methods
+   and preserved by overrides (`TGL-E2027`). The analysis runs in `tegal-typeck::safety`
+   after HIR lowering and does not change MIR or code generation: `move` and borrow
+   bindings remain ordinary references at runtime. Escape analysis in `tegal-mir` adds
+   interprocedural parameter escape summaries and selects frame stack storage instead of
+   `tegal_alloc` for `new` objects that provably cannot outlive their frame (ADR 0013).
+   Abstract/interface `@NoHeap` contracts are accepted and must be preserved by
+   overrides, implementations, and interface refinements (`TGL-E2027`). Methods annotated
+   `@Unsafe` (including abstract/interface contract declarations) require call sites to
+   be inside an `unsafe { ... }` block or another `@Unsafe` method (`TGL-E2028`);
+   overrides, implementations, and interface refinements must preserve `@Unsafe`,
+   `@Unsafe` cannot be combined with `@NoHeap`, and `@NoHeap` methods reject `unsafe`
+   blocks. `unsafe` blocks are boundary markers only because raw-pointer operations,
+   unchecked casts, inline assembly, and C ABI FFI are unimplemented; they do not change
+   code generation. Full lifetime/region inference beyond last-use borrow regions,
+   reclamation of escaping heap objects, inline aggregate
+   embedding and static object storage, and raw-pointer/FFI rules
+   remain unimplemented, so this subset is not a full
+   memory-safety claim. Deterministic
+   deallocation of non-escaping explicit `heap` locals is implemented through the runtime
+   `tegal_free` helper (ADR 0016), released at every lexical scope exit (nested blocks,
+   loops, `return`, `break`, and `continue`) when the allocation cannot escape the
+   function or its declaring scope (ADR 0017). Explicit local
+   `stack`/`heap`/`inline` storage modifiers on `new` declarations are implemented in
+   ADR 0015: `heap` pins dynamic allocation, while `stack`/`inline` pin frame storage and
+   are rejected when escaping or repeating (`TGL-E2029`, `TGL-E2030`). Whole-program
+   `@NoHeap` inference (ADR 0019) proves unannotated allocation-free helpers from
+   `@NoHeap` bodies while keeping explicit contracts on abstract/interface declarations.
+   A deterministic user-defined destructor protocol (ADR 0020) lets a class declare
+   compiler-invoked `void drop()`: non-escaping allocations run the derived-first
+   destructor chain at scope exit before any `tegal_free` release, while invalid
+   declarations and direct calls are rejected (`TGL-E2031`).
+   Explicit `shared`/`weak` local bindings (ADR 0021) add an opt-in ARC subset: `shared`
+   local bindings retain on aliasing and release at scope exit, `weak` bindings downgrade
+   from shared and support `upgrade()` null checks, counts are non-atomic runtime
+   integers confined to explicit bindings, and ordinary objects remain unreferenced
+   (`TGL-E2032`, `TGL-E2033`). Shared fields/parameters/returns, destructors at zero
+   strong count, cycle collection, and thread-safe atomic ownership remain unimplemented.
+16. **Gresik is deferred to the end of the roadmap and implemented in Tegal (ADR 0014).**
+   Gresik was originally Phase 6 immediately after memory safety and planned as a Rust
+   workspace tool (`tools/gresik/`). It is now Phase 9, after Tegal self-hosting (Phase 8),
+   so the build system and package manager are written in Tegal itself instead of depending
+   on a Rust bootstrap implementation. Intervening phases were renumbered: incremental
+   compilation is Phase 6, advanced language and ecosystem is Phase 7, and Tegal
+   self-hosting is Phase 8. No Gresik implementation exists yet in any language; Rust
+   `tegalc` remains the compiler bootstrap.
 
 ## Open decisions
 
 - Final grammar and exact keywords.
-- Whether `stack`, `heap`, and `inline` are declaration modifiers or allocation expressions.
+- Inline aggregate embedding (fields stored inside an enclosing object's layout), static
+  object initialization syntax/order, and storage classes beyond `new`-initialized local
+  declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Destructor protocol and panic behavior.
+- Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
+  behavior, and partially initialized objects.
 - Nullability representation and flow narrowing.
 - Generic constraints, variance, and specialization.
 - Exception/result model, including proposed composable `Result`/error values rather than
   hidden null/panic (not implemented).
-- Thread-safe versus local ARC types.
+- Thread-safe/atomic ARC variant design (ADR 0021 implements only local non-atomic
+  reference counts).
 - Async state allocation model.
 - YAML schema and configuration precedence finalization.
 - Package registry protocol and trust/security model.
@@ -146,9 +215,12 @@ validated by implementation and tests.
 - Re-exports, package-level visibility, and remaining inheritance-aware member access beyond
   ADR 0011's `protected` subclass rule.
 - Runtime allocation/ownership interface beyond the provisional Phase 4 `tegal_alloc` /
-  `tegal_null_check` boundary (ADR 0011) and how the C runtime evolves once ownership and
-  ARC exist.
-- Explicit ARC/weak runtime design and hot-path refcount budget (see clarification 11).
+  `tegal_null_check` boundary (ADR 0011) and the explicit `shared`/`weak` runtime helpers
+  (ADR 0021), and how the C runtime evolves for destructors at zero strong count and
+  escaping-object reclamation.
+- Explicit ARC/weak extension beyond ADR 0021: shared fields/parameters/returns,
+  destructors at zero strong count, cycle handling, and thread-safe atomic ownership
+  (see clarification 11).
 - Struct value construction syntax (positional `new Point(x, y)`, field-wise literal, or
   both), struct layout/ABI, and whether structs gain methods later (ADR 0009 currently
   allows fields only).
@@ -156,7 +228,7 @@ validated by implementation and tests.
   enum helper operations, and enum printing/formatting (representations today are bare
   ordinals; ADR 0009).
 
-### Open decisions for proposed ecosystem primitives (Phase 8)
+### Open decisions for proposed ecosystem primitives (Phase 7)
 
 All topics below are **proposed / planned**; none is implemented or audited.
 

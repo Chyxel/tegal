@@ -2,7 +2,8 @@
 
 use tegal_ast::{
     AssignmentOperator, BinaryOperator, CompilationUnit, ExpressionKind, Literal, Member, Modifier,
-    PrimitiveType, Statement, TypeDeclKind, TypeRefKind, UnaryOperator,
+    OwnershipKind, PrimitiveType, Statement, StorageClass, TypeDeclKind, TypeRefKind,
+    UnaryOperator,
 };
 use tegal_diagnostics::Diagnostic;
 use tegal_parser::parse;
@@ -1102,6 +1103,144 @@ fn struct_methods_are_rejected_as_syntax_errors() {
 }
 
 #[test]
+fn borrow_declarations_parse() {
+    let source = r#"class A {
+    void f(Box b) {
+        borrow Box view = b;
+        borrow mut Box edit = b;
+        borrow var inferred = b;
+        borrow mut var mutable = b;
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let body = method_body(&unit, 0, 0);
+    assert_eq!(body.statements.len(), 4);
+
+    let Statement::Borrow(borrow) = &body.statements[0] else {
+        panic!("expected borrow declaration");
+    };
+    assert!(!borrow.is_mutable);
+    assert!(borrow.ty.is_some());
+    assert_eq!(borrow.name.name, "view");
+    assert!(matches!(
+        borrow.initializer.kind,
+        ExpressionKind::Identifier(_)
+    ));
+
+    let Statement::Borrow(borrow) = &body.statements[1] else {
+        panic!("expected borrow declaration");
+    };
+    assert!(borrow.is_mutable);
+    assert!(borrow.ty.is_some());
+    assert_eq!(borrow.name.name, "edit");
+
+    let Statement::Borrow(borrow) = &body.statements[2] else {
+        panic!("expected borrow declaration");
+    };
+    assert!(!borrow.is_mutable);
+    assert!(borrow.ty.is_none());
+    assert_eq!(borrow.name.name, "inferred");
+
+    let Statement::Borrow(borrow) = &body.statements[3] else {
+        panic!("expected borrow declaration");
+    };
+    assert!(borrow.is_mutable);
+    assert!(borrow.ty.is_none());
+    assert_eq!(borrow.name.name, "mutable");
+}
+
+#[test]
+fn malformed_borrow_declaration_reports_and_recovers() {
+    let source = r#"class A {
+    void f(Box b) {
+        borrow Box view = b;
+        borrow Box ;
+        borrow Box other = b;
+    }
+}
+"#;
+    let (unit, diagnostics) = parse_result(source);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "TGL-E1000")
+    );
+    let body = method_body(&unit, 0, 0);
+    assert!(body.statements.len() >= 2);
+}
+
+#[test]
+fn unsafe_blocks_and_annotations_parse() {
+    let source = r#"class A {
+    @Unsafe
+    int raw() {
+        unsafe {
+            int value = 1;
+            return value;
+        }
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let Member::Method(method) = &unit.declarations[0].members[0] else {
+        panic!("expected method");
+    };
+    assert_eq!(method.annotations.len(), 1);
+    assert_eq!(method.annotations[0].name.segments[0].name, "Unsafe");
+    let body = method.body.as_ref().unwrap();
+    assert_eq!(body.statements.len(), 1);
+    let Statement::Unsafe { block, .. } = &body.statements[0] else {
+        panic!("expected unsafe block");
+    };
+    assert_eq!(block.statements.len(), 2);
+    assert!(matches!(block.statements[0], Statement::LocalVar(_)));
+    assert!(matches!(block.statements[1], Statement::Return { .. }));
+}
+
+#[test]
+fn malformed_unsafe_statement_reports_and_recovers() {
+    let source = r#"class A {
+    void f() {
+        unsafe;
+        int x = 1;
+    }
+}
+"#;
+    let (unit, diagnostics) = parse_result(source);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "TGL-E1000")
+    );
+    let body = method_body(&unit, 0, 0);
+    assert!(body.statements.iter().any(|statement| matches!(
+        statement,
+        Statement::LocalVar(local) if local.name.name == "x"
+    )));
+}
+
+#[test]
+fn uninitialized_local_declarations_parse() {
+    let source = r#"class A {
+    void f() {
+        int value;
+        value = 1;
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let body = method_body(&unit, 0, 0);
+    assert_eq!(body.statements.len(), 2);
+    let Statement::LocalVar(local) = &body.statements[0] else {
+        panic!("expected local declaration");
+    };
+    assert!(local.ty.is_some());
+    assert!(local.initializer.is_none());
+    assert!(!local.is_final);
+}
+
+#[test]
 fn duplicate_enum_constants_are_reported() {
     let source = "enum Color { RED, RED }\n";
     let (unit, diagnostics) = parse_result(source);
@@ -1110,4 +1249,67 @@ fn duplicate_enum_constants_are_reported() {
     assert_eq!(diagnostics[0].message(), "duplicate enum constant 'RED'");
     assert_eq!(unit.declarations.len(), 1);
     assert_eq!(unit.declarations[0].variants.len(), 1);
+}
+
+#[test]
+fn explicit_storage_modifiers_parse() {
+    let source = r#"class A {
+    void f() {
+        stack Box a = new Box();
+        heap final Box b = new Box();
+        inline var c = new Box();
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let body = method_body(&unit, 0, 0);
+    assert_eq!(body.statements.len(), 3);
+    let Statement::LocalVar(first) = &body.statements[0] else {
+        panic!("expected local declaration");
+    };
+    assert_eq!(first.storage, Some(StorageClass::Stack));
+    assert!(first.ty.is_some());
+    assert!(!first.is_final);
+    let Statement::LocalVar(second) = &body.statements[1] else {
+        panic!("expected local declaration");
+    };
+    assert_eq!(second.storage, Some(StorageClass::Heap));
+    assert!(second.ty.is_some());
+    assert!(second.is_final);
+    let Statement::LocalVar(third) = &body.statements[2] else {
+        panic!("expected local declaration");
+    };
+    assert_eq!(third.storage, Some(StorageClass::Inline));
+    assert!(third.ty.is_none());
+    assert!(!third.is_final);
+}
+
+#[test]
+fn shared_and_weak_declarations_parse() {
+    let source = r#"class A {
+    void f(Box b) {
+        shared Box first = new Box();
+        shared var second = first;
+        weak Box observer = first;
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let body = method_body(&unit, 0, 0);
+    assert_eq!(body.statements.len(), 3);
+    let Statement::LocalVar(first) = &body.statements[0] else {
+        panic!("expected local declaration");
+    };
+    assert_eq!(first.ownership, Some(OwnershipKind::Shared));
+    assert!(first.ty.is_some());
+    let Statement::LocalVar(second) = &body.statements[1] else {
+        panic!("expected local declaration");
+    };
+    assert_eq!(second.ownership, Some(OwnershipKind::Shared));
+    assert!(second.ty.is_none());
+    let Statement::LocalVar(observer) = &body.statements[2] else {
+        panic!("expected local declaration");
+    };
+    assert_eq!(observer.ownership, Some(OwnershipKind::Weak));
+    assert!(observer.ty.is_some());
 }

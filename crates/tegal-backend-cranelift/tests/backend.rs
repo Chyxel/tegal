@@ -32,7 +32,9 @@ fn handcrafted_unit_with_span(span: SourceSpan) -> MirUnit {
                 id: local,
                 name: None,
                 ty: MirType::Int,
+                scope: 0,
             }],
+            scope_parents: vec![0],
             return_type: MirType::Int,
             blocks: vec![MirBlock {
                 id: MirBlockId::new(0),

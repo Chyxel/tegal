@@ -22,11 +22,21 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0004 — Typed language core (Phase 2 subset)](0004-typed-language-core.md)
 - [0005 — MIR, Cranelift code generation, and native linking (Phase 3 subset)](0005-mir-cranelift-codegen-and-linker.md)
 - [0006 — Multi-file modules, imports, and visibility (Phase 3 exit gate)](0006-multi-file-modules.md)
-- [0007 — Proposed ecosystem primitives (coverage-first, Phase 8; proposed)](0007-proposed-ecosystem-primitives.md)
+- [0007 — Proposed ecosystem primitives (coverage-first, Phase 7; proposed)](0007-proposed-ecosystem-primitives.md)
 - [0008 — Member visibility enforcement (Phase 4 access-control slice)](0008-member-visibility.md)
 - [0009 — Struct and enum value-type grammar slice (Phase 2)](0009-struct-and-enum-value-types.md)
 - [0010 — DWARF debug information and source mapping (Phase 3)](0010-dwarf-debug-information.md)
 - [0011 — OOP object model, layout, dispatch, and runtime allocation (Phase 4)](0011-oop-object-model.md)
+- [0012 — Initial memory-safety analysis (Phase 5 subset)](0012-initial-memory-safety-analysis.md)
+- [0013 — Escape analysis and automatic stack placement (Phase 5)](0013-escape-analysis-and-stack-placement.md)
+- [0014 — Defer Gresik to the end of the roadmap and implement it in Tegal](0014-defer-gresik-and-implement-in-tegal.md)
+- [0015 — Explicit storage modifiers (`stack`, `heap`, `inline`) and escape enforcement](0015-explicit-storage-modifiers.md)
+- [0016 — Deterministic deallocation for non-escaping explicit heap allocations](0016-deterministic-heap-deallocation.md)
+- [0017 — Scope-exact deterministic destruction for non-escaping explicit heap locals](0017-scope-exact-heap-destruction.md)
+- [0018 — Last-use borrow regions](0018-last-use-borrow-regions.md)
+- [0019 — Whole-program no-heap inference](0019-whole-program-no-heap-inference.md)
+- [0020 — Deterministic user-defined destructors (`drop()`)](0020-deterministic-destructors.md)
+- [0021 — Explicit `shared`/`weak` local bindings (opt-in ARC subset)](0021-explicit-shared-weak-ownership.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -37,5 +47,41 @@ DIEs for the Phase 3 code-generation subset only; variable/type debug informatio
 tables, and PDB output remain unimplemented. ADR 0011 is accepted and covers the initial
 Phase 4 OOP subset: classes, fields, constructors, single inheritance, interfaces, abstract
 classes, static members, runtime allocation/null checks, and static/dynamic dispatch.
-Generics, method overloading, arrays, structs at runtime, destruction/GC, and memory-safety
-verification remain unimplemented.
+Generics, method overloading, arrays, structs at runtime, destruction/GC, and full memory-safety
+verification remain unimplemented. ADR 0012 is accepted and covers the initial Phase 5 static
+analysis subset (definite assignment, explicit move, lexical borrows, transitive
+`@NoHeap` checks, and the `@Unsafe`/`unsafe` boundary gate); later ADRs 0013-0021 add
+escape placement, deterministic release and destructors, and explicit local
+`shared`/`weak` bindings, while full lifetime/region inference, inline aggregate and
+static storage, and raw-pointer/FFI rules remain unimplemented. ADR 0013 is accepted and
+covers interprocedural parameter escape summaries and automatic stack placement of
+non-escaping `new` objects in MIR and the Cranelift backend; ADR 0016/0017/0020 add
+deterministic release and destructors for non-escaping allocations, and ADR 0021 adds
+explicit local shared/weak bindings; inline aggregate/static storage and
+interprocedural or field-sensitive region inference remain unimplemented. ADR 0014 records the deferral of Gresik to Phase 9 so it is implemented in
+Tegal after self-hosting. ADR 0015 is accepted and adds explicit `stack`/`heap`/`inline`
+storage modifiers on local `new` declarations with escape and repeat-execution rejection;
+inline aggregate embedding and static object initialization remain unimplemented. ADR 0016
+is accepted and adds deterministic `tegal_free` release before `return` for explicit
+`heap` allocations that are defined once in the entry block and never escape. ADR 0017
+extends that to scope-exact release at lexical scope exits (nested blocks, loops,
+`return`, `break`, and `continue`) for explicit `heap` allocations confined to their
+function and declaring scope; escaping allocations remain unreclaimed, while
+deterministic user-defined destructors are added by ADR 0020. ADR 0018 is accepted and adds last-use borrow regions: a borrow stays
+active only through the last statement of its declaring block that uses it, with loops
+conservatively keeping the region live across the loop; interprocedural and
+field-sensitive region inference remain unimplemented. ADR 0019 is accepted and adds
+whole-program `@NoHeap` inference: unannotated allocation-free helpers (including recursive
+cycles) are proven and accepted from `@NoHeap` bodies, while calls whose static or dynamic
+dispatch closure may allocate remain rejected; abstract/interface inference and
+separate-compilation summaries remain unimplemented. ADR 0020 is accepted and adds the
+deterministic destructor protocol: classes may declare `void drop()` (invalid
+declarations and direct calls are `TGL-E2031`), and lowering/escape analysis invoke the
+derived-first destructor chain at lexical scope exits for non-escaping allocations before
+any `tegal_free` release; field drop order, panic/unwind behavior, and escaping-object
+destruction remain unimplemented. ADR 0021 is accepted and reconciles `AGENTS.md` rule 6
+with an opt-in explicit ARC subset: `shared`/`weak` local bindings of non-nullable class
+types emit explicit retain/release/downgrade/upgrade operations and non-atomic C runtime
+counts at scope exit, while ordinary objects remain unaffected and never reference-counted;
+shared fields/parameters/returns, destructors at zero strong count, cycle collection, and
+thread-safe atomic ownership remain unimplemented.

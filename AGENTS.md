@@ -41,7 +41,7 @@ ownership/borrow checking, debug symbols, incremental compilation, generics, ins
 object code generation, inheritance, and the standard library are not implemented yet.
 Do not describe them as available.
 
-The Phase 8 ecosystem primitives recorded in `docs/LANGUAGE_SPEC.md` §15 and
+The Phase 7 ecosystem primitives recorded in `docs/LANGUAGE_SPEC.md` §15 and
 `docs/ROADMAP.md` (layout/allocators, networking, graphics, numeric and formal-verification
 tracks, and general ecosystem basics) are **proposed / planned** coverage-first scope. They
 are not implemented, mature, or audited. Every mention in docs, issues, or code comments
@@ -90,7 +90,7 @@ exist together.
 15. Avoid implementing every planned feature in one change. Follow the roadmap.
 16. Never weaken or remove lints, checks, or failing tests (`#[allow(...)]`, `--cap-lints`,
     deleting CI steps) to force a green build.
-17. Phase 8 ecosystem primitives are **proposed / planned** coverage-first scope, not
+17. Phase 7 ecosystem primitives are **proposed / planned** coverage-first scope, not
     implemented or audited. Label them explicitly as proposed/planned in documentation and
     never claim they exist, are stable, or are verified until an ADR and tests back them.
 18. Keep documentation links, CLI help, crate names, and phase checkboxes consistent with

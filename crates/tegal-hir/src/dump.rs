@@ -9,8 +9,8 @@ use std::fmt::Write as _;
 use tegal_ast::Literal;
 
 use crate::{
-    CallTarget, HirBlock, HirExpr, HirExprKind, HirFunction, HirStatement, HirType, HirUnit,
-    MemberVisibility,
+    BorrowKind, CallTarget, HirBlock, HirExpr, HirExprKind, HirFunction, HirStatement, HirType,
+    HirUnit, MemberVisibility,
 };
 
 /// Returns a deterministic textual description of `unit`.
@@ -116,6 +116,15 @@ fn write_function(out: &mut String, unit: &HirUnit, function: &HirFunction) {
     if function.is_abstract {
         out.push_str(" abstract");
     }
+    if function.is_no_heap {
+        out.push_str(" no-heap");
+    }
+    if function.is_unsafe {
+        out.push_str(" unsafe");
+    }
+    if function.is_destructor {
+        out.push_str(" destructor");
+    }
     let parameters: Vec<String> = function
         .parameters
         .iter()
@@ -168,13 +177,30 @@ fn write_statement(out: &mut String, unit: &HirUnit, depth: usize, statement: &H
         } => {
             let _ = write!(
                 out,
-                "local #{} {}: {}",
+                "{} #{} {}: {}",
+                match local.borrow {
+                    Some(_) => "borrow",
+                    None => "local",
+                },
                 local.id.raw(),
                 local.name,
                 local.ty
             );
+            if let Some(kind) = local.borrow {
+                let suffix = match kind {
+                    BorrowKind::Shared => "shared",
+                    BorrowKind::Exclusive => "mut",
+                };
+                let _ = write!(out, " {suffix}");
+            }
             if local.is_final {
                 out.push_str(" final");
+            }
+            if let Some(storage) = local.storage {
+                let _ = write!(out, " storage={}", storage.keyword());
+            }
+            if let Some(ownership) = local.ownership {
+                let _ = write!(out, " ownership={}", ownership.keyword());
             }
             if let Some(initializer) = initializer {
                 let _ = write!(out, " = {}", expression_text(unit, initializer));
@@ -209,6 +235,10 @@ fn write_statement(out: &mut String, unit: &HirUnit, depth: usize, statement: &H
         } => {
             let _ = writeln!(out, "while {}", expression_text(unit, condition));
             write_statement(out, unit, depth + 1, body);
+        }
+        HirStatement::Unsafe { block, .. } => {
+            out.push_str("unsafe\n");
+            write_block(out, unit, depth + 1, block);
         }
         HirStatement::Break { .. } => out.push_str("break\n"),
         HirStatement::Continue { .. } => out.push_str("continue\n"),
@@ -329,6 +359,9 @@ fn expression_text(unit: &HirUnit, expression: &HirExpr) -> String {
             expression_text(unit, value)
         ),
         HirExprKind::Move(inner) => format!("move({})", expression_text(unit, inner)),
+        HirExprKind::WeakUpgrade { weak } => {
+            format!("weak-upgrade({})", expression_text(unit, weak))
+        }
         HirExprKind::Error => "{error}".to_owned(),
     };
     format!("{}: {}", text, expression.ty)
