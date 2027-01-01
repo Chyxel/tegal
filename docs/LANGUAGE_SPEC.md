@@ -473,11 +473,15 @@ and C ABI FFI declarations to that gate:
   (`TGL-E2028`), and other pointer operators are rejected (`TGL-E2006`). Pointer types have
   no members (`TGL-E2007`) and cannot be printed (`TGL-E2006`).
 - **Address-of and dereference.** `&local` produces `ptr<const T>` and `&mut local`
-  produces `ptr<T>`; only local variables and parameters are addressable, `&mut` on a
+  produces `ptr<T>`; local variables, parameters, and raw-pointer indices (ADR 0026)
+  are addressable, `&mut` on a
   `final` local is rejected (`TGL-E2008`), and borrow/`shared`/`weak` bindings cannot be
   addressed (`TGL-E2034`). `*p` reads the pointee and `*p = value` writes through a
   `ptr<T>`; writing through `ptr<const T>` or dereferencing a non-pointer is rejected
-  (`TGL-E2034`). Every address-of, dereference, pointer index read or write, indirect
+  (`TGL-E2034`). `&p[i]` produces the element address `p + i` as `ptr<const T>` and
+  `&mut p[i]` produces it as `ptr<T>`; operands follow the pointer-indexing rules below,
+  `&mut p[i]` through `ptr<const T>` is rejected (`TGL-E2034`), and no load or store is
+  performed. Every address-of, dereference, pointer index read or write, indirect
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
   pointer ordering comparison, and `@Extern` call requires an `unsafe` block or
   `@Unsafe` method (`TGL-E2028`).
@@ -524,7 +528,7 @@ and C ABI FFI declarations to that gate:
   `tegalc build --object <PATH>`.
 - **Limitations.** Floating-point/boolean/reference casts, function-pointer types,
   variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
-  rules, array types, `&p[i]` address-of, pointer arithmetic over non-C-ABI pointees,
+  rules, array types, field address-of, `&*p`, pointer arithmetic over non-C-ABI pointees,
   and pointer lifetime/validity tracking remain unimplemented. Raw pointers are not
   lifetime- or validity-checked; they may be null or dangle, pointer arithmetic may
   form out-of-bounds or dangling pointers, and `unsafe` code is responsible for

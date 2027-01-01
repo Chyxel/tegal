@@ -1538,13 +1538,15 @@ fn pointer_index_expressions_are_postfix_operators() {
         values[index] += 2;
         int negated = -values[index];
         long widened = values[index] as long;
+        ptr<int> slot = &mut values[index];
+        ptr<const int> peek = &values[index];
         return values[values[0]];
     }
 }
 "#;
     let unit = parse_ok(source);
     let body = method_body(&unit, 0, 0);
-    assert_eq!(body.statements.len(), 6);
+    assert_eq!(body.statements.len(), 8);
 
     let Statement::LocalVar(first) = &body.statements[0] else {
         panic!("expected first declaration");
@@ -1617,10 +1619,30 @@ fn pointer_index_expressions_are_postfix_operators() {
     ));
     assert!(matches!(cast_operand.kind, ExpressionKind::Index { .. }));
 
+    let Statement::LocalVar(slot) = &body.statements[5] else {
+        panic!("expected slot declaration");
+    };
+    let ExpressionKind::Unary { operator, operand } = &slot.initializer.as_ref().unwrap().kind
+    else {
+        panic!("expected address-of a pointer index");
+    };
+    assert_eq!(*operator, UnaryOperator::AddressOfMut);
+    assert!(matches!(operand.kind, ExpressionKind::Index { .. }));
+
+    let Statement::LocalVar(peek) = &body.statements[6] else {
+        panic!("expected peek declaration");
+    };
+    let ExpressionKind::Unary { operator, operand } = &peek.initializer.as_ref().unwrap().kind
+    else {
+        panic!("expected address-of a pointer index");
+    };
+    assert_eq!(*operator, UnaryOperator::AddressOf);
+    assert!(matches!(operand.kind, ExpressionKind::Index { .. }));
+
     let Statement::Return {
         value: Some(returned),
         ..
-    } = &body.statements[5]
+    } = &body.statements[7]
     else {
         panic!("expected return");
     };

@@ -1805,6 +1805,11 @@ int *tegal_indexed_ptr(void) {
 int tegal_indexed_third(void) {
     return tegal_indexed[2];
 }
+
+int tegal_bump(int *slot) {
+    *slot += 100;
+    return *slot;
+}
 "#;
 
 const POINTER_INDEXING_PROGRAM: &str = r#"class Native {
@@ -1813,6 +1818,9 @@ const POINTER_INDEXING_PROGRAM: &str = r#"class Native {
 
     @Extern("tegal_indexed_third")
     static int third();
+
+    @Extern("tegal_bump")
+    static int bump(ptr<int> slot);
 }
 
 class Main {
@@ -1831,6 +1839,12 @@ class Main {
             base[index] -= 5;
             System.out.println(base[1]);
             System.out.println(Native.values()[2]);
+            ptr<int> slot = &mut base[1];
+            System.out.println(*slot);
+            ptr<const int> peek = &base[2];
+            System.out.println(*peek);
+            System.out.println(Native.bump(slot));
+            System.out.println(base[1]);
         }
     }
 }
@@ -1890,6 +1904,9 @@ fn build_runs_pointer_indexing_with_extern_c_object() {
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(run.stdout, b"10\n30\n25\n35\n35\n25\n20\n35\n");
+    assert_eq!(
+        run.stdout,
+        b"10\n30\n25\n35\n35\n25\n20\n35\n20\n35\n120\n120\n"
+    );
     assert!(run.stderr.is_empty());
 }

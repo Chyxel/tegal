@@ -5991,3 +5991,132 @@ class A {
         assert_has_code(source, code);
     }
 }
+
+#[test]
+fn address_of_pointer_index_lowers_to_pointer_addition() {
+    let unit = check_ok(
+        r#"class Addr {
+    ptr<int> mutableSlot(ptr<int> values, int index) {
+        unsafe {
+            return &mut values[index];
+        }
+    }
+
+    ptr<const int> readonlySlot(ptr<int> values, int index) {
+        unsafe {
+            return &values[index];
+        }
+    }
+
+    ptr<const int> constSlot(ptr<const int> values, int index) {
+        unsafe {
+            return &values[index];
+        }
+    }
+}
+"#,
+    );
+
+    for (name, expected, pointer) in [
+        ("mutableSlot", "ptr<int>", "ptr<int>"),
+        ("readonlySlot", "ptr<const int>", "ptr<int>"),
+        ("constSlot", "ptr<const int>", "ptr<const int>"),
+    ] {
+        let function = method(&unit, 0, name);
+        let HirStatement::Unsafe { block, .. } = &function.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("expected unsafe block");
+        };
+        let HirStatement::Return {
+            value: Some(value), ..
+        } = &block.statements[0]
+        else {
+            panic!("expected return");
+        };
+        assert_eq!(value.ty.to_string(), expected);
+        let HirExprKind::Binary {
+            left,
+            operator,
+            right,
+        } = &value.kind
+        else {
+            panic!("expected pointer addition");
+        };
+        assert_eq!(*operator, BinaryOperator::Add);
+        assert_eq!(left.ty.to_string(), pointer);
+        assert_eq!(right.ty.to_string(), "int");
+    }
+}
+
+#[test]
+fn address_of_pointer_index_validates_pointer_index_and_safety_context() {
+    for (source, code) in [
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> values) {
+        return &mut values[0];
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    ptr<const int> f(ptr<int> values) {
+        return &values[0];
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<const int> values) {
+        unsafe {
+            return &mut values[0];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(int value) {
+        unsafe {
+            return &mut value[0];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    ptr<Box> f(ptr<Box> values) {
+        unsafe {
+            return &mut values[0];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> values, boolean flag) {
+        unsafe {
+            return &values[flag];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+    ] {
+        assert_has_code(source, code);
+    }
+}

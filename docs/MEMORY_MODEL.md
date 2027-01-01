@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -199,7 +199,10 @@ pointer arithmetic and compound pointer assignment, `ptr<T> - ptr<T>` element
 distance, unsigned pointer ordering comparisons, and (ADR 0025) postfix raw-pointer
 indexing `p[i]`, which is defined as `*(p + i)`, yields the pointee as an lvalue for
 reads and writes, and rejects non-pointer targets, non-C-ABI pointees, non-integer
-indices, and writes through `ptr<const T>` (`TGL-E2034`). Every address-of, dereference,
+indices, and writes through `ptr<const T>` (`TGL-E2034`); ADR 0026 adds address-of a
+pointer index (`&p[i]`/`&mut p[i]` as the computed element address `p + i`, producing
+`ptr<const T>`/`ptr<T>` without loading or storing, and rejecting `&mut` through
+`ptr<const T>` with `TGL-E2034`). Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
 an `unsafe` block
@@ -255,7 +258,9 @@ assignment, and pointer ordering (`TGL-E2028`) and rejects invalid casts, pointe
 arithmetic on non-C-ABI pointees or mismatched targets, and non-pointer-width
 pointer/integer casts (`TGL-E2034`, `TGL-E2006`); ADR 0025 adds postfix `p[i]` indexing
 as `*(p + i)` under the same gate and rejects indexing a non-pointer, non-C-ABI
-pointees, non-integer indices, and writes through `ptr<const T>` (`TGL-E2034`);
+pointees, non-integer indices, and writes through `ptr<const T>` (`TGL-E2034`), and
+ADR 0026 adds address-of a pointer index (`&p[i]`/`&mut p[i]` as pointer addition with
+no indirect access, `&mut` through `ptr<const T>` rejected, `TGL-E2028`, `TGL-E2034`);
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals are the current leak case: a function that
 takes the address of a reference-typed local (or performs reference-typed indirect

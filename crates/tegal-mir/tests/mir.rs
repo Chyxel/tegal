@@ -2418,3 +2418,63 @@ fn pointer_indexing_lowers_to_scaled_addition_and_indirect_access() {
     assert!(text.contains("loadindirect"));
     assert!(text.contains("storeindirect"));
 }
+
+#[test]
+fn address_of_pointer_index_lowers_to_scaled_addition_without_load() {
+    const PROGRAM: &str = r#"class Main {
+    static ptr<int> slot(ptr<int> values, int index) {
+        unsafe {
+            return &mut values[index];
+        }
+    }
+
+    public static void main(String[] args) {
+        int seed = 1;
+        System.out.println(seed);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let slot = function(&unit, "Main.slot");
+    let mut scaled = false;
+    let mut added = false;
+    for block in &slot.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                MirInstruction::Binary {
+                    dest,
+                    operator: MirBinaryOp::Multiply,
+                    left,
+                    right,
+                    ..
+                } => {
+                    assert_eq!(local_type(slot, *dest), MirType::Usize);
+                    assert_eq!(local_type(slot, *left), MirType::Usize);
+                    assert_eq!(local_type(slot, *right), MirType::Usize);
+                    scaled = true;
+                }
+                MirInstruction::Binary {
+                    dest,
+                    operator: MirBinaryOp::Add,
+                    left,
+                    right,
+                    ..
+                } => {
+                    assert_eq!(local_type(slot, *dest), MirType::Pointer);
+                    assert_eq!(local_type(slot, *left), MirType::Pointer);
+                    assert_eq!(local_type(slot, *right), MirType::Pointer);
+                    added = true;
+                }
+                MirInstruction::LoadIndirect { .. } | MirInstruction::StoreIndirect { .. } => {
+                    panic!("address-of a pointer index must not load or store the pointee");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(scaled, "index must be scaled by the element size");
+    assert!(
+        added,
+        "address-of a pointer index must use pointer addition"
+    );
+}

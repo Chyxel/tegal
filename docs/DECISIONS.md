@@ -159,9 +159,12 @@ validated by implementation and tests.
    pointer-related forms gated by `unsafe` (`TGL-E2028`, `TGL-E2034`). ADR 0025 adds
    `p[i]` raw-pointer indexing, which desugars to a dereference of pointer addition and
    is usable as a read or an assignment target in `unsafe` code (`TGL-E2028`,
-   `TGL-E2034`). Floating-point, boolean, and reference casts, function pointers,
+   `TGL-E2034`). ADR 0026 adds address-of a pointer index (`&p[i]`/`&mut p[i]` producing
+   `ptr<const T>`/`ptr<T>` element addresses without a load or store, gated by `unsafe`;
+   `&mut` through `ptr<const T>` rejected with `TGL-E2034`). Floating-point, boolean, and
+   reference casts, function pointers,
    variadic declarations, extern data, inline assembly, C layout/struct rules, array
-   types, `&p[i]` address-of, and pointer lifetime/validity tracking remain
+   types, field address-of, `&*p`, and pointer lifetime/validity tracking remain
    unimplemented; raw pointers are unchecked boundary
    values that can dangle or go out of bounds, so this subset is not a full
    memory-safety claim. Full lifetime/region inference beyond last-use borrow regions,
@@ -207,7 +210,7 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025 subsets: function
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024/ADR 0025/ADR 0026 subsets: function
   pointers, variadic extern declarations, extern data/globals, C struct/layout ABI
   across FFI, pointer lifetime/validity tracking, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind

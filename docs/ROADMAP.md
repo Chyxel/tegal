@@ -24,7 +24,8 @@ last-use borrow regions (ADR 0018), escape analysis and automatic stack placemen
 frame-confined allocations (ADR 0013), explicit `stack`/`heap`/`inline` storage modifiers
 (ADR 0015), deterministic deallocation of non-escaping explicit `heap` locals
 (ADR 0016, ADR 0017), explicit casts and pointer arithmetic (ADR 0024), pointer indexing
-(ADR 0025), and the initial raw-pointer and C ABI FFI subset (ADR 0022); the rest of Phase 5,
+(ADR 0025), address-of a pointer index (ADR 0026), and the initial raw-pointer and C ABI
+FFI subset (ADR 0022); the rest of Phase 5,
 Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
 deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
 in Tegal itself instead of depending on a Rust bootstrap implementation (ADR 0014).
@@ -126,13 +127,13 @@ storage modifiers implemented in ADR 0015, deterministic deallocation of non-esc
 explicit `heap` locals implemented in ADR 0016 with scope-exact destruction in ADR 0017,
 the deterministic `drop()` destructor protocol in ADR 0020, explicit `shared`/`weak`
 local bindings with opt-in ARC in ADR 0021, and the initial raw-pointer/C ABI FFI
-subset in ADR 0022, extended with casts and pointer arithmetic in ADR 0024 and pointer
-indexing in ADR 0025 (partially complete: the
+subset in ADR 0022, extended with casts and pointer arithmetic in ADR 0024, pointer
+indexing in ADR 0025, and address-of a pointer index in ADR 0026 (partially complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
-thread-safe variants), and the remaining raw-pointer/FFI rules beyond ADR 0022/ADR 0024/ADR 0025
-remain unimplemented):
+thread-safe variants), and the remaining raw-pointer/FFI rules beyond
+ADR 0022/ADR 0024/ADR 0025/ADR 0026 remain unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -177,8 +178,8 @@ remain unimplemented):
   another `@Unsafe` method; overrides, implementations, and interface refinements must
   preserve `@Unsafe`; `@Unsafe` cannot be combined with `@NoHeap`; `TGL-E2028`).
   `unsafe` blocks gate raw-pointer operations, pointer `as` casts, pointer arithmetic,
-  pointer indexing, and `@Extern` C ABI calls since ADR 0022/ADR 0024/ADR 0025; integer
-  `as` casts do not need
+  pointer indexing, address-of a pointer index, and `@Extern` C ABI calls since
+  ADR 0022/ADR 0024/ADR 0025/ADR 0026; integer `as` casts do not need
   `unsafe`, and inline assembly is still not implemented.
 - [ ] Raw-pointer operations and C ABI FFI rules (partial: ADR 0022 adds `ptr<T>` and
   `ptr<const T>` types, `&`/`&mut` address-of on locals, `*` read/write dereference,
@@ -191,9 +192,11 @@ remain unimplemented):
   pointer assignment, `ptr<T> - ptr<T>` element distance, and unsigned pointer ordering
   comparisons (`TGL-E2028`, `TGL-E2034`, `TGL-E2006`). ADR 0025 adds postfix `p[i]`
   indexing as `*(p + i)` for reads, writes, and compound assignments (`TGL-E2028`,
-  `TGL-E2034`). Function pointers, variadic
+  `TGL-E2034`). ADR 0026 adds address-of a pointer index: `&p[i]` yields `ptr<const T>`
+  and `&mut p[i]` yields `ptr<T>` as the computed element address `p + i` with no load or
+  store (`TGL-E2028`, `TGL-E2034`). Function pointers, variadic
   declarations, extern data/globals, inline assembly, C layout/struct FFI rules,
-  floating/reference casts, array types, `&p[i]` address-of, and pointer lifetime/validity
+  floating/reference casts, array types, field address-of, `&*p`, and pointer lifetime/validity
   tracking are not implemented; address-of a reference-typed local conservatively
   disables release/drop for reference allocations in that function and can leave
   explicit `heap` objects unfreed (a documented leak in this slice)).

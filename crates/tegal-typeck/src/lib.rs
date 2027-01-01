@@ -4271,6 +4271,24 @@ impl Checker {
         operator: UnaryOperator,
         operand_ast: &Expression,
     ) -> HirExpr {
+        if matches!(
+            operator,
+            UnaryOperator::AddressOf | UnaryOperator::AddressOfMut
+        ) {
+            if let ExpressionKind::Index { target, index } = &operand_ast.kind {
+                let mutable = operator == UnaryOperator::AddressOfMut;
+                self.require_unsafe_context(
+                    ctx,
+                    if mutable {
+                        "taking a mutable raw-pointer address with '&mut' requires an unsafe block or an @Unsafe method"
+                    } else {
+                        "taking a raw-pointer address with '&' requires an unsafe block or an @Unsafe method"
+                    },
+                    expression.span,
+                );
+                return self.check_address_of_index(ctx, expression, target, index, mutable);
+            }
+        }
         let operand = self.check_value(ctx, operand_ast);
         let ty = if operand.ty.is_error() {
             Type::error()
@@ -4631,59 +4649,16 @@ impl Checker {
         let span = expression.span;
         let pointer = self.check_value(ctx, target_ast);
         let index = self.check_value(ctx, index_ast);
-        if pointer.ty.is_error() || index.ty.is_error() {
+        let Some(pointee) =
+            self.check_index_operands(&pointer, &index, write.then_some("assign"), span)
+        else {
             return HirExpr::error(span);
-        }
-        if !pointer.ty.is_pointer() {
-            self.error(
-                "TGL-E2034",
-                format!(
-                    "cannot index value of type '{}'; expected a raw pointer",
-                    pointer.ty
-                ),
-                span,
-            );
-            return HirExpr::error(span);
-        }
-        if !is_c_abi_pointer(&pointer.ty) {
-            self.error(
-                "TGL-E2034",
-                format!(
-                    "cannot index raw pointer '{}'; pointer indexing requires a C ABI-compatible pointee type",
-                    pointer.ty
-                ),
-                span,
-            );
-            return HirExpr::error(span);
-        }
-        if write && matches!(&pointer.ty.kind, TypeKind::Pointer { is_const: true, .. }) {
-            self.error(
-                "TGL-E2034",
-                format!(
-                    "cannot assign through read-only pointer type '{}'",
-                    pointer.ty
-                ),
-                span,
-            );
-            return HirExpr::error(span);
-        }
-        if !is_integer_operand(&index.ty) {
-            self.error(
-                "TGL-E2034",
-                format!("pointer index must be an integer, found '{}'", index.ty),
-                span,
-            );
-            return HirExpr::error(span);
-        }
+        };
         self.require_unsafe_context(
             ctx,
             "indexing a raw pointer requires an unsafe block or an @Unsafe method",
             span,
         );
-        let pointee = match &pointer.ty.kind {
-            TypeKind::Pointer { target, .. } => (**target).clone(),
-            _ => return HirExpr::error(span),
-        };
         let pointer_ty = pointer.ty.clone();
         let address = HirExpr {
             ty: pointer_ty,
@@ -4701,6 +4676,95 @@ impl Checker {
                 operand: Box::new(address),
             },
             span,
+        }
+    }
+
+    fn check_address_of_index(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        target_ast: &Expression,
+        index_ast: &Expression,
+        mutable: bool,
+    ) -> HirExpr {
+        let span = expression.span;
+        let pointer = self.check_value(ctx, target_ast);
+        let index = self.check_value(ctx, index_ast);
+        let Some(pointee) = self.check_index_operands(
+            &pointer,
+            &index,
+            mutable.then_some("take a mutable address"),
+            span,
+        ) else {
+            return HirExpr::error(span);
+        };
+        HirExpr {
+            ty: Type::pointer(pointee, !mutable),
+            kind: HirExprKind::Binary {
+                left: Box::new(pointer),
+                operator: BinaryOperator::Add,
+                right: Box::new(index),
+            },
+            span,
+        }
+    }
+
+    fn check_index_operands(
+        &mut self,
+        pointer: &HirExpr,
+        index: &HirExpr,
+        write_verb: Option<&str>,
+        span: SourceSpan,
+    ) -> Option<Type> {
+        if pointer.ty.is_error() || index.ty.is_error() {
+            return None;
+        }
+        if !pointer.ty.is_pointer() {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot index value of type '{}'; expected a raw pointer",
+                    pointer.ty
+                ),
+                span,
+            );
+            return None;
+        }
+        if !is_c_abi_pointer(&pointer.ty) {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot index raw pointer '{}'; pointer indexing requires a C ABI-compatible pointee type",
+                    pointer.ty
+                ),
+                span,
+            );
+            return None;
+        }
+        if let Some(verb) = write_verb {
+            if matches!(&pointer.ty.kind, TypeKind::Pointer { is_const: true, .. }) {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "cannot {verb} through read-only pointer type '{}'",
+                        pointer.ty
+                    ),
+                    span,
+                );
+                return None;
+            }
+        }
+        if !is_integer_operand(&index.ty) {
+            self.error(
+                "TGL-E2034",
+                format!("pointer index must be an integer, found '{}'", index.ty),
+                span,
+            );
+            return None;
+        }
+        match &pointer.ty.kind {
+            TypeKind::Pointer { target, .. } => Some((**target).clone()),
+            _ => None,
         }
     }
 

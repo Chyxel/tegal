@@ -15,7 +15,7 @@
 # Detailed Product Requirements — Tegal and Gresik
 
 **Status:** draft requirements baseline. The executable subset currently implemented is
-described in `../README.md` and ADR 0001–0006 and ADR 0008–0022; the root `../PRD.md` is the top-level
+described in `../README.md` and ADR 0001–0006 and ADR 0008–0026; the root `../PRD.md` is the top-level
 product summary. Features marked proposed/planned (including the ecosystem primitives in
 §3) are not implemented, mature, or audited.
 
@@ -214,7 +214,8 @@ static/dynamic dispatch work across native builds. Structs remain type-checked o
 Ownership, move, borrow, lifetime checking, deterministic destruction, and negative tests.
 
 **Status:** partially met (Phase 5 subset, ADR 0012, ADR 0013, ADR 0015, ADR 0016,
-ADR 0017, ADR 0018, ADR 0019, ADR 0020, ADR 0021, ADR 0022, ADR 0023, ADR 0024):
+ADR 0017, ADR 0018, ADR 0019, ADR 0020, ADR 0021, ADR 0022, ADR 0023, ADR 0024,
+ADR 0025, ADR 0026):
 definite assignment, explicit `move` of locals, lexically scoped `borrow`/`borrow mut`
 with last-use regions, transitive and whole-program-inferred `@NoHeap` verification
 including unannotated abstract/interface declarations whose effective concrete
@@ -225,14 +226,15 @@ escape rejection, scope-exact deterministic `tegal_free` release of non-escaping
 `heap` locals, the deterministic `drop()` destructor protocol for non-escaping
 allocations, local `shared`/`weak` ARC bindings, and the initial raw-pointer/C ABI FFI
 subset (`ptr<T>`/`ptr<const T>`, `&`/`&mut`/`*`, gated by `unsafe`, and `@Extern`
-declarations linked with `--object`) and the explicit cast and pointer-arithmetic subset
+declarations linked with `--object`), the explicit cast and pointer-arithmetic subset
 (`value as T`, `ptr + int`/`ptr - int`/`ptr - ptr`, pointer relational comparisons, all
-gated by `unsafe`) are implemented and covered by positive/negative tests. Full
+gated by `unsafe`), raw-pointer indexing `p[i]`, and address-of a pointer index
+(`&p[i]`/`&mut p[i]`) are implemented and covered by positive/negative tests. Full
 lifetime/region inference, runtime ownership checks, reclamation of escaping heap
 objects, inline aggregate embedding and static object storage, complete ARC/weak
 coverage, and the remaining raw-pointer/FFI rules (function pointers, variadics, extern
-data, inline assembly, C layout/struct FFI, pointer lifetime tracking) are not
-implemented.
+data, inline assembly, C layout/struct FFI, array types, field address-of, `&*p`, and
+pointer lifetime tracking) are not implemented.
 
 ### MVP-4: Gresik local builds
 Project config, source discovery, build tasks, lockfile format, local path dependencies.

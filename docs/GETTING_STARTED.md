@@ -198,24 +198,28 @@ C ABI-compatible pointees or to `isize`/`usize` in `unsafe`), scaled pointer ari
 pointer assignment, `ptr<T> - ptr<T>` element distance, and unsigned pointer ordering
 comparisons (`TGL-E2028`, `TGL-E2034`). ADR 0025 adds postfix `p[i]` raw-pointer
 indexing as `*(p + i)`, usable for reads, assignments, and compound assignments such as
-`p[i] += 1` (`TGL-E2028`, `TGL-E2034`). Raw pointers are unchecked and not
+`p[i] += 1` (`TGL-E2028`, `TGL-E2034`). ADR 0026 adds address-of a pointer index:
+`&p[i]` produces `ptr<const T>` and `&mut p[i]` produces `ptr<T>` as the computed element
+address `p + i` without loading or storing (`TGL-E2028`, `TGL-E2034`). Raw pointers are
+unchecked and not
 lifetime-tracked; taking the address of a reference-typed local conservatively disables
 automatic release/drop for reference allocations in that function, so explicit `heap`
 objects there are never freed and leak in this subset. Floating-point/reference casts,
-function pointers, variadics, extern data, inline assembly, C layout rules, arrays, and
-pointer lifetime tracking remain unimplemented.
+function pointers, variadics, extern data, inline assembly, C layout rules, arrays,
+field address-of, `&*p`, and pointer lifetime tracking remain unimplemented.
 
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0025, and current
+0008–0026, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
 and locals, control flow, and the `print`/`println` builtins; code generation covers the
 initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), the initial OOP
 object model (ADR 0011), and the initial raw-pointer/C ABI FFI slice with casts,
-pointer arithmetic, and pointer indexing (ADR 0022, ADR 0024, ADR 0025). Structs,
+pointer arithmetic, pointer indexing, and address-of a pointer index (ADR 0022, ADR 0024,
+ADR 0025, ADR 0026). Structs,
 arrays, generics, overloading, and exceptions are still
 type-checking-only or unsupported.
 
