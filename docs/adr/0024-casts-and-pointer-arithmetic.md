@@ -135,8 +135,8 @@ code still owns those contracts.
   `ptr<Enum>`, or `ptr<String>`, and no C struct/union layout rules; element sizes
   are limited to the scalar sizes listed above, so arrays of objects and field
   offsets are not expressible.
-- No array types or `p[i]` indexing syntax; indexing must be written with pointer
-  arithmetic and dereference. No pointer difference across different pointee types.
+- No array types; raw-pointer indexing `p[i]` is specified separately in
+  ADR 0025. No pointer difference across different pointee types.
 - No pointer validity, alignment, bounds, aliasing, provenance, or lifetime tracking;
   pointer arithmetic can still form a dangling or out-of-bounds pointer and
   dereferencing it is undefined behavior at the native level. Comparing pointers

@@ -1383,6 +1383,18 @@ impl<'a> Parser<'a> {
                     },
                     span,
                 };
+            } else if self.check(TokenKind::LBracket) {
+                self.advance();
+                let index = self.parse_expression()?;
+                let _ = self.expect_kind(TokenKind::RBracket, "']' to close pointer index");
+                let span = self.join(expression.span(), self.last_span());
+                expression = Expression {
+                    kind: ExpressionKind::Index {
+                        target: Box::new(expression),
+                        index: Box::new(index),
+                    },
+                    span,
+                };
             } else {
                 break;
             }

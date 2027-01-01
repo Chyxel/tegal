@@ -2333,3 +2333,88 @@ fn pointer_ordering_lowers_to_pointer_comparisons() {
             ))
     );
 }
+
+#[test]
+fn pointer_indexing_lowers_to_scaled_addition_and_indirect_access() {
+    const PROGRAM: &str = r#"class Main {
+    static int read(ptr<int> values, int index) {
+        unsafe {
+            return values[index];
+        }
+    }
+
+    static void write(ptr<int> values, int index, int value) {
+        unsafe {
+            values[index] = value;
+        }
+    }
+
+    public static void main(String[] args) {
+        int seed = 1;
+        System.out.println(seed);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+
+    let read = function(&unit, "Main.read");
+    let mut scaled = false;
+    let mut added = false;
+    let mut loaded = false;
+    for block in &read.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                MirInstruction::Binary {
+                    dest,
+                    operator: MirBinaryOp::Multiply,
+                    left,
+                    right,
+                    ..
+                } => {
+                    assert_eq!(local_type(read, *left), MirType::Usize);
+                    assert_eq!(local_type(read, *right), MirType::Usize);
+                    assert_eq!(local_type(read, *dest), MirType::Usize);
+                    scaled = true;
+                }
+                MirInstruction::Binary {
+                    dest,
+                    operator: MirBinaryOp::Add,
+                    left,
+                    right,
+                    ..
+                } => {
+                    assert_eq!(local_type(read, *left), MirType::Pointer);
+                    assert_eq!(local_type(read, *right), MirType::Pointer);
+                    assert_eq!(local_type(read, *dest), MirType::Pointer);
+                    added = true;
+                }
+                MirInstruction::LoadIndirect { dest, pointer, .. } => {
+                    assert_eq!(local_type(read, *dest), MirType::Int);
+                    assert_eq!(local_type(read, *pointer), MirType::Pointer);
+                    loaded = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(scaled, "index must be scaled by the element size");
+    assert!(added, "pointer indexing must use pointer addition");
+    assert!(loaded, "pointer indexing must load through the pointer");
+
+    let write = function(&unit, "Main.write");
+    let store = write
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            MirInstruction::StoreIndirect { pointer, value, .. } => Some((*pointer, *value)),
+            _ => None,
+        })
+        .expect("indirect store instruction");
+    assert_eq!(local_type(write, store.0), MirType::Pointer);
+    assert_eq!(local_type(write, store.1), MirType::Int);
+
+    let text = dump::unit(&unit);
+    assert!(text.contains("loadindirect"));
+    assert!(text.contains("storeindirect"));
+}

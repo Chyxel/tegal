@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -196,17 +196,22 @@ methods annotated `@Extern("symbol")` with C ABI-compatible signatures. ADR 0024
 explicit `as` casts (integer narrowing/widening in safe code; C ABI-compatible
 pointer casts between C ABI-compatible pointees or to `isize`/`usize` in `unsafe`), scaled
 pointer arithmetic and compound pointer assignment, `ptr<T> - ptr<T>` element
-distance, and unsigned pointer ordering comparisons. Every address-of, dereference,
-indirect write, pointer cast, pointer arithmetic operation, compound pointer
-assignment, pointer ordering comparison, and `@Extern` call requires an `unsafe` block
+distance, unsigned pointer ordering comparisons, and (ADR 0025) postfix raw-pointer
+indexing `p[i]`, which is defined as `*(p + i)`, yields the pointee as an lvalue for
+reads and writes, and rejects non-pointer targets, non-C-ABI pointees, non-integer
+indices, and writes through `ptr<const T>` (`TGL-E2034`). Every address-of, dereference,
+pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
+compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
+an `unsafe` block
 or `@Unsafe` method (`TGL-E2028`); `@Extern` is implicitly `@Unsafe` and rejected with
 `@NoHeap`. External symbols are linked from precompiled objects passed with
 `tegalc build --object <PATH>`. Address-taken reference locals conservatively disable
 automatic release/drop for reference allocations in the function, so explicit `heap`
 objects there are never freed and leak in this subset (see §9). Raw pointers are
 unchecked boundary values with no lifetime or validity tracking: they can be null,
-dangle, be freed by C, or drift out of bounds through pointer arithmetic, and
-`unsafe` code owns those invariants. Floating/boolean/reference casts, manual
+dangle, be freed by C, or drift out of bounds through pointer arithmetic or indexing,
+and `unsafe` code owns those invariants. Floating/boolean/reference casts, array types
+and bounds-checked indexing, manual
 allocation APIs, inline assembly, function pointers, variadics, extern data, and C
 layout/struct FFI rules remain unimplemented. `@Unsafe` cannot be combined with
 `@NoHeap` (`TGL-E2028`), a `@NoHeap` method rejects `unsafe` blocks (`TGL-E2027`), and
@@ -248,7 +253,9 @@ method (`TGL-E2028`), writes through `ptr<const T>` and invalid pointer shapes/u
 ADR 0024 extends the gate to pointer casts, pointer arithmetic, compound pointer
 assignment, and pointer ordering (`TGL-E2028`) and rejects invalid casts, pointer
 arithmetic on non-C-ABI pointees or mismatched targets, and non-pointer-width
-pointer/integer casts (`TGL-E2034`, `TGL-E2006`);
+pointer/integer casts (`TGL-E2034`, `TGL-E2006`); ADR 0025 adds postfix `p[i]` indexing
+as `*(p + i)` under the same gate and rejects indexing a non-pointer, non-C-ABI
+pointees, non-integer indices, and writes through `ptr<const T>` (`TGL-E2034`);
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals are the current leak case: a function that
 takes the address of a reference-typed local (or performs reference-typed indirect

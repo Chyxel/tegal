@@ -37,8 +37,10 @@ compilation for single- and multi-file programs (see
 `docs/adr/0010-dwarf-debug-information.md`,
 `docs/adr/0011-oop-object-model.md`,
 `docs/adr/0012-initial-memory-safety-analysis.md`,
-`docs/adr/0013-escape-analysis-and-stack-placement.md`, and
-`docs/adr/0022-raw-pointers-and-c-abi-ffi.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0013-escape-analysis-and-stack-placement.md`,
+`docs/adr/0022-raw-pointers-and-c-abi-ffi.md`,
+`docs/adr/0024-casts-and-pointer-arithmetic.md`, and
+`docs/adr/0025-pointer-indexing.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -78,13 +80,15 @@ release/drop so explicit `heap` objects in that function can leak. ADR 0024 adds
 explicit `as` casts (integer narrowing/widening in safe code, plus `unsafe`-gated
 pointer casts between C ABI-compatible pointees or `isize`/`usize`), scaled raw-pointer arithmetic
 and compound pointer assignment, `ptr<T> - ptr<T>` element distance, and unsigned
-pointer ordering comparisons (`TGL-E2028`, `TGL-E2034`, `TGL-E2006`).
+pointer ordering comparisons (`TGL-E2028`, `TGL-E2034`, `TGL-E2006`). ADR 0025 adds
+postfix `p[i]` raw-pointer indexing (read, assignment target, and compound assignment,
+`unsafe`-gated and restricted to C ABI-compatible pointees; `TGL-E2028`, `TGL-E2034`).
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
 Full lifetime/region inference, complete ARC/weak coverage, remaining raw-pointer/FFI
 rules (function pointers, variadics, extern data, inline assembly, C layout rules,
-floating/reference casts, and pointer lifetime tracking), and full memory-safety claims
+floating/reference casts, array types, and pointer lifetime tracking), and full memory-safety claims
 are not implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
 and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
 schemas are planned interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
@@ -99,8 +103,8 @@ implements the initial OOP subset with member-level access control (ADR 0008, AD
 Phase 5 implements partial memory-safety slices: static analysis and the `@Unsafe`/`unsafe`
 boundary gate (ADR 0012), escape analysis and stack placement (ADR 0013), explicit
 storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bindings
-(ADR 0021), the initial raw-pointer/C ABI FFI subset with casts and pointer arithmetic
-(ADR 0022, ADR 0024), and whole-program
+(ADR 0021), the initial raw-pointer/C ABI FFI subset with casts, pointer arithmetic,
+and pointer indexing (ADR 0022, ADR 0024, ADR 0025), and whole-program
 no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
 ADR 0023); the Phase 5 exit
 gate is not met and the rest of Phase 5 remains open. Phase 6

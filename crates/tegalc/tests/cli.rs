@@ -1795,3 +1795,101 @@ fn build_runs_pointer_arithmetic_and_casts_with_extern_c_object() {
     assert_eq!(run.stdout, b"44\n-1\n1\n10\n30\n31\n2\n20\n10\n10\n10\n");
     assert!(run.stderr.is_empty());
 }
+
+const POINTER_INDEXING_C_SOURCE: &str = r#"static int tegal_indexed[3] = {10, 20, 30};
+
+int *tegal_indexed_ptr(void) {
+    return tegal_indexed;
+}
+
+int tegal_indexed_third(void) {
+    return tegal_indexed[2];
+}
+"#;
+
+const POINTER_INDEXING_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_indexed_ptr")
+    static ptr<int> values();
+
+    @Extern("tegal_indexed_third")
+    static int third();
+}
+
+class Main {
+    public static void main(String[] args) {
+        unsafe {
+            ptr<int> base = Native.values();
+            System.out.println(base[0]);
+            System.out.println(base[2]);
+            base[1] = 25;
+            System.out.println(base[1]);
+            base[2] += 5;
+            System.out.println(base[2]);
+            System.out.println(Native.third());
+            int index = 1;
+            System.out.println(base[index]);
+            base[index] -= 5;
+            System.out.println(base[1]);
+            System.out.println(Native.values()[2]);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_pointer_indexing_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-pointer-indexing");
+    let c_source = dir.join("indexed.c");
+    let object = dir.join(if cfg!(windows) {
+        "indexed.obj"
+    } else {
+        "indexed.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("pointer-indexing"));
+    std::fs::write(&c_source, POINTER_INDEXING_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, POINTER_INDEXING_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"10\n30\n25\n35\n35\n25\n20\n35\n");
+    assert!(run.stderr.is_empty());
+}

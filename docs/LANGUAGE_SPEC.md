@@ -67,7 +67,7 @@ Proposed types:
 
 Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only pointee)
 are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts and raw
-pointer arithmetic in ADR 0024; see §13.
+pointer arithmetic in ADR 0024 and raw-pointer indexing (`p[i]`) in ADR 0025; see §13.
 
 Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
 rules must be specified before stabilization.
@@ -477,9 +477,10 @@ and C ABI FFI declarations to that gate:
   `final` local is rejected (`TGL-E2008`), and borrow/`shared`/`weak` bindings cannot be
   addressed (`TGL-E2034`). `*p` reads the pointee and `*p = value` writes through a
   `ptr<T>`; writing through `ptr<const T>` or dereferencing a non-pointer is rejected
-  (`TGL-E2034`). Every address-of, dereference, indirect write, pointer cast, pointer
-  arithmetic operation, compound pointer assignment, pointer ordering comparison, and
-  `@Extern` call requires an `unsafe` block or `@Unsafe` method (`TGL-E2028`).
+  (`TGL-E2034`). Every address-of, dereference, pointer index read or write, indirect
+  write, pointer cast, pointer arithmetic operation, compound pointer assignment,
+  pointer ordering comparison, and `@Extern` call requires an `unsafe` block or
+  `@Unsafe` method (`TGL-E2028`).
 - **Casts (`as`).** `expression as Type` is an explicit value cast (ADR 0024). Casts
   bind tighter than multiplicative operators and looser than unary operators, and chain
   left-to-right. Integer-to-integer casts between integer primitives widen with sign or
@@ -499,6 +500,18 @@ and C ABI FFI declarations to that gate:
   invalid operand combinations and non-C-ABI pointees are rejected (`TGL-E2034`), and
   other operators on pointers remain `TGL-E2006`. Pointer arithmetic has no bounds,
   validity, alignment, or lifetime checks.
+- **Pointer indexing (`p[i]`).** Postfix `expression[index]` is parsed next to member
+  access and calls, so it binds tighter than unary operators, casts, and binary
+  operators, chains left-to-right (`p[i][j]`), and takes a full expression as the index
+  (ADR 0025). It is defined as `*(p + i)` under the pointer-arithmetic rules above: the
+  target must be a raw pointer with a C ABI-compatible pointee, the index must be an
+  integer primitive scaled by the pointee byte size, and reading `p[i]` yields the
+  pointee type. `p[i]` is an lvalue: `p[i] = value` and compound assignments such as
+  `p[i] += 1` write through the computed pointer, writing through `ptr<const T>` is
+  rejected (`TGL-E2034`), and reading `ptr<const T>` is allowed. Indexing a non-pointer,
+  a non-C-ABI pointee, or using a non-integer index is rejected (`TGL-E2034`); indexing
+  has no bounds, null, alignment, or validity checks and requires `unsafe`
+  (`TGL-E2028`).
 - **Extern declarations.** `@Extern("symbol")` is accepted on bodyless, non-abstract,
   static class methods only and requires a valid C identifier symbol argument
   (`TGL-E2034`; duplicate annotations `TGL-E2003`). `@Extern` methods are implicitly
@@ -511,8 +524,8 @@ and C ABI FFI declarations to that gate:
   `tegalc build --object <PATH>`.
 - **Limitations.** Floating-point/boolean/reference casts, function-pointer types,
   variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
-  rules, arrays and `p[n]` indexing, pointer arithmetic over non-C-ABI pointees, and
-  pointer lifetime/validity tracking remain unimplemented. Raw pointers are not
+  rules, array types, `&p[i]` address-of, pointer arithmetic over non-C-ABI pointees,
+  and pointer lifetime/validity tracking remain unimplemented. Raw pointers are not
   lifetime- or validity-checked; they may be null or dangle, pointer arithmetic may
   form out-of-bounds or dangling pointers, and `unsafe` code is responsible for
   upholding pointer and C ABI invariants. Escape analysis treats address-of a

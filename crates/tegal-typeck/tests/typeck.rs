@@ -1,6 +1,6 @@
 //! Integration tests for name resolution, type checking, and HIR lowering.
 
-use tegal_ast::{OwnershipKind, PrimitiveType, StorageClass};
+use tegal_ast::{BinaryOperator, OwnershipKind, PrimitiveType, StorageClass, UnaryOperator};
 use tegal_diagnostics::Diagnostic;
 use tegal_hir::{
     BorrowKind, BuiltinFunction, CallTarget, HirExprKind, HirStatement, HirUnit, MemberVisibility,
@@ -5754,4 +5754,240 @@ class A {
 }
 "#,
     );
+}
+
+#[test]
+fn pointer_index_expressions_lower_to_dereferenced_pointer_addition() {
+    let unit = check_ok(
+        r#"class Indexed {
+    int read(ptr<int> values, int index) {
+        unsafe {
+            return values[index];
+        }
+    }
+
+    void write(ptr<int> values, int index, int value) {
+        unsafe {
+            values[index] = value;
+            values[index] += 2;
+        }
+    }
+
+    int nested(ptr<int> values) {
+        unsafe {
+            return values[values[0]];
+        }
+    }
+
+    int readonly(ptr<const int> values, int index) {
+        unsafe {
+            return values[index];
+        }
+    }
+}
+"#,
+    );
+
+    let read = method(&unit, 0, "read");
+    let HirStatement::Unsafe { block, .. } = &read.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &block.statements[0]
+    else {
+        panic!("expected return");
+    };
+    assert_eq!(value.ty.to_string(), "int");
+    let HirExprKind::Unary {
+        operator: UnaryOperator::Dereference,
+        operand,
+    } = &value.kind
+    else {
+        panic!("expected dereference of a pointer addition");
+    };
+    assert_eq!(operand.ty.to_string(), "ptr<int>");
+    let HirExprKind::Binary {
+        left,
+        operator,
+        right,
+    } = &operand.kind
+    else {
+        panic!("expected pointer addition");
+    };
+    assert_eq!(*operator, BinaryOperator::Add);
+    assert_eq!(left.ty.to_string(), "ptr<int>");
+    assert_eq!(right.ty.to_string(), "int");
+
+    let write = method(&unit, 0, "write");
+    let HirStatement::Unsafe { block, .. } = &write.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Expression { expression, .. } = &block.statements[0] else {
+        panic!("expected assignment statement");
+    };
+    let HirExprKind::Assignment {
+        target,
+        operator: tegal_ast::AssignmentOperator::Assign,
+        value,
+    } = &expression.kind
+    else {
+        panic!("expected plain assignment");
+    };
+    assert_eq!(target.ty.to_string(), "int");
+    assert_eq!(value.ty.to_string(), "int");
+    assert!(matches!(
+        &target.kind,
+        HirExprKind::Unary {
+            operator: UnaryOperator::Dereference,
+            ..
+        }
+    ));
+    let HirStatement::Expression { expression, .. } = &block.statements[1] else {
+        panic!("expected compound assignment statement");
+    };
+    let HirExprKind::Assignment {
+        target,
+        operator: tegal_ast::AssignmentOperator::AddAssign,
+        value,
+    } = &expression.kind
+    else {
+        panic!("expected compound assignment");
+    };
+    assert_eq!(target.ty.to_string(), "int");
+    assert_eq!(value.ty.to_string(), "int");
+    assert_eq!(expression.ty.to_string(), "int");
+
+    let nested = method(&unit, 0, "nested");
+    let HirStatement::Unsafe { block, .. } = &nested.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &block.statements[0]
+    else {
+        panic!("expected return");
+    };
+    let HirExprKind::Unary { operand, .. } = &value.kind else {
+        panic!("expected outer dereference");
+    };
+    let HirExprKind::Binary { left, right, .. } = &operand.kind else {
+        panic!("expected outer pointer addition");
+    };
+    assert_eq!(left.ty.to_string(), "ptr<int>");
+    assert_eq!(right.ty.to_string(), "int");
+    assert!(matches!(
+        &right.kind,
+        HirExprKind::Unary {
+            operator: UnaryOperator::Dereference,
+            ..
+        }
+    ));
+
+    let readonly = method(&unit, 0, "readonly");
+    let HirStatement::Unsafe { block, .. } = &readonly.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &block.statements[0]
+    else {
+        panic!("expected return");
+    };
+    assert_eq!(value.ty.to_string(), "int");
+}
+
+#[test]
+fn pointer_indexing_validates_pointer_index_and_safety_context() {
+    for (source, code) in [
+        (
+            r#"class A {
+    int f(int value) {
+        unsafe {
+            return value[0];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    int f(ptr<int> values) {
+        unsafe {
+            return values[values];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    int f(ptr<int> values) {
+        unsafe {
+            return values[1.5];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    int f(ptr<Box> values) {
+        unsafe {
+            return values[0];
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    int f(ptr<int> values) {
+        return values[0];
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    void f(ptr<int> values) {
+        values[0] = 1;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    void f(ptr<const int> values) {
+        unsafe {
+            values[0] = 1;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    void f(ptr<const int> values) {
+        unsafe {
+            values[0] += 1;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+    ] {
+        assert_has_code(source, code);
+    }
 }

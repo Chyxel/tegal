@@ -196,7 +196,9 @@ signatures/symbols report `TGL-E2034`/`TGL-E2005`. ADR 0024 adds explicit `as` c
 (integer narrowing/widening in safe code; C ABI-compatible pointer casts between
 C ABI-compatible pointees or to `isize`/`usize` in `unsafe`), scaled pointer arithmetic and compound
 pointer assignment, `ptr<T> - ptr<T>` element distance, and unsigned pointer ordering
-comparisons (`TGL-E2028`, `TGL-E2034`). Raw pointers are unchecked and not
+comparisons (`TGL-E2028`, `TGL-E2034`). ADR 0025 adds postfix `p[i]` raw-pointer
+indexing as `*(p + i)`, usable for reads, assignments, and compound assignments such as
+`p[i] += 1` (`TGL-E2028`, `TGL-E2034`). Raw pointers are unchecked and not
 lifetime-tracked; taking the address of a reference-typed local conservatively disables
 automatic release/drop for reference allocations in that function, so explicit `heap`
 objects there are never freed and leak in this subset. Floating-point/reference casts,
@@ -206,14 +208,14 @@ pointer lifetime tracking remain unimplemented.
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0024, and current
+0008–0025, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
 and locals, control flow, and the `print`/`println` builtins; code generation covers the
 initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), the initial OOP
-object model (ADR 0011), and the initial raw-pointer/C ABI FFI slice with casts and
-pointer arithmetic (ADR 0022, ADR 0024). Structs,
+object model (ADR 0011), and the initial raw-pointer/C ABI FFI slice with casts,
+pointer arithmetic, and pointer indexing (ADR 0022, ADR 0024, ADR 0025). Structs,
 arrays, generics, overloading, and exceptions are still
 type-checking-only or unsupported.
 

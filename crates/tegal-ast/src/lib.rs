@@ -783,6 +783,13 @@ pub enum ExpressionKind {
         /// The target type after `as`.
         ty: TypeRef,
     },
+    /// A raw-pointer index such as `values[1]` (ADR 0025).
+    Index {
+        /// The pointer expression before the bracket.
+        target: Box<Expression>,
+        /// The index expression inside the bracket.
+        index: Box<Expression>,
+    },
     /// An explicit ownership move such as `move user`.
     Move(Box<Expression>),
 }

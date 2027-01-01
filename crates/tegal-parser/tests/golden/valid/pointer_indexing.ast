@@ -1,0 +1,10 @@
+unit
+  class Indexing
+    method read(ptr<int> values, int index): int
+      block
+        return index(ident(values), ident(index))
+    method write(ptr<int> values, int index, int value): int
+      block
+        expr-stmt assign(=, index(ident(values), ident(index)), ident(value))
+        expr-stmt assign(+=, index(ident(values), ident(index)), int(2))
+        return binary(+, index(ident(values), int(0)), index(ident(values), ident(index)))

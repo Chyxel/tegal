@@ -1528,3 +1528,114 @@ fn cast_expressions_bind_tighter_than_multiplicative_operators() {
         TypeRefKind::Primitive(PrimitiveType::U8)
     ));
 }
+
+#[test]
+fn pointer_index_expressions_are_postfix_operators() {
+    let source = r#"class P {
+    int f(ptr<int> values, int index) {
+        int first = values[index];
+        values[index] = first;
+        values[index] += 2;
+        int negated = -values[index];
+        long widened = values[index] as long;
+        return values[values[0]];
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let body = method_body(&unit, 0, 0);
+    assert_eq!(body.statements.len(), 6);
+
+    let Statement::LocalVar(first) = &body.statements[0] else {
+        panic!("expected first declaration");
+    };
+    let ExpressionKind::Index { target, index } = &first.initializer.as_ref().unwrap().kind else {
+        panic!("expected index expression");
+    };
+    assert!(matches!(
+        target.kind,
+        ExpressionKind::Identifier(ref ident) if ident.name == "values"
+    ));
+    assert!(matches!(
+        index.kind,
+        ExpressionKind::Identifier(ref ident) if ident.name == "index"
+    ));
+
+    let Statement::Expression { expression, .. } = &body.statements[1] else {
+        panic!("expected assignment statement");
+    };
+    let ExpressionKind::Assignment {
+        target,
+        operator,
+        value,
+    } = &expression.kind
+    else {
+        panic!("expected assignment");
+    };
+    assert_eq!(*operator, AssignmentOperator::Assign);
+    assert!(matches!(target.kind, ExpressionKind::Index { .. }));
+    assert!(matches!(
+        value.kind,
+        ExpressionKind::Identifier(ref ident) if ident.name == "first"
+    ));
+
+    let Statement::Expression { expression, .. } = &body.statements[2] else {
+        panic!("expected compound assignment statement");
+    };
+    let ExpressionKind::Assignment {
+        target, operator, ..
+    } = &expression.kind
+    else {
+        panic!("expected compound assignment");
+    };
+    assert_eq!(*operator, AssignmentOperator::AddAssign);
+    assert!(matches!(target.kind, ExpressionKind::Index { .. }));
+
+    let Statement::LocalVar(negated) = &body.statements[3] else {
+        panic!("expected negated declaration");
+    };
+    let ExpressionKind::Unary { operator, operand } = &negated.initializer.as_ref().unwrap().kind
+    else {
+        panic!("expected unary negation of an index");
+    };
+    assert_eq!(*operator, UnaryOperator::Negate);
+    assert!(matches!(operand.kind, ExpressionKind::Index { .. }));
+
+    let Statement::LocalVar(widened) = &body.statements[4] else {
+        panic!("expected widened declaration");
+    };
+    let ExpressionKind::Cast {
+        expression: cast_operand,
+        ty,
+    } = &widened.initializer.as_ref().unwrap().kind
+    else {
+        panic!("expected cast of an index");
+    };
+    assert!(matches!(
+        ty.kind,
+        TypeRefKind::Primitive(PrimitiveType::Long)
+    ));
+    assert!(matches!(cast_operand.kind, ExpressionKind::Index { .. }));
+
+    let Statement::Return {
+        value: Some(returned),
+        ..
+    } = &body.statements[5]
+    else {
+        panic!("expected return");
+    };
+    let ExpressionKind::Index { index: nested, .. } = &returned.kind else {
+        panic!("expected nested index");
+    };
+    let ExpressionKind::Index {
+        target: inner_target,
+        ..
+    } = &nested.kind
+    else {
+        panic!("expected inner index as the outer index expression");
+    };
+    assert!(matches!(
+        inner_target.kind,
+        ExpressionKind::Identifier(ref ident) if ident.name == "values"
+    ));
+}

@@ -425,6 +425,21 @@ fn formats_casts_and_pointer_arithmetic() {
 }
 
 #[test]
+fn formats_pointer_indexing() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{static int f(ptr<int> values,int index){int first=values[index];values[index]=first+1;values[index]+=2;int negated=-values[index];long widened=values[index] as long;return values[values[0]];}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    static int f(ptr<int> values, int index) {\n        int first = values[index];\n        values[index] = first + 1;\n        values[index] += 2;\n        int negated = -values[index];\n        long widened = values[index] as long;\n        return values[values[0]];\n    }\n}\n"
+    );
+    let reparsed = format_source(FileId::new(0), &formatted).unwrap();
+    assert_eq!(reparsed, formatted);
+}
+
+#[test]
 fn comments_are_dropped_by_the_ast_baseline() {
     let formatted = format_source(FileId::new(0), "// leading\nclass A { /* inner */ }\n").unwrap();
     assert_eq!(formatted, "class A {}\n");

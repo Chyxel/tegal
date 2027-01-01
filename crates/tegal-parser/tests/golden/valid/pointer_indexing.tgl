@@ -1,0 +1,11 @@
+class Indexing {
+    int read(ptr<int> values, int index) {
+        return values[index];
+    }
+
+    int write(ptr<int> values, int index, int value) {
+        values[index] = value;
+        values[index] += 2;
+        return values[0] + values[index];
+    }
+}

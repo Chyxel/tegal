@@ -54,8 +54,8 @@
 //!   non-abstract instance method of a class with no parameters and a `void`
 //!   return type) or a direct call to a destructor.
 //! - `TGL-E2034`: invalid raw-pointer, cast, or `@Extern` declaration/use (pointer
-//!   type restrictions, address-of/dereference rules, invalid casts and
-//!   raw-pointer arithmetic, `@Extern` declaration shape, and C ABI signature
+//!   type restrictions, address-of/dereference rules, invalid casts,
+//!   raw-pointer arithmetic and pointer indexing, `@Extern` declaration shape, and C ABI signature
 //!   restrictions).
 
 use std::collections::{HashMap, HashSet};
@@ -3290,6 +3290,9 @@ impl Checker {
                 expression: inner,
                 ty,
             } => self.check_cast(ctx, expression, inner, ty),
+            ExpressionKind::Index { target, index } => {
+                self.check_index(ctx, expression, target, index, false)
+            }
             ExpressionKind::Move(inner) => {
                 let lowered = self.check_value(ctx, inner);
                 let ty = lowered.ty.clone();
@@ -4617,6 +4620,90 @@ impl Checker {
         }
     }
 
+    fn check_index(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        target_ast: &Expression,
+        index_ast: &Expression,
+        write: bool,
+    ) -> HirExpr {
+        let span = expression.span;
+        let pointer = self.check_value(ctx, target_ast);
+        let index = self.check_value(ctx, index_ast);
+        if pointer.ty.is_error() || index.ty.is_error() {
+            return HirExpr::error(span);
+        }
+        if !pointer.ty.is_pointer() {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot index value of type '{}'; expected a raw pointer",
+                    pointer.ty
+                ),
+                span,
+            );
+            return HirExpr::error(span);
+        }
+        if !is_c_abi_pointer(&pointer.ty) {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot index raw pointer '{}'; pointer indexing requires a C ABI-compatible pointee type",
+                    pointer.ty
+                ),
+                span,
+            );
+            return HirExpr::error(span);
+        }
+        if write && matches!(&pointer.ty.kind, TypeKind::Pointer { is_const: true, .. }) {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot assign through read-only pointer type '{}'",
+                    pointer.ty
+                ),
+                span,
+            );
+            return HirExpr::error(span);
+        }
+        if !is_integer_operand(&index.ty) {
+            self.error(
+                "TGL-E2034",
+                format!("pointer index must be an integer, found '{}'", index.ty),
+                span,
+            );
+            return HirExpr::error(span);
+        }
+        self.require_unsafe_context(
+            ctx,
+            "indexing a raw pointer requires an unsafe block or an @Unsafe method",
+            span,
+        );
+        let pointee = match &pointer.ty.kind {
+            TypeKind::Pointer { target, .. } => (**target).clone(),
+            _ => return HirExpr::error(span),
+        };
+        let pointer_ty = pointer.ty.clone();
+        let address = HirExpr {
+            ty: pointer_ty,
+            kind: HirExprKind::Binary {
+                left: Box::new(pointer),
+                operator: BinaryOperator::Add,
+                right: Box::new(index),
+            },
+            span,
+        };
+        HirExpr {
+            ty: pointee,
+            kind: HirExprKind::Unary {
+                operator: UnaryOperator::Dereference,
+                operand: Box::new(address),
+            },
+            span,
+        }
+    }
+
     fn pointer_arithmetic_result(
         &mut self,
         ctx: &mut FnContext,
@@ -4889,6 +4976,9 @@ impl Checker {
                 operator: UnaryOperator::Dereference,
                 operand,
             } => self.check_deref_lvalue(ctx, target, operand),
+            ExpressionKind::Index { target, index } => {
+                self.check_index(ctx, target, target, index, true)
+            }
             _ => {
                 self.error(
                     "TGL-E2008",

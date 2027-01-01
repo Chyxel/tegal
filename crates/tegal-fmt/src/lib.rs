@@ -517,6 +517,12 @@ impl Printer {
                 self.out.push_str(" as ");
                 self.out.push_str(&type_text(ty));
             }
+            ExpressionKind::Index { target, index } => {
+                self.write_expr(target, PREC_POSTFIX);
+                self.out.push('[');
+                self.write_expr(index, PREC_ASSIGNMENT);
+                self.out.push(']');
+            }
             ExpressionKind::Move(inner) => {
                 self.out.push_str("move ");
                 self.write_expr(inner, PREC_UNARY);
@@ -592,7 +598,9 @@ fn expression_precedence(expression: &Expression) -> u8 {
         ExpressionKind::Binary { operator, .. } => binary_precedence(*operator),
         ExpressionKind::Cast { .. } => PREC_CAST,
         ExpressionKind::Unary { .. } | ExpressionKind::Move(_) => PREC_UNARY,
-        ExpressionKind::FieldAccess { .. } | ExpressionKind::Call { .. } => PREC_POSTFIX,
+        ExpressionKind::FieldAccess { .. }
+        | ExpressionKind::Call { .. }
+        | ExpressionKind::Index { .. } => PREC_POSTFIX,
         ExpressionKind::Literal(_)
         | ExpressionKind::Identifier(_)
         | ExpressionKind::This

@@ -40,6 +40,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0022 — Raw pointers and C ABI FFI (`ptr<T>`, `@Extern("symbol")`)](0022-raw-pointers-and-c-abi-ffi.md)
 - [0023 — Abstract/interface no-heap inference](0023-abstract-interface-no-heap-inference.md)
 - [0024 — Explicit `as` casts and raw-pointer arithmetic](0024-casts-and-pointer-arithmetic.md)
+- [0025 — Raw-pointer indexing (`p[i]`)](0025-pointer-indexing.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -105,4 +106,8 @@ pointees or to `isize`/`usize`), scaled raw-pointer arithmetic and compound assi
 and pointer ordering comparisons (pointer forms gated by `unsafe`/`@Unsafe`);
 float/reference casts,
 function pointers, variadic declarations, extern data, inline assembly, C
-layout/struct rules, and pointer lifetime tracking remain unimplemented.
+layout/struct rules, and pointer lifetime tracking remain unimplemented. ADR 0025 is
+accepted and adds raw-pointer indexing `p[i]` (read, assignment target, and compound
+assignment through the existing assignment paths; `unsafe`-gated, C ABI-compatible
+pointees, non-integer indices rejected); array types, `&p[i]` address-of, and pointer
+lifetime tracking remain unimplemented.

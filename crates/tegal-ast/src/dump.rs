@@ -277,6 +277,13 @@ fn expression_text(expression: &Expression) -> String {
         ExpressionKind::Cast { expression, ty } => {
             format!("cast({}, {})", expression_text(expression), type_text(ty))
         }
+        ExpressionKind::Index { target, index } => {
+            format!(
+                "index({}, {})",
+                expression_text(target),
+                expression_text(index)
+            )
+        }
         ExpressionKind::Move(inner) => format!("move({})", expression_text(inner)),
     }
 }
