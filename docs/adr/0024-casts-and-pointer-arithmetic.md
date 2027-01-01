@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with `as` value casts,
   raw-pointer arithmetic, compound pointer assignment, and pointer ordering
-  comparisons; reference/boolean casts (floating-point casts added by ADR 0029), function pointers, variadics, extern
+  comparisons; opaque `ptr<void>`/`ptr<const void>` pointer types are added by ADR 0034;
+  reference/boolean casts (floating-point casts added by ADR 0029), function pointers, variadics, extern
   data, inline assembly, C layout rules, and pointer lifetime tracking beyond the ADR 0032/ADR 0033
   returned-local-address rejections remain
   unimplemented; no full memory-safety claim)
@@ -11,6 +12,7 @@
   [0023](0023-abstract-interface-no-heap-inference.md),
   [0012](0012-initial-memory-safety-analysis.md),
   [0013](0013-escape-analysis-and-stack-placement.md),
+  [0034](0034-void-raw-pointers.md),
   [0005](0005-mir-cranelift-codegen-and-linker.md),
   [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md),

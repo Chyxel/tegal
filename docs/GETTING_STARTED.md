@@ -224,7 +224,10 @@ value cast of the address) with `TGL-E2034` even inside `unsafe`; ADR 0033 exten
 rejection to a local address held in local variables, copies, casts, pointer arithmetic,
 and address-of a dereference or index over such a pointer, using a flow-insensitive
 per-function taint that never clears on reassignment and does not cross calls or memory
-stores.
+stores. ADR 0034 adds opaque C `void *` raw pointers: `ptr<void>` and `ptr<const void>`
+are copyable, comparable, castable, and C ABI-compatible, while dereference, indexing,
+address-of a dereference or index, and pointer arithmetic on them are rejected with
+`TGL-E2034` until cast to a typed pointer.
 Raw pointers are
 unchecked and not
 lifetime-tracked; taking the address of a reference-typed local or of an instance field
@@ -239,7 +242,7 @@ ADR 0032/ADR 0033 remain unimplemented.
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0033, and current
+0008–0034, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
@@ -248,9 +251,10 @@ initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), the initial O
 object model (ADR 0011), and the initial raw-pointer/C ABI FFI slice with casts,
 pointer arithmetic, pointer indexing, address-of a pointer index, address-of an instance
 field, address-of a dereference, address-of a static field, extern data globals,
-returned-local-address rejection, and
+returned-local-address rejection, opaque `ptr<void>` raw pointers, and
 explicit floating-point casts (ADR 0022, ADR 0024,
-ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033). Structs,
+ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033,
+ADR 0034). Structs,
 arrays, generics, overloading, and exceptions are still
 type-checking-only or unsupported.
 

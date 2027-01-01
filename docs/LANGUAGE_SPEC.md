@@ -70,8 +70,9 @@ are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts (inc
 floating-point casts in ADR 0029), raw pointer arithmetic in ADR 0024, raw-pointer
 indexing (`p[i]`) in ADR 0025, address-of a static field (`&Type.field`) in
 ADR 0030, extern data globals (`@Extern("symbol")` static fields) in ADR 0031,
-rejection of directly returned local addresses in ADR 0032, and rejection of local
-addresses returned through local variables in ADR 0033;
+rejection of directly returned local addresses in ADR 0032, rejection of local
+addresses returned through local variables in ADR 0033, and opaque C `void *`
+pointers (`ptr<void>` / `ptr<const void>`) in ADR 0034;
 see §13.
 
 Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
@@ -469,12 +470,23 @@ scoped block statements accepted in any method body. ADR 0022 adds raw-pointer o
 and C ABI FFI declarations to that gate:
 
 - **Pointer types.** `ptr<T>` is a read/write raw pointer and `ptr<const T>` is read-only.
-  A pointer target cannot be `void`, nullable, or an array, and pointer types cannot be
-  nullable or array element types (`TGL-E2005`). `ptr<T>` converts implicitly to
+  A pointer target cannot be nullable or an array, and pointer types cannot be
+  nullable or array element types (`TGL-E2005`). `ptr<void>` and `ptr<const void>` are
+  opaque C `void *` pointers (ADR 0034): they can be declared, initialized, assigned,
+  copied, returned, compared with `null`, compared for equality with the identical void
+  pointer type, compared for ordering with the identical void pointer type under
+  `unsafe`, implicitly converted from `ptr<void>` to `ptr<const void>`, explicitly cast
+  to or from a C ABI-compatible pointer type or `isize`/`usize` in `unsafe`, passed and
+  returned across `@Extern`, and read or written as `@Extern` static fields under
+  `unsafe`; dereference, address-of a dereference, indexing, address-of an index, and
+  pointer arithmetic on a void pointer are rejected (`TGL-E2034`) until the pointer is
+  cast to a typed pointer, and there is no implicit conversion between `ptr<void>` and
+  typed pointers (`TGL-E2006`). `ptr<T>` converts implicitly to
   `ptr<const T>`; the reverse conversion is rejected (`TGL-E2006`). `null` is assignable to
   any pointer type and comparable with a pointer; pointer equality requires identical
   pointee types, pointer ordering comparisons (`<`, `<=`, `>`, `>=`) require identical
-  C ABI-compatible pointee types and an `unsafe` block or `@Unsafe` method
+  C ABI-compatible pointee types (including void pointers) and an `unsafe` block or
+  `@Unsafe` method
   (`TGL-E2028`), and other pointer operators are rejected (`TGL-E2006`). Pointer types have
   no members (`TGL-E2007`) and cannot be printed (`TGL-E2006`).
 - **Address-of and dereference.** `&local` produces `ptr<const T>` and `&mut local`
@@ -483,7 +495,9 @@ and C ABI FFI declarations to that gate:
   `final` local is rejected (`TGL-E2008`), and borrow/`shared`/`weak` bindings cannot be
   addressed (`TGL-E2034`). `*p` reads the pointee and `*p = value` writes through a
   `ptr<T>`; writing through `ptr<const T>` or dereferencing a non-pointer is rejected
-  (`TGL-E2034`). `&p[i]` produces the element address `p + i` as `ptr<const T>` and
+  (`TGL-E2034`), and dereferencing, writing through, or taking the address of a
+  dereference of a `ptr<void>`/`ptr<const void>` is rejected (`TGL-E2034`, ADR 0034).
+  `&p[i]` produces the element address `p + i` as `ptr<const T>` and
   `&mut p[i]` produces it as `ptr<T>`; operands follow the pointer-indexing rules below,
   `&mut p[i]` through `ptr<const T>` is rejected (`TGL-E2034`), and no load or store is
   performed. `&obj.field` produces `ptr<const T>` and `&mut obj.field` produces `ptr<T>`
@@ -525,14 +539,16 @@ and C ABI FFI declarations to that gate:
   and saturate on out-of-range or NaN inputs (NaN converts to 0). Pointer-to-pointer
   casts may change the pointee type and pointer constness; pointer-to-integer and
   integer-to-pointer casts must use `isize` or `usize`. Every pointer cast requires the
-  pointer's pointee to be C ABI-compatible and requires `unsafe` (`TGL-E2028`). All
+  pointer's pointee to be C ABI-compatible (including opaque `ptr<void>` and
+  `ptr<const void>`, ADR 0034) and requires `unsafe` (`TGL-E2028`). All
   other casts (`boolean`, `char`, classes, interfaces, `String`, structs, enums, arrays,
   `null`, pointer-to-floating-point, floating-point-to-pointer, or non-C-ABI pointees)
   are rejected (`TGL-E2034`). A cast result is a value, not an lvalue.
 - **Pointer arithmetic.** In `unsafe` code, `ptr<T> + integer`, `integer + ptr<T>`,
   `ptr<T> - integer`, and compound `+=`/`-=` produce `ptr<T>` scaled by the static byte
   size of `T`; signed indices are sign-extended, unsigned indices are zero-extended, and
-  arithmetic wraps at machine width. `ptr<T> - ptr<T>` with identical pointee types
+  arithmetic wraps at machine width. Void pointers have no size and are rejected as
+  pointer arithmetic operands (`TGL-E2034`, ADR 0034). `ptr<T> - ptr<T>` with identical pointee types
   (constness ignored) produces `isize` element distance (byte difference divided by the
   element size). `T` must be a C ABI-compatible scalar or pointer type with known size;
   invalid operand combinations and non-C-ABI pointees are rejected (`TGL-E2034`), and
@@ -542,7 +558,8 @@ and C ABI FFI declarations to that gate:
   access and calls, so it binds tighter than unary operators, casts, and binary
   operators, chains left-to-right (`p[i][j]`), and takes a full expression as the index
   (ADR 0025). It is defined as `*(p + i)` under the pointer-arithmetic rules above: the
-  target must be a raw pointer with a C ABI-compatible pointee, the index must be an
+  target must be a raw pointer with a C ABI-compatible pointee (an opaque void pointer
+  is rejected, `TGL-E2034`, ADR 0034), the index must be an
   integer primitive scaled by the pointee byte size, and reading `p[i]` yields the
   pointee type. `p[i]` is an lvalue: `p[i] = value` and compound assignments such as
   `p[i] += 1` write through the computed pointer, writing through `ptr<const T>` is
@@ -555,8 +572,9 @@ and C ABI FFI declarations to that gate:
   (`TGL-E2034`; duplicate annotations `TGL-E2003`). `@Extern` methods are implicitly
   `@Unsafe` and cannot be combined with `@NoHeap` (`TGL-E2028`). Signatures accept only C
   ABI-compatible types: `void` as return type, `byte`, `short`, `int`, `long`, `u8`,
-  `u16`, `u32`, `u64`, `isize`, `usize`, `float`, `double`, and pointer types to those
-  types (including nested pointers); `boolean`, `char`, nullable types, arrays, `String`,
+  `u16`, `u32`, `u64`, `isize`, `usize`, `float`, `double`, pointer types to those
+  types (including nested pointers), and opaque `ptr<void>`/`ptr<const void>` pointers
+  (ADR 0034); `boolean`, `char`, nullable types, arrays, `String`,
   classes, interfaces, structs, and enums are rejected (`TGL-E2034`). External symbols
   are supplied by precompiled native object files passed with
   `tegalc build --object <PATH>`.
@@ -578,7 +596,9 @@ and C ABI FFI declarations to that gate:
   fields (ADR 0031), inline assembly, C layout/struct ABI
   rules, array types, pointer arithmetic over
   non-C-ABI pointees, and pointer lifetime/validity tracking beyond the
-  returned-local-address rejections of ADR 0032/ADR 0033 remain unimplemented. Raw
+  returned-local-address rejections of ADR 0032/ADR 0033 remain unimplemented. Opaque
+  `ptr<void>`/`ptr<const void>` pointers (ADR 0034) carry no size, alignment, or
+  provenance and must be cast to a typed pointer before any access. Raw
   pointers are not lifetime- or validity-checked; they may be null or dangle, pointer
   arithmetic may form out-of-bounds or dangling pointers, and `unsafe` code is
   responsible for upholding pointer and C ABI invariants. Escape analysis treats

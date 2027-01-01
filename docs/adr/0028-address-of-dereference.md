@@ -1,7 +1,8 @@
 # 0028 — Address-of a dereference (`&*p` / `&mut *p`)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with address-of on a
-  dereference; array types and pointer lifetime tracking beyond the ADR 0032/ADR 0033
+  dereference; dereferencing an opaque void pointer is rejected by ADR 0034; array types
+  and pointer lifetime tracking beyond the ADR 0032/ADR 0033
   returned-local-address rejections remain unimplemented, and
   address-of static fields is added by ADR 0030, and extern data globals by ADR 0031;
   no full memory-safety claim)
@@ -12,6 +13,7 @@
   [0027](0027-address-of-field.md),
   [0012](0012-initial-memory-safety-analysis.md),
   [0013](0013-escape-analysis-and-stack-placement.md),
+  [0034](0034-void-raw-pointers.md),
   [0005](0005-mir-cranelift-codegen-and-linker.md),
   [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md),

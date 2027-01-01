@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033, ADR 0034): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -229,7 +229,11 @@ with `TGL-E2008`, and non-static, initialized, non-class, or non-C-ABI fields wi
 address held in local variables, copies, casts, pointer arithmetic, and address-of a
 dereference or index over such a pointer with a flow-insensitive per-function taint that
 never clears on reassignment and does not cross calls or memory stores; returning an
-address stored in a field or memory location remains unchecked.
+address stored in a field or memory location remains unchecked. ADR 0034 adds opaque
+C `void *` raw pointers (`ptr<void>`/`ptr<const void>`): copyable, comparable,
+castable, and C ABI-compatible pointer types whose dereference, address-of
+dereference, indexing, address-of index, and pointer arithmetic are rejected with
+`TGL-E2034` until cast to a typed pointer.
 Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, extern field access, and
@@ -244,7 +248,10 @@ objects there are never freed and leak in this subset (see §9). Raw pointers ar
 unchecked boundary values with no general lifetime or validity tracking beyond the
 ADR 0032/ADR 0033 returned-local-address rejections: they can be null,
 dangle, be freed by C, or drift out of bounds through pointer arithmetic or indexing,
-and `unsafe` code owns those invariants. Boolean/reference casts (floating-point casts
+and `unsafe` code owns those invariants. Opaque `ptr<void>`/`ptr<const void>`
+pointers (ADR 0034) carry no size, alignment, or provenance: they cannot be
+dereferenced, indexed, or used in pointer arithmetic until explicitly cast to a typed
+pointer. Boolean/reference casts (floating-point casts
 added by ADR 0029), array types
 and bounds-checked indexing, manual
 allocation APIs, inline assembly, function pointers, variadics, extern data beyond C
@@ -287,6 +294,10 @@ the initial raw-pointer/C ABI FFI subset (ADR 0022) rejects every address-of,
 dereference, indirect write, and `@Extern` call outside an `unsafe` block or `@Unsafe`
 method (`TGL-E2028`), writes through `ptr<const T>` and invalid pointer shapes/uses
 (`TGL-E2034`, `TGL-E2005`), and non-C-ABI `@Extern` signatures or symbols (`TGL-E2034`);
+ADR 0034 accepts opaque `ptr<void>`/`ptr<const void>` as C ABI-compatible pointers and
+rejects dereference, address-of dereference, indexing, address-of index, and pointer
+arithmetic on them, plus implicit `ptr<void>` ↔ typed pointer conversions
+(`TGL-E2034`, `TGL-E2006`);
 ADR 0024 extends the gate to pointer casts, pointer arithmetic, compound pointer
 assignment, and pointer ordering (`TGL-E2028`) and rejects invalid casts, pointer
 arithmetic on non-C-ABI pointees or mismatched targets, and non-pointer-width

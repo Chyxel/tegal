@@ -1,13 +1,15 @@
 # 0031 — Extern data globals (`@Extern("symbol")` static fields)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0030 with
-  imported C data symbols; function pointers, variadics, inline assembly, C layout
+  imported C data symbols (opaque `ptr<void>`/`ptr<const void>` field types are added
+  by ADR 0034); function pointers, variadics, inline assembly, C layout
   rules, array types, and pointer lifetime tracking beyond the ADR 0032/ADR 0033
   returned-local-address rejections remain unimplemented; no full
   memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0030](0030-address-of-static-field.md),
+  [0034](0034-void-raw-pointers.md),
   [0027](0027-address-of-field.md),
   [0011](0011-oop-object-model.md),
   [0005](0005-mir-cranelift-codegen-and-linker.md),

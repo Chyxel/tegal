@@ -1,6 +1,7 @@
 # 0022 — Raw pointers and C ABI FFI (`ptr<T>`, `@Extern("symbol")`)
 
-- **Status:** Accepted (Phase 5 partial slice; raw-pointer types, address-of/dereference on
+- **Status:** Accepted (Phase 5 partial slice; raw-pointer types (opaque
+  `ptr<void>`/`ptr<const void>` added by ADR 0034), address-of/dereference on
   locals, and bodyless `@Extern` C function declarations only; no pointer arithmetic,
   pointer/integer casts, function pointers, variadics, extern data (data globals added by
   ADR 0031), inline assembly, C
@@ -12,6 +13,7 @@
   [0012](0012-initial-memory-safety-analysis.md),
   [0013](0013-escape-analysis-and-stack-placement.md),
   [0021](0021-explicit-shared-weak-ownership.md),
+  [0034](0034-void-raw-pointers.md),
   [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md),
   [`../COMPILER_ARCHITECTURE.md`](../COMPILER_ARCHITECTURE.md),
@@ -150,7 +152,9 @@ limitations below remain open unless noted there.
   copies, casts, or pointer arithmetic; a pointer stored in a field, static field, or
   memory location may still be returned
   or stored and later dangle. The compiler does not prevent use-after-free or dangling
-  raw pointers.
+  raw pointers. Opaque `ptr<void>`/`ptr<const void>` pointers (ADR 0034) carry no size,
+  alignment, or provenance and are rejected as dereference, indexing, and pointer
+  arithmetic operands (`TGL-E2034`) until cast to a typed pointer.
 - No ownership/drop/ARC interaction with FFI: C code receiving a pointer to a Tegal local
   has no type or lifetime metadata, and escaped references through raw-pointer operations
   disable automatic release/drop conservatively (see decision 5). A function that takes

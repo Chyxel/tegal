@@ -2094,6 +2094,127 @@ fn build_runs_address_of_dereference_with_extern_c_object() {
     assert!(run.stderr.is_empty());
 }
 
+const VOID_POINTER_C_SOURCE: &str = r#"static int tegal_void_value = 41;
+void *tegal_void_global = 0;
+
+void *tegal_void_identity(void *handle) {
+    return handle;
+}
+
+void tegal_void_bump(void *handle) {
+    int *slot = (int *)handle;
+    *slot += 1;
+}
+
+int tegal_void_read(void *handle) {
+    return *(int *)handle;
+}
+
+void *tegal_void_address(void) {
+    return &tegal_void_value;
+}
+"#;
+
+const VOID_POINTER_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_void_identity")
+    static ptr<void> identity(ptr<void> handle);
+
+    @Extern("tegal_void_bump")
+    static void bump(ptr<void> handle);
+
+    @Extern("tegal_void_read")
+    static int read(ptr<void> handle);
+
+    @Extern("tegal_void_address")
+    static ptr<void> address();
+
+    @Extern("tegal_void_global")
+    static ptr<void> global;
+}
+
+class Main {
+    public static void main(String[] args) {
+        int value = 40;
+        unsafe {
+            ptr<int> typed = &mut value;
+            ptr<void> opaque = typed as ptr<void>;
+            ptr<void> same = Native.identity(opaque);
+            ptr<int> restored = same as ptr<int>;
+            System.out.println(*restored);
+            Native.bump(opaque);
+            System.out.println(value);
+            System.out.println(Native.read(same));
+            ptr<void> fromC = Native.address();
+            ptr<int> slot = fromC as ptr<int>;
+            System.out.println(*slot);
+            Native.global = opaque;
+            ptr<void> loaded = Native.global;
+            System.out.println(loaded == opaque);
+            ptr<const void> peek = loaded;
+            System.out.println(peek as usize == opaque as usize);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_void_pointer_roundtrip_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-void-pointer");
+    let c_source = dir.join("void_pointer.c");
+    let object = dir.join(if cfg!(windows) {
+        "void_pointer.obj"
+    } else {
+        "void_pointer.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("void-pointer"));
+    std::fs::write(&c_source, VOID_POINTER_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, VOID_POINTER_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"40\n41\n41\n41\ntrue\ntrue\n");
+    assert!(run.stderr.is_empty());
+}
+
 const STATIC_FIELD_ADDRESS_C_SOURCE: &str = r#"int tegal_bump_global(int *slot) {
     *slot += 7;
     return *slot;

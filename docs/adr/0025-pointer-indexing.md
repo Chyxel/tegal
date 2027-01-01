@@ -1,14 +1,16 @@
 # 0025 — Raw-pointer indexing (`p[i]`)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0024 with
-  raw-pointer indexing; `&p[i]` address-of, array types, bounds/null checks, and pointer
-  lifetime tracking beyond the ADR 0032/ADR 0033 returned-local-address rejections remain
+  raw-pointer indexing; `&p[i]` address-of, array types, bounds/null checks, pointer
+  lifetime tracking beyond the ADR 0032/ADR 0033 returned-local-address rejections, and
+  indexing opaque void pointers (rejected by ADR 0034) remain
   unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0024](0024-casts-and-pointer-arithmetic.md),
   [0023](0023-abstract-interface-no-heap-inference.md),
   [0012](0012-initial-memory-safety-analysis.md),
+  [0034](0034-void-raw-pointers.md),
   [0005](0005-mir-cranelift-codegen-and-linker.md),
   [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md),

@@ -27,8 +27,9 @@ analysis with automatic stack placement (ADR 0013), raw-pointer/C ABI FFI rules
 raw-pointer indexing (ADR 0025), address-of a pointer index (ADR 0026), address-of an
 instance field (ADR 0027), address-of a dereference (ADR 0028), explicit
 floating-point casts (ADR 0029), address-of a static field (ADR 0030), extern data
-globals (ADR 0031), rejection of directly returned local addresses (ADR 0032), and
-rejection of local addresses returned through local variables (ADR 0033). The
+globals (ADR 0031), rejection of directly returned local addresses (ADR 0032),
+rejection of local addresses returned through local variables (ADR 0033), and opaque
+`ptr<void>`/`ptr<const void>` C `void *` raw pointers (ADR 0034). The
 ecosystem primitives in §9 are **proposed / planned** and are not
 implemented, mature, or audited.
 
@@ -187,7 +188,7 @@ registry), and self-hosting are subsequent milestones; they must not be represen
 capabilities until implemented and tested. Phase 4 inheritance and the Phase 5 static
 memory-safety subset with the `@Unsafe`/`unsafe` boundary gate, stack placement, and
 raw-pointer/C ABI FFI rules are only the initial subsets recorded in ADR 0011, ADR 0012,
-ADR 0013, and ADR 0015–0033.
+ADR 0013, and ADR 0015–0034.
 
 ## 8. Success metrics
 

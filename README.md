@@ -47,8 +47,9 @@ compilation for single- and multi-file programs (see
 `docs/adr/0029-explicit-floating-point-casts.md`,
 `docs/adr/0030-address-of-static-field.md`,
 `docs/adr/0031-extern-data-globals.md`,
-`docs/adr/0032-reject-returned-local-address.md`, and
-`docs/adr/0033-reject-returned-local-address-through-locals.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0032-reject-returned-local-address.md`,
+`docs/adr/0033-reject-returned-local-address-through-locals.md`, and
+`docs/adr/0034-void-raw-pointers.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -115,7 +116,11 @@ rejects returning the direct address of a local variable (`&local`/`&mut local`,
 including parameters and a value cast of the address) with `TGL-E2034` even inside
 `unsafe`; ADR 0033 extends that rejection to a local address held in local variables,
 copies, casts, and pointer arithmetic with a flow-insensitive per-function taint (it
-never clears on reassignment and does not cross calls or memory stores).
+never clears on reassignment and does not cross calls or memory stores). ADR 0034
+adds opaque C `void *` raw pointers: `ptr<void>` and `ptr<const void>` are accepted as
+copyable, comparable, castable, and C ABI-compatible pointer types, while dereference,
+indexing, address-of a dereference or index, and pointer arithmetic on them are
+rejected with `TGL-E2034` until cast to a typed pointer.
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
@@ -139,9 +144,10 @@ storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bi
 (ADR 0021), the initial raw-pointer/C ABI FFI subset with casts, pointer arithmetic,
 pointer indexing, address-of a pointer index, address-of an instance field,
 address-of a dereference, address-of a static field, extern data globals, direct
-and through-local returned-local-address rejection, and explicit
-floating-point casts (ADR 0022, ADR 0024, ADR 0025,
-ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033),
+and through-local returned-local-address rejection, opaque `ptr<void>` raw pointers,
+and explicit floating-point casts (ADR 0022, ADR 0024, ADR 0025,
+ADR 0026, ADR 0027, ADR 0028, ADR 0029, ADR 0030, ADR 0031, ADR 0032, ADR 0033,
+ADR 0034),
 and whole-program
 no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
 ADR 0023); the Phase 5 exit
@@ -206,6 +212,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `docs/GRESIK.md` — build system and package manager design.
 - `docs/COMPILER_ARCHITECTURE.md` — Rust compiler architecture.
 - `docs/MEMORY_MODEL.md` — allocation, ownership, borrowing, and safety.
+- `docs/PHASE5_PLAN.md` — living Phase 5 slice plan with status, dependencies, ADRs, and tests.
 - `docs/AI_TOOLING.md` — diagnostics and AI-friendly compiler interface.
 - `docs/BENCHMARKS.md` — benchmark harness methodology and recorded measurements.
 - `docs/BOOTSTRAP.md` — staged transition from Rust implementation to Tegal self-hosting.

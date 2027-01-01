@@ -49,6 +49,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0031 — Extern data globals (`@Extern("symbol")` static fields)](0031-extern-data-globals.md)
 - [0032 — Reject returning the address of a local variable](0032-reject-returned-local-address.md)
 - [0033 — Reject returning a local address held in a local variable](0033-reject-returned-local-address-through-locals.md)
+- [0034 — Opaque void raw pointers (`ptr<void>` / `ptr<const void>`)](0034-void-raw-pointers.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -143,5 +144,9 @@ local variable (`&local`/`&mut local`, including parameters and a value cast of 
 address) with `TGL-E2034` even inside `unsafe`; ADR 0033 extends that rejection to a
 local address held in local variables, copies, casts, and pointer arithmetic with a
 flow-insensitive taint that never clears on reassignment and does not cross function
-calls, field stores, or dereference stores; arrays and pointer lifetime tracking beyond
-these returned-local-address rejections remain unimplemented.
+calls, field stores, or dereference stores; ADR 0034 adds opaque C `void *` raw
+pointers (`ptr<void>`/`ptr<const void>` copyable, comparable, castable, and C
+ABI-compatible; dereference, address-of a dereference, indexing, address-of an index,
+and pointer arithmetic rejected `TGL-E2034` until cast to a typed pointer); arrays,
+function pointers, variadics, inline assembly, C layout rules, and pointer lifetime
+tracking beyond these returned-local-address rejections remain unimplemented.

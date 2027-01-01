@@ -4798,12 +4798,6 @@ fn pointer_type_rules_are_enforced() {
     for source in [
         r#"class A {
     void f() {
-        ptr<void> p;
-    }
-}
-"#,
-        r#"class A {
-    void f() {
         ptr<int>? p;
     }
 }
@@ -4862,6 +4856,214 @@ fn pointer_type_rules_are_enforced() {
 }
 "#,
         "TGL-E2006",
+    );
+}
+
+#[test]
+fn void_pointer_rules_are_enforced() {
+    check_ok(
+        r#"class Native {
+    @Extern("tegal_void_identity")
+    static ptr<void> identity(ptr<void> handle);
+
+    @Extern("tegal_void_size")
+    static usize size(ptr<const void> handle);
+
+    @Extern("tegal_void_global")
+    static ptr<void> global;
+}
+
+class Main {
+    static ptr<void> passthrough(ptr<void> handle) {
+        if (handle == null) {
+            return null;
+        }
+        return handle;
+    }
+
+    static usize roundtrip(ptr<int> typed) {
+        unsafe {
+            ptr<void> opaque = typed as ptr<void>;
+            ptr<const void> readonly = opaque;
+            ptr<int> restored = opaque as ptr<int>;
+            *restored = 7;
+            ptr<void> fromInteger = opaque as usize as ptr<void>;
+            usize raw = fromInteger as usize;
+            if (opaque < fromInteger && opaque != fromInteger) {
+                return raw + Native.size(readonly);
+            }
+            ptr<void> copy = Native.identity(opaque);
+            Native.global = copy;
+            ptr<void> loaded = Native.global;
+            return loaded as usize;
+        }
+    }
+}
+"#,
+    );
+    for source in [
+        r#"class Main {
+    static int f(ptr<void> p) {
+        unsafe {
+            return *p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static void f(ptr<void> p) {
+        unsafe {
+            *p = 1;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<const void> f(ptr<void> p) {
+        unsafe {
+            return &*p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f(ptr<void> p) {
+        unsafe {
+            return &mut *p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static int f(ptr<void> p) {
+        unsafe {
+            return p[0];
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static void f(ptr<void> p) {
+        unsafe {
+            p[0] = 1;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<const int> f(ptr<void> p) {
+        unsafe {
+            return &p[0];
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(ptr<void> p) {
+        unsafe {
+            return &mut p[0];
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f(ptr<void> p) {
+        unsafe {
+            return p + 1;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f(ptr<void> p) {
+        unsafe {
+            return 1 + p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f(ptr<void> p) {
+        unsafe {
+            return p - 1;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static isize f(ptr<void> p, ptr<void> q) {
+        unsafe {
+            return p - q;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f(ptr<void> p) {
+        unsafe {
+            p += 1;
+            return p;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f(ptr<void> p) {
+        unsafe {
+            p -= 1;
+            return p;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2034");
+    }
+    for source in [
+        r#"class Main {
+    static ptr<void> f(ptr<int> p) {
+        return p;
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<int> f(ptr<void> p) {
+        return p;
+    }
+}
+"#,
+        r#"class Main {
+    static void f() {
+        int value = 1;
+        unsafe {
+            ptr<int> typed = &mut value;
+            ptr<void> opaque = typed;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static void f() {
+        int value = 1;
+        unsafe {
+            ptr<int> typed = &mut value;
+            ptr<void> opaque = typed as ptr<void>;
+            ptr<int> restored = opaque;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2006");
+    }
+    assert_has_code(
+        r#"class Main {
+    static usize f(ptr<void> p) {
+        return p as usize;
+    }
+}
+"#,
+        "TGL-E2028",
     );
 }
 
@@ -7218,6 +7420,16 @@ fn returning_a_local_address_through_a_local_pointer_is_rejected() {
             ptr<int> p = &mut value;
             ptr<int> q = &mut p[0];
             return q;
+        }
+    }
+}
+"#,
+        r#"class Main {
+    static ptr<void> f() {
+        int value = 1;
+        unsafe {
+            ptr<void> opaque = &mut value as ptr<void>;
+            return opaque;
         }
     }
 }

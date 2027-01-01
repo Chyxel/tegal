@@ -28,8 +28,8 @@ frame-confined allocations (ADR 0013), explicit `stack`/`heap`/`inline` storage 
 (ADR 0027), address-of a dereference (ADR 0028), explicit floating-point casts
 (ADR 0029), address-of a static field (ADR 0030), extern data globals (ADR 0031),
 rejection of directly returned local addresses (ADR 0032), rejection of local
-addresses returned through local variables (ADR 0033), and
-the initial raw-pointer and C ABI
+addresses returned through local variables (ADR 0033), opaque `ptr<void>` raw pointers
+(ADR 0034), and the initial raw-pointer and C ABI
 FFI subset (ADR 0022); the rest of Phase 5,
 Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
 deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
@@ -136,14 +136,15 @@ subset in ADR 0022, extended with casts and pointer arithmetic in ADR 0024, poin
 indexing in ADR 0025, address-of a pointer index in ADR 0026, address-of an instance
 field in ADR 0027, address-of a dereference in ADR 0028, explicit floating-point
 casts in ADR 0029, address-of a static field in ADR 0030, extern data globals in
-ADR 0031, rejection of directly returned local addresses in ADR 0032, and rejection of
-local addresses returned through local variables in ADR 0033 (partially
+ADR 0031, rejection of directly returned local addresses in ADR 0032, rejection of
+local addresses returned through local variables in ADR 0033, and opaque `ptr<void>`
+raw pointers in ADR 0034 (partially
 complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
 thread-safe variants), and the remaining raw-pointer/FFI rules beyond
-ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033 remain unimplemented):
+ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033/ADR 0034 remain unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -230,7 +231,13 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031
   `TGL-E2034` even inside `unsafe`. ADR 0033 extends that rejection to a local address
   held in local variables, copies, casts, pointer arithmetic, and address-of a
   dereference or index over such a pointer, using a flow-insensitive per-function taint
-  that never clears on reassignment and does not cross calls or memory stores. Function
+  that never clears on reassignment and does not cross calls or memory stores. ADR 0034
+  adds opaque C `void *` raw pointers: `ptr<void>`/`ptr<const void>` are copyable,
+  comparable, castable, and C ABI-compatible pointer types used in locals, fields, and
+  `@Extern` declarations, while dereference, address-of a dereference, indexing,
+  address-of an index, and pointer arithmetic on them are rejected with `TGL-E2034`
+  until cast to a typed pointer (no implicit `ptr<void>` ↔ typed pointer conversion;
+  extern static pointer fields require `unsafe`). Function
   pointers, variadic declarations, extern data beyond C ABI-compatible scalar/pointer
   static fields, inline assembly, C
   layout/struct FFI rules, boolean/reference casts, array types, and pointer

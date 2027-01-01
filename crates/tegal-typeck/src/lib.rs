@@ -55,7 +55,8 @@
 //!   return type) or a direct call to a destructor.
 //! - `TGL-E2034`: invalid raw-pointer, cast, or `@Extern` declaration/use (pointer
 //!   type restrictions, address-of/dereference rules, invalid casts,
-//!   raw-pointer arithmetic and pointer indexing, returning the address of a local
+//!   raw-pointer arithmetic and pointer indexing, dereference/index/arithmetic on
+//!   an opaque `ptr<void>`, returning the address of a local
 //!   variable directly or through local variables, `@Extern` declaration shape, and C ABI signature
 //!   restrictions).
 
@@ -2510,17 +2511,13 @@ impl Checker {
                     return Type::error();
                 }
                 let target_type = self.resolve_type(module, target, type_params);
-                if is_void_type(&target_type) {
-                    self.error(
-                        "TGL-E2005",
-                        "pointer target type cannot be void".to_owned(),
-                        target.span,
-                    );
-                    return Type::error();
-                }
                 if target_type.is_error() {
                     return Type::error();
                 }
+                // `ptr<void>` / `ptr<const void>` are opaque C `void*` pointers:
+                // copyable, comparable, castable, and passable across FFI, but
+                // not dereferenceable, indexable, or usable in pointer
+                // arithmetic (ADR 0034).
                 Type::pointer(target_type, *is_const)
             }
         }
@@ -4433,6 +4430,17 @@ impl Checker {
                         expression.span,
                     );
                     match &operand.ty.kind {
+                        TypeKind::Pointer { target, .. } if is_void_type(target) => {
+                            self.error(
+                                "TGL-E2034",
+                                format!(
+                                    "cannot dereference void pointer '{}'; cast it to a typed pointer first",
+                                    operand.ty
+                                ),
+                                expression.span,
+                            );
+                            Type::error()
+                        }
                         TypeKind::Pointer { target, .. } => (**target).clone(),
                         _ => {
                             if !operand.ty.is_error() {
@@ -4643,6 +4651,17 @@ impl Checker {
                         "TGL-E2034",
                         format!(
                             "cannot take a mutable address through read-only pointer type '{}'",
+                            pointer.ty
+                        ),
+                        span,
+                    );
+                    return HirExpr::error(span);
+                }
+                if is_void_type(target) {
+                    self.error(
+                        "TGL-E2034",
+                        format!(
+                            "cannot take the address of a dereference of void pointer '{}'; cast it to a typed pointer first",
                             pointer.ty
                         ),
                         span,
@@ -4959,6 +4978,17 @@ impl Checker {
             );
             return None;
         }
+        if is_void_pointer(&pointer.ty) {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot index void pointer '{}'; cast it to a typed pointer first",
+                    pointer.ty
+                ),
+                span,
+            );
+            return None;
+        }
         if !is_c_abi_pointer(&pointer.ty) {
             self.error(
                 "TGL-E2034",
@@ -5013,6 +5043,16 @@ impl Checker {
             "raw-pointer arithmetic requires an unsafe block or an @Unsafe method",
             span,
         );
+        if let Some(void_pointer) = [left, right].into_iter().find(|ty| is_void_pointer(ty)) {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "cannot use pointer arithmetic on void pointer '{void_pointer}'; cast it to a typed pointer first"
+                ),
+                span,
+            );
+            return Type::error();
+        }
         let left_pointer = left.is_pointer();
         let right_pointer = right.is_pointer();
         let arithmetic = (left_pointer || right_pointer)
@@ -5311,6 +5351,18 @@ impl Checker {
                 self.error(
                     "TGL-E2034",
                     format!("cannot assign through read-only pointer type '{pointer_ty}'"),
+                    target.span,
+                );
+                return HirExpr::error(target.span);
+            }
+            TypeKind::Pointer {
+                target: pointee, ..
+            } if is_void_type(pointee) => {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "cannot write through void pointer '{pointer_ty}'; cast it to a typed pointer first"
+                    ),
                     target.span,
                 );
                 return HirExpr::error(target.span);
@@ -6098,10 +6150,21 @@ fn is_c_identifier(text: &str) -> bool {
         && chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
+/// Whether `ty` is a raw pointer to a C ABI-compatible type or to `void`
+/// (`void*` is an opaque C ABI pointer, ADR 0034).
 fn is_c_abi_pointer(ty: &Type) -> bool {
-    matches!(&ty.kind, TypeKind::Pointer { target, .. } if is_c_abi_type(target))
+    matches!(&ty.kind, TypeKind::Pointer { target, .. } if is_void_type(target) || is_c_abi_type(target))
 }
 
+/// Whether `ty` is an opaque `ptr<void>` / `ptr<const void>` raw pointer
+/// (ADR 0034).
+fn is_void_pointer(ty: &Type) -> bool {
+    matches!(&ty.kind, TypeKind::Pointer { target, .. } if is_void_type(target))
+}
+
+/// Whether `ty` is a C ABI-compatible value type: a scalar of known size, a
+/// pointer to one, or an opaque `ptr<void>` / `ptr<const void>` pointer
+/// (ADR 0034). `void` itself is not a C ABI value type.
 fn is_c_abi_type(ty: &Type) -> bool {
     if ty.array_dimensions > 0 || ty.nullable {
         return false;
@@ -6122,7 +6185,7 @@ fn is_c_abi_type(ty: &Type) -> bool {
                 | PrimitiveType::Float
                 | PrimitiveType::Double
         ),
-        TypeKind::Pointer { target, .. } => is_c_abi_type(target),
+        TypeKind::Pointer { target, .. } => is_void_type(target) || is_c_abi_type(target),
         _ => false,
     }
 }
