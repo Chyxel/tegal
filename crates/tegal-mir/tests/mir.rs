@@ -2547,3 +2547,62 @@ class Main {
         "address-of a field must use the field layout offset"
     );
 }
+
+#[test]
+fn address_of_dereference_lowers_without_indirect_access() {
+    const PROGRAM: &str = r#"class Main {
+    static ptr<int> slot(ptr<int> values) {
+        unsafe {
+            return &mut *values;
+        }
+    }
+
+    static ptr<const int> peek(ptr<const int> values) {
+        unsafe {
+            return &*values;
+        }
+    }
+
+    public static void main(String[] args) {
+        int seed = 1;
+        System.out.println(seed);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    for name in ["Main.slot", "Main.peek"] {
+        let pointer = function(&unit, name);
+        let parameter = pointer.parameters[0];
+        assert_eq!(local_type(pointer, parameter), MirType::Pointer);
+        let mut returned = None;
+        let mut copies = Vec::new();
+        for block in &pointer.blocks {
+            for instruction in &block.instructions {
+                match instruction {
+                    MirInstruction::LoadIndirect { .. }
+                    | MirInstruction::StoreIndirect { .. }
+                    | MirInstruction::AddressOfLocal { .. }
+                    | MirInstruction::FieldAddress { .. } => {
+                        panic!(
+                            "address of a dereference must not access memory or take a local or field address"
+                        );
+                    }
+                    MirInstruction::Copy { dest, source, .. } => copies.push((*dest, *source)),
+                    _ => {}
+                }
+            }
+            if let MirTerminator::Return {
+                value: Some(value), ..
+            } = &block.terminator
+            {
+                returned = Some(*value);
+            }
+        }
+        let returned = returned.expect("function must return a pointer");
+        assert_eq!(local_type(pointer, returned), MirType::Pointer);
+        assert!(
+            returned == parameter || copies.contains(&(returned, parameter)),
+            "address of a dereference must return the pointer value itself"
+        );
+    }
+}

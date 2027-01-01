@@ -6341,3 +6341,168 @@ class A {
 "#,
     );
 }
+
+#[test]
+fn address_of_dereference_lowers_to_pointer_reborrow() {
+    let unit = check_ok(
+        r#"class Addr {
+    ptr<int> mutableSlot(ptr<int> values) {
+        unsafe {
+            return &mut *values;
+        }
+    }
+
+    ptr<const int> readonlySlot(ptr<int> values) {
+        unsafe {
+            return &*values;
+        }
+    }
+
+    ptr<const int> constSlot(ptr<const int> values) {
+        unsafe {
+            return &*values;
+        }
+    }
+}
+"#,
+    );
+
+    for (name, expected, operator, pointer) in [
+        (
+            "mutableSlot",
+            "ptr<int>",
+            UnaryOperator::AddressOfMut,
+            "ptr<int>",
+        ),
+        (
+            "readonlySlot",
+            "ptr<const int>",
+            UnaryOperator::AddressOf,
+            "ptr<int>",
+        ),
+        (
+            "constSlot",
+            "ptr<const int>",
+            UnaryOperator::AddressOf,
+            "ptr<const int>",
+        ),
+    ] {
+        let function = method(&unit, 0, name);
+        let HirStatement::Unsafe { block, .. } = &function.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("expected unsafe block");
+        };
+        let HirStatement::Return {
+            value: Some(value), ..
+        } = &block.statements[0]
+        else {
+            panic!("expected return");
+        };
+        assert_eq!(value.ty.to_string(), expected);
+        let HirExprKind::Unary {
+            operator: actual,
+            operand,
+        } = &value.kind
+        else {
+            panic!("expected address-of");
+        };
+        assert_eq!(*actual, operator);
+        let HirExprKind::Unary {
+            operator: dereference,
+            operand: pointer_expr,
+        } = &operand.kind
+        else {
+            panic!("expected dereference operand");
+        };
+        assert_eq!(*dereference, UnaryOperator::Dereference);
+        assert_eq!(pointer_expr.ty.to_string(), pointer);
+    }
+}
+
+#[test]
+fn address_of_dereference_validates_pointer_and_safety_context() {
+    for (source, code) in [
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> values) {
+        return &mut *values;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    ptr<const int> f(ptr<int> values) {
+        return &*values;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<const int> values) {
+        unsafe {
+            return &mut *values;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(int value) {
+        unsafe {
+            return &mut *value;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<const int> f(int value) {
+        unsafe {
+            return &*value;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<const int> f(ptr<int> values) {
+        unsafe {
+            return &(*values);
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+    ] {
+        assert_has_code(source, code);
+    }
+    check_ok(
+        r#"class A {
+    ptr<int> f(ptr<int> values) {
+        unsafe {
+            ptr<int> slot = &mut *values;
+            *slot = 1;
+            return &mut *slot;
+        }
+    }
+
+    ptr<const int> g(ptr<int> values) {
+        unsafe {
+            return &*values;
+        }
+    }
+}
+"#,
+    );
+}

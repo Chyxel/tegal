@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -205,7 +205,10 @@ pointer index (`&p[i]`/`&mut p[i]` as the computed element address `p + i`, prod
 `ptr<const T>` with `TGL-E2034`); ADR 0027 adds address-of an instance field
 (`&obj.field`/`&mut obj.field` producing `ptr<const T>`/`ptr<T>` from the field's
 layout offset through a `FieldAddress` MIR instruction, with no field load or store,
-rejecting static fields (`TGL-E2034`) and `&mut` on `final` fields (`TGL-E2008`)).
+rejecting static fields (`TGL-E2034`) and `&mut` on `final` fields (`TGL-E2008`)); ADR 0028
+adds address-of a dereference (`&*p`/`&mut *p` yielding the pointer value itself as
+`ptr<const T>`/`ptr<T>` with no load or store and no new MIR instructions, rejecting
+`&mut` through `ptr<const T>` and non-pointer dereference operands with `TGL-E2034`).
 Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
@@ -269,7 +272,10 @@ no indirect access, `&mut` through `ptr<const T>` rejected, `TGL-E2028`, `TGL-E2
 and ADR 0027 adds address-of an instance field (`&obj.field`/`&mut obj.field` as a
 `FieldAddress` on the object reference plus the field layout offset, with no field
 access, static fields and bare implicit `this` field names rejected `TGL-E2034`, and
-`&mut` on `final` fields rejected `TGL-E2008`);
+`&mut` on `final` fields rejected `TGL-E2008`), and ADR 0028 adds address-of a
+dereference (`&*p`/`&mut *p` evaluating the pointer operand once and returning the same
+pointer value with no indirect access and no new MIR instructions, `&mut` through
+`ptr<const T>` and non-pointer dereference operands rejected `TGL-E2034`);
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals and instance-field addresses are the current
 leak case: a function that

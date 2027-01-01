@@ -2985,6 +2985,33 @@ impl<'a> FnLower<'a> {
         Ok(Some(dest))
     }
 
+    fn lower_address_of_dereference(
+        &mut self,
+        expression: &HirExpr,
+        pointer: &HirExpr,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let value = self.lower_value(pointer)?;
+        let pointer_ty = self.value_type(pointer)?;
+        if pointer_ty != MirType::Pointer {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                format!(
+                    "internal MIR lowering error: address of non-pointer dereference '{pointer_ty}'"
+                ),
+                expression.span,
+            ));
+        }
+        let result_ty = self.value_type(expression)?;
+        if result_ty != MirType::Pointer {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: address-of result is not a pointer".to_owned(),
+                expression.span,
+            ));
+        }
+        Ok(Some(value))
+    }
+
     fn lower_new(
         &mut self,
         expression: &HirExpr,
@@ -4213,6 +4240,13 @@ impl<'a> FnLower<'a> {
             UnaryOperator::AddressOf | UnaryOperator::AddressOfMut => {
                 if let HirExprKind::Field { receiver, field } = &operand.kind {
                     return self.lower_field_address(expression, receiver.as_deref(), *field);
+                }
+                if let HirExprKind::Unary {
+                    operator: UnaryOperator::Dereference,
+                    operand: pointer,
+                } = &operand.kind
+                {
+                    return self.lower_address_of_dereference(expression, pointer);
                 }
                 let HirExprKind::Local(local_id) = &operand.kind else {
                     return Err(LowerError::new(

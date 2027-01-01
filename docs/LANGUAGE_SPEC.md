@@ -486,6 +486,10 @@ and C ABI FFI declarations to that gate:
   `super.field`, `box.field`); the field is neither loaded nor stored, static fields and
   non-field member expressions report `TGL-E2034`, `&mut` on a `final` field reports
   `TGL-E2008`, and a bare implicit `this` field name (`&field`) reports `TGL-E2034`.
+  `&*p` produces `ptr<const T>` and `&mut *p` produces `ptr<T>` for a raw pointer `p` of
+  type `ptr<T>` or `ptr<const T>` (ADR 0028); both evaluate the pointer operand once and
+  yield the same address value with no load or store, `&mut *p` through `ptr<const T>`
+  reports `TGL-E2034`, and a dereference of a non-pointer reports `TGL-E2034`.
   Every address-of, dereference, pointer index read or write, indirect
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
   pointer ordering comparison, and `@Extern` call requires an `unsafe` block or
@@ -533,7 +537,7 @@ and C ABI FFI declarations to that gate:
   `tegalc build --object <PATH>`.
 - **Limitations.** Floating-point/boolean/reference casts, function-pointer types,
   variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
-  rules, array types, address-of static fields, `&*p`, pointer arithmetic over
+  rules, array types, address-of static fields, pointer arithmetic over
   non-C-ABI pointees, and pointer lifetime/validity tracking remain unimplemented. Raw
   pointers are not lifetime- or validity-checked; they may be null or dangle, pointer
   arithmetic may form out-of-bounds or dangling pointers, and `unsafe` code is

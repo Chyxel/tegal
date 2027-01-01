@@ -93,10 +93,12 @@ The workspace contains only crates with implemented content so far:
   C ABI FFI declarations (ADR `docs/adr/0022-raw-pointers-and-c-abi-ffi.md`, extended by
   ADR `docs/adr/0024-casts-and-pointer-arithmetic.md`,
   ADR `docs/adr/0025-pointer-indexing.md`,
-  ADR `docs/adr/0026-address-of-pointer-index.md`, and
-  ADR `docs/adr/0027-address-of-field.md`) are checked
+  ADR `docs/adr/0026-address-of-pointer-index.md`,
+  ADR `docs/adr/0027-address-of-field.md`, and
+  ADR `docs/adr/0028-address-of-dereference.md`) are checked
   in `tegal-typeck` (`ptr<T>`/`ptr<const T>`, `&`/`&mut`/`*`, `p[i]` indexing,
-  address-of a pointer index, and address-of an instance field, pointer
+  address-of a pointer index, address-of an instance field, and address-of a
+  dereference, pointer
   `as` casts, and pointer arithmetic under the `unsafe` gate,
   `@Extern("symbol")` signature/symbol rules), lowered to pointer MIR instructions and
   `MirUnit::externals` with conservative escape handling, declared as imported C ABI
@@ -108,7 +110,7 @@ formatting, structural AST dumping, whole-program name resolution across one or 
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
 values per ADR 0009), type checking, lowering to typed HIR and static memory-safety
-analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027), lowering to backend-neutral MIR plus
+analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028), lowering to backend-neutral MIR plus
 escape analysis and automatic stack placement (Phase 5 per ADR 0013), Cranelift
 object-file code generation for the implemented Phase 3/Phase 4 subset (including the
 initial OOP object model per ADR 0011 and imported `@Extern` C ABI declarations per
@@ -131,9 +133,9 @@ deterministic `tegal_free` deallocation of non-escaping explicit `heap` locals a
 exits, the `drop()` destructor protocol for non-escaping allocations, explicit
 `shared`/`weak` local bindings, and the initial raw-pointer/C ABI FFI subset,
 including pointer casts, pointer arithmetic, pointer indexing, address-of a pointer
-index, and address-of an instance field;
+index, address-of an instance field, and address-of a dereference;
 ADR 0012, ADR 0013, ADR 0015, ADR 0016, ADR 0017, ADR 0018, ADR 0019, ADR 0020,
-ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027). The remaining crates
+ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028). The remaining crates
 are introduced as later roadmap phases reach them. Phase 7 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
@@ -325,7 +327,9 @@ plus `LoadIndirect`/`StoreIndirect`, with no new MIR instructions. ADR 0026 lowe
 new MIR instructions. ADR 0027 adds `MirInstruction::FieldAddress`, which emits the
 `CheckNonNull` of the receiver followed by the field layout offset added to the object
 reference (`iadd` with an `iconst` delta in Cranelift) into a pointer local, with no
-field load or store. Function
+field load or store. ADR 0028 lowers `&*p`/`&mut *p` to the evaluation of the pointer
+operand itself (a local copy), with no indirect access, no new MIR instructions, and no
+backend change. Function
 pointers, variadic declarations, extern data, inline assembly, C layout/struct ABI
 rules, floating/reference casts, array types, and pointer lifetime tracking remain
 unimplemented; escape

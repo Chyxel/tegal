@@ -4296,6 +4296,14 @@ impl Checker {
                     mutable,
                 );
             }
+            if let ExpressionKind::Unary {
+                operator: UnaryOperator::Dereference,
+                operand,
+            } = &operand_ast.kind
+            {
+                self.require_unsafe_context(ctx, message, expression.span);
+                return self.check_address_of_dereference(ctx, expression, operand, mutable);
+            }
         }
         let operand = self.check_value(ctx, operand_ast);
         let ty = if operand.ty.is_error() {
@@ -4546,6 +4554,67 @@ impl Checker {
                 operand: Box::new(field),
             },
             span: expression.span,
+        }
+    }
+
+    fn check_address_of_dereference(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        pointer_ast: &Expression,
+        mutable: bool,
+    ) -> HirExpr {
+        let span = expression.span;
+        let pointer = self.check_value(ctx, pointer_ast);
+        if pointer.ty.is_error() {
+            return HirExpr::error(span);
+        }
+        let pointee = match &pointer.ty.kind {
+            TypeKind::Pointer { target, is_const } => {
+                if mutable && *is_const {
+                    self.error(
+                        "TGL-E2034",
+                        format!(
+                            "cannot take a mutable address through read-only pointer type '{}'",
+                            pointer.ty
+                        ),
+                        span,
+                    );
+                    return HirExpr::error(span);
+                }
+                (**target).clone()
+            }
+            _ => {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "cannot take the address of a dereference of non-pointer type '{}'; expected a raw pointer",
+                        pointer.ty
+                    ),
+                    span,
+                );
+                return HirExpr::error(span);
+            }
+        };
+        let dereference = HirExpr {
+            ty: pointee.clone(),
+            kind: HirExprKind::Unary {
+                operator: UnaryOperator::Dereference,
+                operand: Box::new(pointer),
+            },
+            span: pointer_ast.span,
+        };
+        HirExpr {
+            ty: Type::pointer(pointee, !mutable),
+            kind: HirExprKind::Unary {
+                operator: if mutable {
+                    UnaryOperator::AddressOfMut
+                } else {
+                    UnaryOperator::AddressOf
+                },
+                operand: Box::new(dereference),
+            },
+            span,
         }
     }
 

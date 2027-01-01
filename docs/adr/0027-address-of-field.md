@@ -2,8 +2,8 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 and ADR 0026 with
   address-of on instance fields; address-of static fields, implicit `this` fields,
-  `&*p`, array types, and pointer lifetime tracking remain unimplemented; no full
-  memory-safety claim)
+  array types, and pointer lifetime tracking remain unimplemented, and `&*p` is
+  specified separately in ADR 0028; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
   [0026](0026-address-of-pointer-index.md),
@@ -92,8 +92,8 @@ neither loaded nor stored when the address is formed.
 - No address-of static fields (`&Type.field`) or extern data/globals; static object
   storage remains unimplemented, and static field address-of reports `TGL-E2034`.
 - No address-of an implicit `this` field through a bare name (`&field`); write
-  `&this.field`. No `&*p` re-borrowing form and no address-of arbitrary expressions
-  (`&(a + b)`, `&call()`), which still report `TGL-E2034`.
+  `&this.field`. No address-of arbitrary expressions (`&(a + b)`, `&call()`), which
+  still report `TGL-E2034`; `&*p` is specified in ADR 0028.
 - No array types (`T[]`); `&p[i]` applies only to raw-pointer indices (ADR 0026), and
   indexing an address-of result (`(&mut obj.field)[i]`) would step by the pointee size
   inside the object's 8-byte field slots, which is unchecked and undefined behavior.
@@ -134,6 +134,6 @@ neither loaded nor stored when the address is formed.
 - The new `FieldAddress` MIR instruction is the first raw-pointer operation whose
   address arithmetic is folded into MIR lowering rather than emitted as `Binary::Add`;
   it reuses the ADR 0024 pointer representation and needs no new runtime support.
-- The roadmap item stays partial/unchecked: address-of static fields, `&*p`, function
+- The roadmap item stays partial/unchecked: address-of static fields, function
   pointers, variadics, extern data, inline assembly, C layout rules, array types, and
   pointer lifetime tracking remain open, and no full memory-safety claim is made.

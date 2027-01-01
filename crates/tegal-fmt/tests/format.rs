@@ -455,6 +455,21 @@ fn formats_address_of_field() {
 }
 
 #[test]
+fn formats_address_of_dereference() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{static ptr<int> f(ptr<int> values){unsafe{ptr<int> slot=&mut *values;*slot=*values+1;return slot;}}static ptr<const int> g(ptr<int> values){unsafe{return &*values;}}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    static ptr<int> f(ptr<int> values) {\n        unsafe {\n            ptr<int> slot = &mut *values;\n            *slot = *values + 1;\n            return slot;\n        }\n    }\n\n    static ptr<const int> g(ptr<int> values) {\n        unsafe {\n            return &*values;\n        }\n    }\n}\n"
+    );
+    let reparsed = format_source(FileId::new(0), &formatted).unwrap();
+    assert_eq!(reparsed, formatted);
+}
+
+#[test]
 fn comments_are_dropped_by_the_ast_baseline() {
     let formatted = format_source(FileId::new(0), "// leading\nclass A { /* inner */ }\n").unwrap();
     assert_eq!(formatted, "class A {}\n");

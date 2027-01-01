@@ -1,8 +1,8 @@
 # 0026 — Address-of a pointer index (`&p[i]` / `&mut p[i]`)
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022, ADR 0024, and ADR 0025
-  with address-of on raw-pointer indices; address-of fields, chained dereference
-  address-of (`&*p`), array types, bounds/null checks, and pointer lifetime tracking
+  with address-of on raw-pointer indices; address-of fields are specified in ADR 0027
+  and `&*p` in ADR 0028; array types, bounds/null checks, and pointer lifetime tracking
   remain unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
 - **Related:** [0022](0022-raw-pointers-and-c-abi-ffi.md),
@@ -59,9 +59,9 @@ existing pointer arithmetic is reused.
 
 ## Limitations (explicitly not implemented)
 
-- No address-of fields (`&obj.field`), no address-of arbitrary expressions other than
-  locals, parameters, and pointer indices, and no `&*p` re-borrowing form; those still
-  report `TGL-E2034`.
+- No address-of fields (`&obj.field`, later ADR 0027), no `&*p` re-borrowing form (later
+  ADR 0028), and no address-of arbitrary expressions other than locals, parameters, and
+  pointer indices; those reported `TGL-E2034` in this slice.
 - No array types (`T[]`), array allocation, array length, or slicing; `&p[i]` only
   applies to raw-pointer indices.
 - No bounds, null, alignment, aliasing, provenance, or lifetime/validity checks: `&p[i]`
@@ -96,6 +96,6 @@ existing pointer arithmetic is reused.
   gate and keeps the pipeline free of `unsafe` Rust, hidden allocation, and reference
   counting.
 - The roadmap item stays partial/unchecked: field address-of is specified separately in
-  ADR 0027; `&*p`, function pointers,
+  ADR 0027 and `&*p`/`&mut *p` in ADR 0028; function pointers,
   variadics, extern data, inline assembly, C layout rules, array types, and pointer
   lifetime tracking remain open, and no full memory-safety claim is made.
