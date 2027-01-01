@@ -165,20 +165,51 @@ class Guard {
 `@Unsafe` methods and `unsafe { ... }` blocks are accepted as the initial Phase 5
 boundary gate (ADR 0012). Callers of an `@Unsafe` method must be inside an `unsafe`
 block or another `@Unsafe` method; overrides and interface implementations must
-preserve `@Unsafe`. `unsafe` blocks are boundary markers only today: raw pointers,
-inline assembly, and C ABI FFI are not implemented, so they do not change code
-generation.
+preserve `@Unsafe`. ADR 0022 adds raw pointers and C ABI FFI declarations inside that
+gate:
+
+```java
+class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    static void main(String[] args) {
+        int value = 40;
+        unsafe {
+            ptr<int> p = &mut value;
+            *p = *p + 2;
+            System.out.println(Native.add(value, 0));
+        }
+    }
+}
+```
+
+`ptr<T>`/`ptr<const T>` support `&`/`&mut` on locals and `*` read/write dereference;
+`@Extern("symbol")` declares a bodyless static class method with C ABI-compatible
+scalar/pointer types, linked from a precompiled native object passed with
+`tegalc build Main.tgl --object helper.obj` (`.o` on Unix-like hosts). Raw-pointer
+operations and `@Extern` calls outside `unsafe`/`@Unsafe` are rejected (`TGL-E2028`),
+writes through `ptr<const T>` are rejected, and invalid pointer types or `@Extern`
+signatures/symbols report `TGL-E2034`/`TGL-E2005`. Raw pointers are unchecked and not
+lifetime-tracked; taking the address of a reference-typed local conservatively disables
+automatic release/drop for reference allocations in that function, so explicit `heap`
+objects there are never freed and leak in this subset. Pointer arithmetic,
+pointer/integer casts, unchecked casts, function pointers, variadics, extern data,
+inline assembly, and C layout rules remain unimplemented.
 
 ## 7. Important note
 
 The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
-0008–0013, and current
+0008–0022, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
 `enum`), static and instance methods, primitive types
 and locals, control flow, and the `print`/`println` builtins; code generation covers the
-initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), and the initial OOP
-object model (ADR 0011). Structs, arrays, generics, overloading, and exceptions are still
+initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), the initial OOP
+object model (ADR 0011), and the initial raw-pointer/C ABI FFI slice (ADR 0022). Structs,
+arrays, generics, overloading, and exceptions are still
 type-checking-only or unsupported.
 
 ## 8. Proposed ecosystem tracks (not implemented)
@@ -189,7 +220,8 @@ audited, and no standard-library packages exist for them yet:
 
 - Memory management and layout foundations: explicit layout (`packed`/C-compatible,
   alignment, `ptr + len` slices, non-allocating views/spans), pluggable allocators
-  (arena/bump, pool, global) with `@NoHeap` visibility, and explicit `unsafe`/C ABI FFI.
+  (arena/bump, pool, global) with `@NoHeap` visibility, and OS/hardware `unsafe`/C ABI
+  FFI beyond the initial ADR 0022 subset.
 - Packet and networking: endianness/bit views, zero-copy buffers, evented I/O
   (`epoll`/`kqueue`/`IOCP`/`io_uring`), raw socket/`pcap`/TUN-TAP boundaries, monotonic
   time/backpressure, state-machine ergonomics, HTTP/1.1 first with TLS 1.2/1.3 and

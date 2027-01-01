@@ -65,6 +65,9 @@ Proposed types:
 - `char`
 - `String` (standard-library owned string type)
 
+Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only pointee)
+are an initial Phase 5 subset (ADR 0022); see §13.
+
 Exact overflow, cast, ABI, and Unicode rules must be specified before stabilization.
 
 ## 4. Bindings
@@ -239,6 +242,8 @@ the same representation as non-null references. Flow-sensitive narrowing and opt
 chaining are not implemented yet; in the Phase 4 subset nullable references share the
 pointer representation of non-null references and receiver accesses emit a runtime null
 check that terminates the process with exit status 1 (`tegal_null_check`, ADR 0011).
+`null` is also assignable to and comparable with any raw-pointer type (`ptr<T>` or
+`ptr<const T>`, ADR 0022); raw-pointer types themselves cannot be marked nullable.
 
 ## 9. Allocation and storage
 
@@ -289,14 +294,17 @@ public static int calculate(int a, int b) {
 Phase 5 implements `@NoHeap` for concrete methods and as a contract on abstract and
 interface method declarations (ADR 0012). Verification runs in the type checker and
 rejects `new`, constructor/`super(...)` calls, builtin `print`/`println` calls, calls to
-functions that are not themselves annotated `@NoHeap`, and overrides, implementations,
-or interface refinements of a `@NoHeap` method that omit the annotation (`TGL-E2027`).
-Calls through a `@NoHeap` abstract/interface contract are allowed because every
-implementation is required to preserve the annotation. Whole-program inference over
-concrete helpers is implemented in ADR 0019; abstract/interface inference and
-separate-compilation summaries are not implemented. A verified no-heap method may still
-call only the proven or explicitly annotated subset; the runtime and standard library
-are not verified no-heap.
+functions that are not proven allocation-free or explicitly annotated `@NoHeap`, and
+overrides, implementations, or interface refinements of a `@NoHeap` method that omit the
+annotation (`TGL-E2027`). Calls through a `@NoHeap` abstract/interface contract are
+allowed because every implementation is required to preserve the annotation.
+Whole-program inference over concrete helpers is implemented in ADR 0019, and ADR 0023
+extends it to unannotated bodyless abstract/interface declarations when at least one
+concrete implementation exists and every effective concrete implementation is proven;
+a declaration with no concrete implementation remains unproven unless explicitly
+annotated `@NoHeap`. Separate-compilation summaries are not implemented. A verified
+no-heap method may still call only the proven or explicitly annotated subset; the runtime
+and standard library are not verified no-heap.
 
 A no-heap contract must be verified transitively across calls and compiler-generated operations.
 The compiler must reject a call path that may allocate dynamically unless a valid proof or
@@ -426,24 +434,67 @@ shared release does not invoke user destructors yet.
 ## 13. Unsafe and FFI
 
 ```java
-unsafe {
-    // Raw pointer operations or operations requiring caller-proven invariants.
+class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+
+    static int bump() {
+        int value = 40;
+        unsafe {
+            ptr<int> p = &mut value;
+            *p = *p + 2;
+            return Native.add(value, 0);
+        }
+    }
 }
 ```
 
 Unsafe code must be isolated and documented. Safe APIs wrapping unsafe code must uphold their
-safety contracts. C ABI support is a planned interoperability target.
+safety contracts. C ABI interoperability is an initial Phase 5 subset (ADR 0022).
 
-Phase 5 subset status (ADR 0012): methods may carry `@Unsafe`, including as contracts on
-abstract and interface method declarations. Calling an `@Unsafe` method requires the
-call site to be inside an `unsafe { ... }` block or inside another `@Unsafe` method
-(`TGL-E2028`). Overrides, interface implementations, and interface refinements must
+Phase 5 subset status (ADR 0012, ADR 0022): methods may carry `@Unsafe`, including as
+contracts on abstract and interface method declarations. Calling an `@Unsafe` method
+requires the call site to be inside an `unsafe { ... }` block or inside another `@Unsafe`
+method (`TGL-E2028`). Overrides, interface implementations, and interface refinements must
 preserve `@Unsafe`; adding `@Unsafe` to an override of a safe method is rejected
-(`TGL-E2028`); `@Unsafe` cannot be combined with `@NoHeap`. `unsafe` blocks are
-lexically scoped block statements accepted in any method body. They are currently
-boundary markers only: raw-pointer operations, unchecked casts, inline assembly, and
-C ABI FFI calls are not implemented, so an `unsafe` block grants no capability that
-safe code lacks and does not change code generation.
+(`TGL-E2028`); `@Unsafe` cannot be combined with `@NoHeap`. `unsafe` blocks are lexically
+scoped block statements accepted in any method body. ADR 0022 adds raw-pointer operations
+and C ABI FFI declarations to that gate:
+
+- **Pointer types.** `ptr<T>` is a read/write raw pointer and `ptr<const T>` is read-only.
+  A pointer target cannot be `void`, nullable, or an array, and pointer types cannot be
+  nullable or array element types (`TGL-E2005`). `ptr<T>` converts implicitly to
+  `ptr<const T>`; the reverse conversion is rejected (`TGL-E2006`). `null` is assignable to
+  any pointer type and comparable with a pointer; pointer equality requires identical
+  pointee types and other pointer operators are rejected (`TGL-E2006`). Pointer types have
+  no members (`TGL-E2007`) and cannot be printed (`TGL-E2006`).
+- **Address-of and dereference.** `&local` produces `ptr<const T>` and `&mut local`
+  produces `ptr<T>`; only local variables and parameters are addressable, `&mut` on a
+  `final` local is rejected (`TGL-E2008`), and borrow/`shared`/`weak` bindings cannot be
+  addressed (`TGL-E2034`). `*p` reads the pointee and `*p = value` writes through a
+  `ptr<T>`; writing through `ptr<const T>` or dereferencing a non-pointer is rejected
+  (`TGL-E2034`). Every address-of, dereference, indirect write, and `@Extern` call
+  requires an `unsafe` block or `@Unsafe` method (`TGL-E2028`).
+- **Extern declarations.** `@Extern("symbol")` is accepted on bodyless, non-abstract,
+  static class methods only and requires a valid C identifier symbol argument
+  (`TGL-E2034`; duplicate annotations `TGL-E2003`). `@Extern` methods are implicitly
+  `@Unsafe` and cannot be combined with `@NoHeap` (`TGL-E2028`). Signatures accept only C
+  ABI-compatible types: `void` as return type, `byte`, `short`, `int`, `long`, `u8`,
+  `u16`, `u32`, `u64`, `isize`, `usize`, `float`, `double`, and pointer types to those
+  types (including nested pointers); `boolean`, `char`, nullable types, arrays, `String`,
+  classes, interfaces, structs, and enums are rejected (`TGL-E2034`). External symbols
+  are supplied by precompiled native object files passed with
+  `tegalc build --object <PATH>`.
+- **Limitations.** Pointer arithmetic, pointer/integer casts, pointer-to-pointer casts
+  other than `ptr<T>` to `ptr<const T>`, unchecked casts, function-pointer types,
+  variadic C declarations, extern data/globals, inline assembly, and C layout/struct ABI
+  rules remain unimplemented. Raw pointers are not lifetime- or validity-checked; they
+  may be null or dangle, and `unsafe` code is responsible for upholding pointer and C ABI
+  invariants. Escape analysis treats address-of a reference-typed local (and
+  reference-typed indirect loads/stores) as a conservative escape for all references in
+  the function, so explicit `heap` objects in such functions are never freed and leak in
+  this subset (ADR 0022); address-of a primitive local does not trigger this. This is an
+  initial subset, not a full memory-safety claim.
 
 ## 14. Concurrency
 

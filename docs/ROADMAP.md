@@ -22,8 +22,8 @@ implements an initial OOP subset (ADR 0008, ADR 0011), and Phase 5 implements an
 static memory-safety analysis subset with the `@Unsafe`/`unsafe` boundary gate (ADR 0012),
 last-use borrow regions (ADR 0018), escape analysis and automatic stack placement for
 frame-confined allocations (ADR 0013), explicit `stack`/`heap`/`inline` storage modifiers
-(ADR 0015), and deterministic deallocation of non-escaping explicit `heap` locals
-(ADR 0016, ADR 0017); the rest of Phase 5,
+(ADR 0015), deterministic deallocation of non-escaping explicit `heap` locals
+(ADR 0016, ADR 0017), and the initial raw-pointer and C ABI FFI subset (ADR 0022); the rest of Phase 5,
 Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
 deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
 in Tegal itself instead of depending on a Rust bootstrap implementation (ADR 0014).
@@ -120,16 +120,17 @@ destructors are covered by the Phase 5 `drop()` protocol, ADR 0020):
 
 Initial static analysis subset and `@Unsafe`/`unsafe` boundary gate implemented in
 ADR 0012, last-use borrow regions in ADR 0018, whole-program `@NoHeap` inference in
-ADR 0019, escape analysis with stack placement implemented in ADR 0013, explicit local
+ADR 0019 with abstract/interface inference in ADR 0023, escape analysis with stack placement implemented in ADR 0013, explicit local
 storage modifiers implemented in ADR 0015, deterministic deallocation of non-escaping
 explicit `heap` locals implemented in ADR 0016 with scope-exact destruction in ADR 0017,
-the deterministic `drop()` destructor protocol in ADR 0020, and explicit `shared`/`weak`
-local bindings with opt-in ARC in ADR 0021 (partially complete: the
+the deterministic `drop()` destructor protocol in ADR 0020, explicit `shared`/`weak`
+local bindings with opt-in ARC in ADR 0021, and the initial raw-pointer/C ABI FFI
+subset in ADR 0022 (partially complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
-thread-safe variants), raw-pointer/FFI rules, and abstract/interface no-heap
-inference remain unimplemented):
+thread-safe variants), and the remaining raw-pointer/FFI rules beyond ADR 0022 remain
+unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -173,15 +174,28 @@ inference remain unimplemented):
   abstract/interface declarations, require callers to be inside an `unsafe` block or
   another `@Unsafe` method; overrides, implementations, and interface refinements must
   preserve `@Unsafe`; `@Unsafe` cannot be combined with `@NoHeap`; `TGL-E2028`).
-  `unsafe` blocks are boundary markers only: raw-pointer operations, unchecked casts,
-  inline assembly, and C ABI FFI calls are not implemented.
-- [ ] Raw-pointer operations and C ABI FFI rules.
+  `unsafe` blocks gate raw-pointer operations and `@Extern` C ABI calls since ADR 0022;
+  unchecked casts and inline assembly are still not implemented.
+- [ ] Raw-pointer operations and C ABI FFI rules (partial: ADR 0022 adds `ptr<T>` and
+  `ptr<const T>` types, `&`/`&mut` address-of on locals, `*` read/write dereference,
+  pointer null assignment/comparison, `ptr<T>` to `ptr<const T>` conversion, and bodyless
+  static class methods annotated `@Extern("symbol")` with C ABI-compatible signatures,
+  gated by `unsafe`/`@Unsafe` and linked from native objects passed with
+  `tegalc build --object`; `TGL-E2028`, `TGL-E2034`. Pointer arithmetic,
+  pointer/integer casts, function pointers, variadic declarations, extern data/globals,
+  inline assembly, C layout/struct FFI rules, and pointer lifetime/validity tracking are
+  not implemented; address-of a reference-typed local conservatively disables release/drop
+  for reference allocations in that function and can leave explicit `heap` objects
+  unfreed (a documented leak in this slice)).
 - [x] No-heap transitive call-graph verification (`@NoHeap` on concrete methods rejects
   allocation, constructor/builtin calls, and calls to functions not proven allocation-free;
   abstract/interface `@NoHeap` contracts and preservation by overrides and implementations
   are checked; whole-program inference over the source call graph including dispatch
-  closures is implemented in ADR 0019; abstract/interface inference, separate-compilation
-  summaries, and runtime/library verification are not implemented; `TGL-E2027`).
+  closures is implemented in ADR 0019, and ADR 0023 extends inference to unannotated
+  bodyless abstract/interface declarations with at least one concrete implementation when
+  every effective concrete implementation is proven, while declarations with none remain
+  unproven; separate-compilation summaries and runtime/library verification are not
+  implemented; `TGL-E2027`).
 - [x] Positive and negative safety test suites (static subset per ADR 0012; runtime
   ownership, deterministic release/destructor, and explicit shared/weak ARC tests
   added; remaining runtime rejection tests remain future work).

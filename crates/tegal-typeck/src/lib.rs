@@ -42,10 +42,10 @@
 //! - `TGL-E2026`: invalid `borrow` declaration or borrow-binding use.
 //! - `TGL-E2027`: `@NoHeap` contract violation (allocation or a call to a
 //!   function that is not verified no-heap).
-//! - `TGL-E2028`: `unsafe` boundary violation (a call to an `@Unsafe` method
-//!   outside an `unsafe` block or `@Unsafe` method, an invalid `@Unsafe`
-//!   declaration, a conflicting `@NoHeap`+`@Unsafe` pair, or an incompatible
-//!   `@Unsafe` override).
+//! - `TGL-E2028`: `unsafe` boundary violation (a call to an `@Unsafe` or
+//!   `@Extern` method, raw-pointer operation outside an `unsafe` block or
+//!   `@Unsafe` method, an invalid `@Unsafe` declaration, a conflicting
+//!   `@NoHeap`+`@Unsafe`/`@Extern` pair, or an incompatible `@Unsafe` override).
 //! - `TGL-E2029`: invalid explicit storage declaration (`stack`, `heap`, or
 //!   `inline` on a non-class/interface type, or without a `new` initializer).
 //! - `TGL-E2032`: invalid explicit `shared`/`weak` declaration or initializer.
@@ -53,6 +53,9 @@
 //! - `TGL-E2031`: invalid destructor declaration (`drop` must be a non-static,
 //!   non-abstract instance method of a class with no parameters and a `void`
 //!   return type) or a direct call to a destructor.
+//! - `TGL-E2034`: invalid raw-pointer or `@Extern` declaration/use (pointer type
+//!   restrictions, address-of/dereference rules, `@Extern` declaration shape,
+//!   and C ABI signature restrictions).
 
 use std::collections::{HashMap, HashSet};
 
@@ -213,6 +216,13 @@ struct FunctionSignature {
     parameters: Vec<Type>,
     return_type: Type,
     span: SourceSpan,
+}
+
+struct MethodAnnotations {
+    is_no_heap: bool,
+    is_unsafe: bool,
+    is_extern: bool,
+    extern_symbol: Option<String>,
 }
 
 #[derive(Clone)]
@@ -872,7 +882,8 @@ impl Checker {
             return true;
         }
         if matches!(actual.kind, TypeKind::Null) {
-            return expected.nullable || matches!(expected.kind, TypeKind::Null);
+            return expected.nullable
+                || matches!(expected.kind, TypeKind::Null | TypeKind::Pointer { .. });
         }
         if matches!(expected.kind, TypeKind::Null) {
             return false;
@@ -906,6 +917,19 @@ impl Checker {
             }
             (TypeKind::Named { .. }, TypeKind::Named { .. }) => {
                 same_non_nullable_kind(expected, actual)
+            }
+            (
+                TypeKind::Pointer {
+                    is_const: expected_const,
+                    target: expected_target,
+                },
+                TypeKind::Pointer {
+                    is_const: actual_const,
+                    target: actual_target,
+                },
+            ) => {
+                types_identical(expected_target, actual_target)
+                    && (*expected_const || !*actual_const)
             }
             _ => false,
         }
@@ -1833,6 +1857,7 @@ impl Checker {
             is_abstract: false,
             is_no_heap: false,
             is_unsafe: false,
+            extern_symbol: None,
             is_destructor: false,
             parameters,
             return_type: Type::primitive(PrimitiveType::Void),
@@ -1858,7 +1883,42 @@ impl Checker {
         let is_abstract =
             kind == TypeDeclKind::Interface || method.modifiers.contains(&Modifier::Abstract);
         let is_final = method.modifiers.contains(&Modifier::Final);
-        let (is_no_heap, is_unsafe) = self.check_method_annotations(&method.annotations, method);
+        let annotations = self.check_method_annotations(&method.annotations, method);
+        let (is_no_heap, is_unsafe) = (annotations.is_no_heap, annotations.is_unsafe);
+        let extern_symbol = annotations.extern_symbol;
+        if annotations.is_extern {
+            if kind != TypeDeclKind::Class {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "@Extern method '{}' must be declared in a class",
+                        method.name.name
+                    ),
+                    method.name.span,
+                );
+            }
+            if !is_static {
+                self.error(
+                    "TGL-E2034",
+                    format!("extern method '{}' must be static", method.name.name),
+                    method.name.span,
+                );
+            }
+            if is_abstract {
+                self.error(
+                    "TGL-E2034",
+                    format!("extern method '{}' cannot be abstract", method.name.name),
+                    method.name.span,
+                );
+            }
+            if method.body.is_some() {
+                self.error(
+                    "TGL-E2034",
+                    format!("extern method '{}' cannot have a body", method.name.name),
+                    method.span,
+                );
+            }
+        }
 
         if is_final && kind == TypeDeclKind::Interface {
             self.error(
@@ -1898,7 +1958,11 @@ impl Checker {
             };
             self.error("TGL-E2004", message, method.span);
         }
-        if kind == TypeDeclKind::Class && !is_abstract && method.body.is_none() {
+        if kind == TypeDeclKind::Class
+            && !is_abstract
+            && method.body.is_none()
+            && !annotations.is_extern
+        {
             self.error(
                 "TGL-E2004",
                 format!("method '{}' requires a body", method.name.name),
@@ -1909,6 +1973,9 @@ impl Checker {
         let module = self.types[type_index].module;
         let return_type = self.resolve_type(module, &method.return_type, type_params);
         let parameters = self.register_parameters(module, &method.parameters, type_params);
+        if annotations.is_extern {
+            self.check_extern_signature(&method.name.name, &parameters, &return_type, method.span);
+        }
         let is_destructor = method.name.name == "drop";
         if is_destructor {
             if kind != TypeDeclKind::Class {
@@ -2020,6 +2087,7 @@ impl Checker {
             is_abstract,
             is_no_heap,
             is_unsafe,
+            extern_symbol,
             is_destructor,
             parameters,
             return_type,
@@ -2359,6 +2427,54 @@ impl Checker {
                     nullable: ty.nullable,
                     array_dimensions: ty.array_dimensions,
                 }
+            }
+            TypeRefKind::Pointer { is_const, target } => {
+                if ty.nullable {
+                    self.error(
+                        "TGL-E2005",
+                        "pointer types cannot be marked nullable; raw pointers can hold null"
+                            .to_owned(),
+                        ty.span,
+                    );
+                }
+                if ty.array_dimensions > 0 {
+                    self.error(
+                        "TGL-E2005",
+                        "arrays of raw pointers are not supported yet".to_owned(),
+                        ty.span,
+                    );
+                    return Type::error();
+                }
+                if target.nullable {
+                    self.error(
+                        "TGL-E2005",
+                        "pointer target type cannot be nullable; null is a pointer value"
+                            .to_owned(),
+                        target.span,
+                    );
+                    return Type::error();
+                }
+                if target.array_dimensions > 0 {
+                    self.error(
+                        "TGL-E2005",
+                        "pointer target type cannot be an array".to_owned(),
+                        target.span,
+                    );
+                    return Type::error();
+                }
+                let target_type = self.resolve_type(module, target, type_params);
+                if is_void_type(&target_type) {
+                    self.error(
+                        "TGL-E2005",
+                        "pointer target type cannot be void".to_owned(),
+                        target.span,
+                    );
+                    return Type::error();
+                }
+                if target_type.is_error() {
+                    return Type::error();
+                }
+                Type::pointer(target_type, *is_const)
             }
         }
     }
@@ -4198,6 +4314,42 @@ impl Checker {
                         Type::error()
                     }
                 }
+                UnaryOperator::AddressOf | UnaryOperator::AddressOfMut => {
+                    let mutable = operator == UnaryOperator::AddressOfMut;
+                    self.require_unsafe_context(
+                        ctx,
+                        if mutable {
+                            "taking a mutable raw-pointer address with '&mut' requires an unsafe block or an @Unsafe method"
+                        } else {
+                            "taking a raw-pointer address with '&' requires an unsafe block or an @Unsafe method"
+                        },
+                        expression.span,
+                    );
+                    self.check_address_of(ctx, &operand, operand_ast, mutable, expression.span)
+                }
+                UnaryOperator::Dereference => {
+                    self.require_unsafe_context(
+                        ctx,
+                        "dereferencing a raw pointer requires an unsafe block or an @Unsafe method",
+                        expression.span,
+                    );
+                    match &operand.ty.kind {
+                        TypeKind::Pointer { target, .. } => (**target).clone(),
+                        _ => {
+                            if !operand.ty.is_error() {
+                                self.error(
+                                    "TGL-E2034",
+                                    format!(
+                                        "cannot dereference type '{}'; expected a raw pointer",
+                                        operand.ty
+                                    ),
+                                    expression.span,
+                                );
+                            }
+                            Type::error()
+                        }
+                    }
+                }
             }
         };
         HirExpr {
@@ -4207,6 +4359,78 @@ impl Checker {
                 operand: Box::new(operand),
             },
             span: expression.span,
+        }
+    }
+
+    fn require_unsafe_context(&mut self, ctx: &FnContext, message: &str, span: SourceSpan) {
+        if ctx.is_unsafe || ctx.unsafe_depth > 0 {
+            return;
+        }
+        self.error("TGL-E2028", message.to_owned(), span);
+    }
+
+    fn check_address_of(
+        &mut self,
+        ctx: &mut FnContext,
+        operand: &HirExpr,
+        operand_ast: &Expression,
+        mutable: bool,
+        span: SourceSpan,
+    ) -> Type {
+        if operand.ty.is_error() {
+            return Type::error();
+        }
+        let ExpressionKind::Identifier(ident) = &operand_ast.kind else {
+            self.error(
+                "TGL-E2034",
+                "taking an address in this subset requires a local variable".to_owned(),
+                span,
+            );
+            return Type::error();
+        };
+        match self.resolve_name(ctx, &ident.name) {
+            ResolvedName::Local(binding) => {
+                if binding.borrow.is_some() {
+                    self.error(
+                        "TGL-E2034",
+                        format!("cannot take the address of borrow binding '{}'", ident.name),
+                        span,
+                    );
+                    return Type::error();
+                }
+                if binding.ownership.is_some() {
+                    self.error(
+                        "TGL-E2034",
+                        format!(
+                            "cannot take the address of shared or weak binding '{}'",
+                            ident.name
+                        ),
+                        span,
+                    );
+                    return Type::error();
+                }
+                if mutable && binding.is_final {
+                    self.error_related(
+                        "TGL-E2008",
+                        format!(
+                            "cannot take a mutable address of final variable '{}'",
+                            ident.name
+                        ),
+                        span,
+                        "declared here",
+                        binding.span,
+                    );
+                }
+                Type::pointer(operand.ty.clone(), !mutable)
+            }
+            _ => {
+                self.error(
+                    "TGL-E2034",
+                    "taking an address in this subset requires a local variable".to_owned(),
+                    span,
+                );
+                Type::error()
+            }
         }
     }
 
@@ -4488,6 +4712,10 @@ impl Checker {
             ExpressionKind::FieldAccess { receiver, name } => {
                 self.check_field_lvalue(ctx, target, receiver, name)
             }
+            ExpressionKind::Unary {
+                operator: UnaryOperator::Dereference,
+                operand,
+            } => self.check_deref_lvalue(ctx, target, operand),
             _ => {
                 self.error(
                     "TGL-E2008",
@@ -4497,6 +4725,54 @@ impl Checker {
                 let _ = self.check_expr(ctx, target);
                 HirExpr::error(target.span)
             }
+        }
+    }
+
+    fn check_deref_lvalue(
+        &mut self,
+        ctx: &mut FnContext,
+        target: &Expression,
+        operand: &Expression,
+    ) -> HirExpr {
+        self.require_unsafe_context(
+            ctx,
+            "writing through a raw pointer requires an unsafe block or an @Unsafe method",
+            target.span,
+        );
+        let pointer = self.check_value(ctx, operand);
+        let pointer_ty = pointer.ty.clone();
+        let pointee = match &pointer_ty.kind {
+            TypeKind::Pointer { is_const: true, .. } => {
+                self.error(
+                    "TGL-E2034",
+                    format!("cannot assign through read-only pointer type '{pointer_ty}'"),
+                    target.span,
+                );
+                return HirExpr::error(target.span);
+            }
+            TypeKind::Pointer {
+                target: pointee, ..
+            } => (**pointee).clone(),
+            _ => {
+                if !pointer_ty.is_error() {
+                    self.error(
+                        "TGL-E2034",
+                        format!(
+                            "cannot assign through type '{pointer_ty}'; expected a raw pointer"
+                        ),
+                        target.span,
+                    );
+                }
+                return HirExpr::error(target.span);
+            }
+        };
+        HirExpr {
+            ty: pointee,
+            kind: HirExprKind::Unary {
+                operator: UnaryOperator::Dereference,
+                operand: Box::new(pointer),
+            },
+            span: target.span,
         }
     }
 
@@ -4810,6 +5086,14 @@ impl Checker {
                 );
                 None
             }
+            TypeKind::Pointer { .. } => {
+                self.error(
+                    "TGL-E2007",
+                    format!("pointer type '{base}' has no members in the initial subset"),
+                    span,
+                );
+                None
+            }
             TypeKind::Null => {
                 self.error(
                     "TGL-E2012",
@@ -4941,11 +5225,20 @@ impl Checker {
         &mut self,
         annotations: &[Annotation],
         method: &MethodDecl,
-    ) -> (bool, bool) {
+    ) -> MethodAnnotations {
         let mut no_heap_span: Option<SourceSpan> = None;
         let mut unsafe_span: Option<SourceSpan> = None;
+        let mut extern_span: Option<SourceSpan> = None;
+        let mut extern_symbol: Option<String> = None;
         for annotation in annotations {
             if qualified_name(&annotation.name) == "NoHeap" {
+                if annotation.value.is_some() {
+                    self.error(
+                        "TGL-E2034",
+                        "annotation '@NoHeap' does not take an argument".to_owned(),
+                        annotation.span,
+                    );
+                }
                 if let Some(first_span) = no_heap_span {
                     self.error_related(
                         "TGL-E2003",
@@ -4961,6 +5254,13 @@ impl Checker {
                     no_heap_span = Some(annotation.span);
                 }
             } else if qualified_name(&annotation.name) == "Unsafe" {
+                if annotation.value.is_some() {
+                    self.error(
+                        "TGL-E2034",
+                        "annotation '@Unsafe' does not take an argument".to_owned(),
+                        annotation.span,
+                    );
+                }
                 if let Some(first_span) = unsafe_span {
                     self.error_related(
                         "TGL-E2003",
@@ -4974,6 +5274,38 @@ impl Checker {
                     );
                 } else {
                     unsafe_span = Some(annotation.span);
+                }
+            } else if qualified_name(&annotation.name) == "Extern" {
+                if let Some(first_span) = extern_span {
+                    self.error_related(
+                        "TGL-E2003",
+                        format!(
+                            "duplicate annotation '@Extern' on method '{}'",
+                            method.name.name
+                        ),
+                        annotation.span,
+                        "first declared here",
+                        first_span,
+                    );
+                    continue;
+                }
+                extern_span = Some(annotation.span);
+                match &annotation.value {
+                    Some(symbol) if is_c_identifier(symbol) => {
+                        extern_symbol = Some(symbol.clone());
+                    }
+                    Some(symbol) => self.error(
+                        "TGL-E2034",
+                        format!(
+                            "invalid @Extern symbol '{symbol}': expected a C identifier"
+                        ),
+                        annotation.span,
+                    ),
+                    None => self.error(
+                        "TGL-E2034",
+                        "@Extern requires a string literal symbol argument, for example @Extern(\"tegal_add\")".to_owned(),
+                        annotation.span,
+                    ),
                 }
             } else {
                 self.error(
@@ -4998,7 +5330,54 @@ impl Checker {
                 no_heap_span,
             );
         }
-        (no_heap_span.is_some(), unsafe_span.is_some())
+        if let (Some(no_heap_span), Some(extern_span)) = (no_heap_span, extern_span) {
+            self.error_related(
+                "TGL-E2028",
+                format!(
+                    "method '{}' cannot be both @NoHeap and @Extern",
+                    method.name.name
+                ),
+                extern_span,
+                "@NoHeap declared here",
+                no_heap_span,
+            );
+        }
+        MethodAnnotations {
+            is_no_heap: no_heap_span.is_some(),
+            is_unsafe: unsafe_span.is_some() || extern_span.is_some(),
+            is_extern: extern_span.is_some(),
+            extern_symbol,
+        }
+    }
+
+    fn check_extern_signature(
+        &mut self,
+        method_name: &str,
+        parameters: &[HirParameter],
+        return_type: &Type,
+        span: SourceSpan,
+    ) {
+        if !is_void_type(return_type) && !return_type.is_error() && !is_c_abi_type(return_type) {
+            self.error(
+                "TGL-E2034",
+                format!(
+                    "extern method '{method_name}' cannot return type '{return_type}': only C ABI-compatible types are allowed"
+                ),
+                span,
+            );
+        }
+        for parameter in parameters {
+            if !parameter.ty.is_error() && !is_c_abi_type(&parameter.ty) {
+                self.error(
+                    "TGL-E2034",
+                    format!(
+                        "extern method '{method_name}' parameter '{}' has type '{}': only C ABI-compatible types are allowed",
+                        parameter.name, parameter.ty
+                    ),
+                    parameter.span,
+                );
+            }
+        }
     }
 
     fn error(&mut self, code: &str, message: String, span: SourceSpan) {
@@ -5047,6 +5426,40 @@ fn quoted_modifiers(modifiers: &[Modifier]) -> String {
         .map(|modifier| format!("'{}'", modifier.keyword()))
         .collect::<Vec<_>>()
         .join(" and ")
+}
+
+fn is_c_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+fn is_c_abi_type(ty: &Type) -> bool {
+    if ty.array_dimensions > 0 || ty.nullable {
+        return false;
+    }
+    match &ty.kind {
+        TypeKind::Primitive(primitive) => matches!(
+            primitive,
+            PrimitiveType::Byte
+                | PrimitiveType::Short
+                | PrimitiveType::Int
+                | PrimitiveType::Long
+                | PrimitiveType::U8
+                | PrimitiveType::U16
+                | PrimitiveType::U32
+                | PrimitiveType::U64
+                | PrimitiveType::Isize
+                | PrimitiveType::Usize
+                | PrimitiveType::Float
+                | PrimitiveType::Double
+        ),
+        TypeKind::Pointer { target, .. } => is_c_abi_type(target),
+        _ => false,
+    }
 }
 
 fn qualified_name(name: &QualifiedName) -> String {
@@ -5193,13 +5606,23 @@ fn same_non_nullable_kind(left: &Type, right: &Type) -> bool {
                     },
                 )
         }
+        (
+            TypeKind::Pointer {
+                is_const: left_const,
+                target: left_target,
+            },
+            TypeKind::Pointer {
+                is_const: right_const,
+                target: right_target,
+            },
+        ) => left_const == right_const && types_identical(left_target, right_target),
         (TypeKind::Null, TypeKind::Null) => true,
         _ => false,
     }
 }
 
 fn is_reference_like(ty: &Type) -> bool {
-    ty.array_dimensions > 0 || matches!(ty.kind, TypeKind::Named { .. })
+    ty.array_dimensions > 0 || matches!(ty.kind, TypeKind::Named { .. } | TypeKind::Pointer { .. })
 }
 
 fn equality_compatible(left: &Type, right: &Type) -> bool {
@@ -5230,6 +5653,16 @@ fn equality_compatible(left: &Type, right: &Type) -> bool {
             }
         }
         (TypeKind::Named { .. }, TypeKind::Named { .. }) => same_non_nullable_kind(left, right),
+        (
+            TypeKind::Pointer {
+                target: left_target,
+                ..
+            },
+            TypeKind::Pointer {
+                target: right_target,
+                ..
+            },
+        ) => types_identical(left_target, right_target),
         _ => false,
     }
 }

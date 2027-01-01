@@ -155,6 +155,13 @@ pub enum TypeKind {
         /// Generic type arguments.
         arguments: Vec<Type>,
     },
+    /// A raw pointer type such as `ptr<int>` or `ptr<const User>`.
+    Pointer {
+        /// Whether the pointee is `const` and cannot be written through.
+        is_const: bool,
+        /// The pointed-to type.
+        target: Box<Type>,
+    },
     /// The type of the `null` literal.
     Null,
     /// A placeholder type produced after a type error.
@@ -209,6 +216,25 @@ impl Type {
             nullable: false,
             array_dimensions: 0,
         }
+    }
+
+    /// Creates a raw pointer type.
+    #[must_use]
+    pub fn pointer(target: Type, is_const: bool) -> Self {
+        Self {
+            kind: TypeKind::Pointer {
+                is_const,
+                target: Box::new(target),
+            },
+            nullable: false,
+            array_dimensions: 0,
+        }
+    }
+
+    /// Returns whether this is a raw pointer type.
+    #[must_use]
+    pub fn is_pointer(&self) -> bool {
+        matches!(self.kind, TypeKind::Pointer { .. })
     }
 
     /// Creates the error-recovery type.
@@ -296,6 +322,14 @@ impl fmt::Display for Type {
                     }
                     formatter.write_str(">")?;
                 }
+            }
+            TypeKind::Pointer { is_const, target } => {
+                formatter.write_str("ptr<")?;
+                if *is_const {
+                    formatter.write_str("const ")?;
+                }
+                write!(formatter, "{target}")?;
+                formatter.write_str(">")?;
             }
             TypeKind::Null => formatter.write_str("null")?,
             TypeKind::Error => formatter.write_str("{error}")?,
@@ -470,6 +504,9 @@ pub struct HirFunction {
     /// Whether the method is marked `@Unsafe` and requires callers to prove
     /// its contract inside an `unsafe` block.
     pub is_unsafe: bool,
+    /// The external C symbol for an `@Extern("symbol")` declaration; `None`
+    /// for every ordinary Tegal method.
+    pub extern_symbol: Option<String>,
     /// Whether this method is the class destructor `void drop()` (ADR 0020).
     pub is_destructor: bool,
     /// Parameter declarations in source order.

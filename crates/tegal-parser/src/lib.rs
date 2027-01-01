@@ -328,8 +328,30 @@ impl<'a> Parser<'a> {
                 let Some(name) = self.parse_qualified_name("annotation name") else {
                     continue;
                 };
-                let span = self.join(at.span(), name.span);
-                annotations.push(Annotation { name, span });
+                let mut value = None;
+                let mut end = name.span;
+                if self.eat(TokenKind::LParen).is_some() {
+                    if self.check(TokenKind::StringLiteral) {
+                        let token = self.advance();
+                        value = Some(decode_string_token(self.token_text(token)));
+                    } else {
+                        let found = self.peek();
+                        self.error(
+                            found.span(),
+                            format!(
+                                "expected string literal annotation argument, found {}",
+                                found.kind().describe()
+                            ),
+                        );
+                    }
+                    if let Some(closing) =
+                        self.expect_kind(TokenKind::RParen, "')' to close annotation argument")
+                    {
+                        end = closing.span();
+                    }
+                }
+                let span = self.join(at.span(), end);
+                annotations.push(Annotation { name, value, span });
                 continue;
             }
 
@@ -554,15 +576,34 @@ impl<'a> Parser<'a> {
             self.advance();
             TypeRefKind::Primitive(primitive)
         } else if start.kind() == TokenKind::Identifier {
-            let name = self.parse_qualified_name("type name")?;
-            let mut type_arguments = Vec::new();
-            if self.check(TokenKind::Less) {
-                self.parse_type_arguments(&mut type_arguments);
+            if self.token_text(start) == "ptr" && self.peek_nth(1).kind() == TokenKind::Less {
+                self.advance();
+                self.advance();
+                let is_const = if self.check(TokenKind::Identifier)
+                    && self.token_text(self.peek()) == "const"
+                {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+                let target = self.parse_type_ref()?;
+                let _ = self.expect_kind(TokenKind::Greater, "'>' to close pointer type");
+                TypeRefKind::Pointer {
+                    is_const,
+                    target: Box::new(target),
+                }
+            } else {
+                let name = self.parse_qualified_name("type name")?;
+                let mut type_arguments = Vec::new();
+                if self.check(TokenKind::Less) {
+                    self.parse_type_arguments(&mut type_arguments);
+                }
+                TypeRefKind::Named(NamedType {
+                    name,
+                    type_arguments,
+                })
             }
-            TypeRefKind::Named(NamedType {
-                name,
-                type_arguments,
-            })
         } else {
             self.error(
                 start.span(),
@@ -1239,6 +1280,35 @@ impl<'a> Parser<'a> {
 
     fn parse_unary(&mut self) -> Option<Expression> {
         let start = self.peek();
+        if start.kind() == TokenKind::Amp {
+            self.advance();
+            let operator = if self.eat(TokenKind::Mut).is_some() {
+                UnaryOperator::AddressOfMut
+            } else {
+                UnaryOperator::AddressOf
+            };
+            let operand = self.parse_unary()?;
+            let span = self.join(start.span(), operand.span());
+            return Some(Expression {
+                kind: ExpressionKind::Unary {
+                    operator,
+                    operand: Box::new(operand),
+                },
+                span,
+            });
+        }
+        if start.kind() == TokenKind::Star {
+            self.advance();
+            let operand = self.parse_unary()?;
+            let span = self.join(start.span(), operand.span());
+            return Some(Expression {
+                kind: ExpressionKind::Unary {
+                    operator: UnaryOperator::Dereference,
+                    operand: Box::new(operand),
+                },
+                span,
+            });
+        }
         let unary = match start.kind() {
             TokenKind::Bang => Some(UnaryOperator::Not),
             TokenKind::Minus => Some(UnaryOperator::Negate),

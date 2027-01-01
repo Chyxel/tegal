@@ -1313,3 +1313,135 @@ fn shared_and_weak_declarations_parse() {
     assert_eq!(observer.ownership, Some(OwnershipKind::Weak));
     assert!(observer.ty.is_some());
 }
+
+#[test]
+fn pointer_types_and_operations_parse() {
+    let source = r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+
+    static int bump(int value) {
+        ptr<int> writable = &mut value;
+        ptr<const int> readonly = &value;
+        *writable = *readonly + 1;
+        return *writable;
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let declaration = only_class(&unit);
+    let Member::Method(add) = &declaration.members[0] else {
+        panic!("expected extern method");
+    };
+    assert_eq!(add.annotations.len(), 1);
+    assert_eq!(add.annotations[0].name.segments[0].name, "Extern");
+    assert_eq!(add.annotations[0].value.as_deref(), Some("tegal_add"));
+    assert!(add.modifiers.contains(&Modifier::Static));
+    assert!(add.body.is_none());
+
+    let body = method_body(&unit, 0, 1);
+    assert_eq!(body.statements.len(), 4);
+    let Statement::LocalVar(writable) = &body.statements[0] else {
+        panic!("expected local declaration");
+    };
+    let writable_type = writable.ty.as_ref().expect("pointer type");
+    let TypeRefKind::Pointer {
+        is_const: false,
+        target,
+    } = &writable_type.kind
+    else {
+        panic!("expected ptr<int>");
+    };
+    assert!(matches!(
+        target.kind,
+        TypeRefKind::Primitive(PrimitiveType::Int)
+    ));
+    assert!(matches!(
+        writable.initializer.as_ref().expect("initializer").kind,
+        ExpressionKind::Unary {
+            operator: UnaryOperator::AddressOfMut,
+            ..
+        }
+    ));
+
+    let Statement::LocalVar(readonly) = &body.statements[1] else {
+        panic!("expected local declaration");
+    };
+    let readonly_type = readonly.ty.as_ref().expect("pointer type");
+    let TypeRefKind::Pointer {
+        is_const: true,
+        target,
+    } = &readonly_type.kind
+    else {
+        panic!("expected ptr<const int>");
+    };
+    assert!(matches!(
+        target.kind,
+        TypeRefKind::Primitive(PrimitiveType::Int)
+    ));
+    assert!(matches!(
+        readonly.initializer.as_ref().expect("initializer").kind,
+        ExpressionKind::Unary {
+            operator: UnaryOperator::AddressOf,
+            ..
+        }
+    ));
+
+    let Statement::Expression { expression, .. } = &body.statements[2] else {
+        panic!("expected assignment statement");
+    };
+    let ExpressionKind::Assignment { target, value, .. } = &expression.kind else {
+        panic!("expected assignment");
+    };
+    assert!(matches!(
+        target.kind,
+        ExpressionKind::Unary {
+            operator: UnaryOperator::Dereference,
+            ..
+        }
+    ));
+    let ExpressionKind::Binary { left, .. } = &value.kind else {
+        panic!("expected additive expression");
+    };
+    assert!(matches!(
+        left.kind,
+        ExpressionKind::Unary {
+            operator: UnaryOperator::Dereference,
+            ..
+        }
+    ));
+
+    let Statement::Return {
+        value: Some(returned),
+        ..
+    } = &body.statements[3]
+    else {
+        panic!("expected return");
+    };
+    assert!(matches!(
+        returned.kind,
+        ExpressionKind::Unary {
+            operator: UnaryOperator::Dereference,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn malformed_pointer_type_reports_an_error() {
+    let source = r#"class A {
+    int f() {
+        ptr<int value = 1;
+        return 0;
+    }
+}
+"#;
+    let (unit, diagnostics) = parse_result(source);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code().as_str() == "TGL-E1000"),
+        "expected a syntax diagnostic: {diagnostics:?}"
+    );
+    assert_eq!(unit.declarations.len(), 1);
+}

@@ -1,0 +1,10 @@
+unit
+  class Native
+    method add(int left, int right): int annotations=[@Extern("tegal_add")] mods=[static]
+      no-body
+    method bump(int value): int mods=[static]
+      block
+        local-var ptr<int> writable = unary(&mut , ident(value))
+        local-var ptr<const int> readonly = unary(&, ident(value))
+        expr-stmt assign(=, unary(*, ident(writable)), binary(+, unary(*, ident(readonly)), int(1)))
+        return unary(*, ident(writable))

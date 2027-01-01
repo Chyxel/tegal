@@ -31,7 +31,7 @@ USAGE:
     tegalc hir <FILE>...
     tegalc mir <FILE>...
     tegalc fmt [--check | --write] <FILE>...
-    tegalc build <FILE>... [-o <OUTPUT>] [-g | --debug]
+    tegalc build <FILE>... [-o <OUTPUT>] [-g | --debug] [--object <OBJECT>]...
     tegalc --help
     tegalc --version
 
@@ -49,6 +49,9 @@ COMMANDS:
                        build/<stem of first file>[.exe])
         -g, --debug    Emit DWARF debug information (source-line tables and
                        function DIEs; no local-variable or type info yet)
+        --object <PATH>  Link a precompiled native object file into the
+                       executable, for example C code called through
+                       @Extern; may be repeated
 
 OPTIONS:
     -h, --help         Print this help message
@@ -89,6 +92,7 @@ struct BuildOptions {
     sources: Vec<PathBuf>,
     output: Option<PathBuf>,
     debug: bool,
+    objects: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,10 +208,21 @@ fn parse_build_args(rest: &[String]) -> Result<Command, String> {
     let mut sources: Vec<PathBuf> = Vec::new();
     let mut output: Option<PathBuf> = None;
     let mut debug = false;
+    let mut objects: Vec<PathBuf> = Vec::new();
     let mut index = 0;
     while index < rest.len() {
         let argument = &rest[index];
         match argument.as_str() {
+            "--object" => {
+                let Some(value) = rest.get(index + 1) else {
+                    return Err(format!(
+                        "error: '{argument}' requires an object path\n\n{}",
+                        HELP.trim_end()
+                    ));
+                };
+                objects.push(PathBuf::from(value));
+                index += 2;
+            }
             "-o" | "--output" => {
                 let Some(value) = rest.get(index + 1) else {
                     return Err(format!(
@@ -250,6 +265,7 @@ fn parse_build_args(rest: &[String]) -> Result<Command, String> {
         sources,
         output,
         debug,
+        objects,
     }))
 }
 
@@ -297,7 +313,7 @@ fn build_file(options: &BuildOptions) -> Result<bool, String> {
     let work_dir = temp_build_dir();
     std::fs::create_dir_all(&work_dir)
         .map_err(|error| format!("failed to create '{}': {error}", work_dir.display()))?;
-    let result = write_and_link(&work_dir, &object, &output, options.debug);
+    let result = write_and_link(&work_dir, &object, &output, &options.objects, options.debug);
     let _ = std::fs::remove_dir_all(&work_dir);
     result.map_err(|error| format!("linking failed: {error}"))?;
     Ok(false)
@@ -307,6 +323,7 @@ fn write_and_link(
     work_dir: &Path,
     object: &[u8],
     output: &Path,
+    extra_objects: &[PathBuf],
     debug: bool,
 ) -> Result<(), String> {
     let object_path = work_dir.join(if cfg!(windows) {
@@ -318,8 +335,16 @@ fn write_and_link(
     std::fs::write(&object_path, object)
         .map_err(|error| format!("failed to write '{}': {error}", object_path.display()))?;
     write_runtime_source(&runtime_path).map_err(|error| error.to_string())?;
-    link_executable_with_options(&object_path, &runtime_path, output, LinkOptions { debug })
-        .map_err(|error| error.to_string())
+    link_executable_with_options(
+        &object_path,
+        &runtime_path,
+        output,
+        LinkOptions {
+            debug,
+            extra_objects: extra_objects.to_vec(),
+        },
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn default_output_path(sources: &[PathBuf]) -> PathBuf {
@@ -647,6 +672,7 @@ mod tests {
                 sources: vec![PathBuf::from("Main.tgl")],
                 output: None,
                 debug: false,
+                objects: Vec::new(),
             })
         );
         assert_eq!(
@@ -655,6 +681,7 @@ mod tests {
                 sources: vec![PathBuf::from("Main.tgl"), PathBuf::from("Math.tgl")],
                 output: None,
                 debug: false,
+                objects: Vec::new(),
             })
         );
         assert_eq!(
@@ -663,6 +690,7 @@ mod tests {
                 sources: vec![PathBuf::from("Main.tgl")],
                 output: Some(PathBuf::from("out/Main.exe")),
                 debug: false,
+                objects: Vec::new(),
             })
         );
         assert_eq!(
@@ -671,6 +699,7 @@ mod tests {
                 sources: vec![PathBuf::from("Main.tgl"), PathBuf::from("Math.tgl")],
                 output: Some(PathBuf::from("app")),
                 debug: false,
+                objects: Vec::new(),
             })
         );
         assert_eq!(
@@ -679,6 +708,7 @@ mod tests {
                 sources: vec![PathBuf::from("Main.tgl")],
                 output: None,
                 debug: true,
+                objects: Vec::new(),
             })
         );
         assert_eq!(
@@ -687,6 +717,19 @@ mod tests {
                 sources: vec![PathBuf::from("Main.tgl")],
                 output: Some(PathBuf::from("app")),
                 debug: true,
+                objects: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&[
+                "build", "Main.tgl", "--object", "native.o", "--object", "extra.o"
+            ]))
+            .unwrap(),
+            Command::Build(BuildOptions {
+                sources: vec![PathBuf::from("Main.tgl")],
+                output: None,
+                debug: false,
+                objects: vec![PathBuf::from("native.o"), PathBuf::from("extra.o")],
             })
         );
     }
@@ -712,6 +755,11 @@ mod tests {
             parse_args(&args(&["build", "--unknown", "A.tgl"]))
                 .unwrap_err()
                 .contains("unrecognized option '--unknown'")
+        );
+        assert!(
+            parse_args(&args(&["build", "A.tgl", "--object"]))
+                .unwrap_err()
+                .contains("requires an object path")
         );
     }
 }

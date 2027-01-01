@@ -140,11 +140,14 @@ impl OwnershipKind {
     }
 }
 
-/// An annotation such as `@Override` or `@NoHeap`.
+/// An annotation such as `@Override`, `@NoHeap`, or `@Extern("symbol")`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Annotation {
     /// The annotation name without the leading `@`.
     pub name: QualifiedName,
+    /// The optional single string-literal argument, such as the symbol in
+    /// `@Extern("tegal_add")`.
+    pub value: Option<String>,
     /// The span including the leading `@`.
     pub span: SourceSpan,
 }
@@ -383,6 +386,13 @@ pub enum TypeRefKind {
     Primitive(PrimitiveType),
     /// A named type, possibly with generic arguments.
     Named(NamedType),
+    /// A raw pointer type such as `ptr<int>` or `ptr<const User>`.
+    Pointer {
+        /// Whether the pointee is `const` and cannot be written through.
+        is_const: bool,
+        /// The pointed-to type.
+        target: Box<TypeRef>,
+    },
 }
 
 /// A type written in source: primitive or named, nullable, and possibly an
@@ -580,6 +590,12 @@ pub enum UnaryOperator {
     Not,
     /// Bitwise `~`
     BitNot,
+    /// Address-of `&` producing a read-only pointer.
+    AddressOf,
+    /// Address-of `&mut` producing a writable pointer.
+    AddressOfMut,
+    /// Pointer dereference `*`.
+    Dereference,
 }
 
 impl UnaryOperator {
@@ -591,6 +607,9 @@ impl UnaryOperator {
             Self::Plus => "+",
             Self::Not => "!",
             Self::BitNot => "~",
+            Self::AddressOf => "&",
+            Self::AddressOfMut => "&mut ",
+            Self::Dereference => "*",
         }
     }
 }

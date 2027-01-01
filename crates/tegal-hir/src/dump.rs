@@ -122,6 +122,9 @@ fn write_function(out: &mut String, unit: &HirUnit, function: &HirFunction) {
     if function.is_unsafe {
         out.push_str(" unsafe");
     }
+    if let Some(symbol) = &function.extern_symbol {
+        let _ = write!(out, " extern({symbol})");
+    }
     if function.is_destructor {
         out.push_str(" destructor");
     }

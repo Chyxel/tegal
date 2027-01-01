@@ -36,13 +36,16 @@ compilation for single- and multi-file programs (see
 `docs/adr/0009-struct-and-enum-value-types.md`,
 `docs/adr/0010-dwarf-debug-information.md`,
 `docs/adr/0011-oop-object-model.md`,
-`docs/adr/0012-initial-memory-safety-analysis.md`, and
-`docs/adr/0013-escape-analysis-and-stack-placement.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0012-initial-memory-safety-analysis.md`,
+`docs/adr/0013-escape-analysis-and-stack-placement.md`, and
+`docs/adr/0022-raw-pointers-and-c-abi-ffi.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
-`tegalc build <FILE>... [-o <PATH>] [-g | --debug]` (Cranelift object emission plus a system
-C compiler driver linking a minimal C runtime; `-g` adds DWARF 4 line-table and function
+`tegalc build <FILE>... [-o <PATH>] [-g | --debug] [--object <PATH>]...` (Cranelift
+object emission plus a system C compiler driver linking a minimal C runtime and any extra
+precompiled native object files passed with `--object`, for example C code called through
+`@Extern`; `-g` adds DWARF 4 line-table and function
 debug information to the object), and canonically formats source through `tegalc fmt`
 (comments are not preserved yet). Source files passed to one command form one program:
 each file is a module with its own package and imports, cross-module type references
@@ -60,17 +63,25 @@ code-generation subset when `-g`/`--debug` is passed (source-line tables and fun
 only; no local variables, types, or PDB). An initial Phase 5 static memory-safety
 analysis subset runs in the type checker (ADR 0012): definite assignment (`TGL-E2022`),
 explicit `move` of locals (`TGL-E2023`/`TGL-E2024`), lexically scoped `borrow`/`borrow mut`
-with overlap rejection (`TGL-E2025`/`TGL-E2026`), and transitive `@NoHeap` verification for
-concrete methods plus `@NoHeap` contracts on abstract/interface methods (`TGL-E2027`), and
-an `@Unsafe`/`unsafe` call gate with override preservation (`TGL-E2028`); `unsafe` blocks
-are boundary markers only (no raw-pointer or FFI operations exist yet), and the analysis
-does not change code generation or deallocation.
+with overlap rejection (`TGL-E2025`/`TGL-E2026`), transitive `@NoHeap` verification for
+concrete methods plus `@NoHeap` contracts on abstract/interface methods, and whole-program
+inference over concrete helpers and unannotated abstract/interface declarations whose
+effective concrete implementations are all proven (`TGL-E2027`), and an
+`@Unsafe`/`unsafe` call gate with override preservation (`TGL-E2028`). ADR 0022 adds
+the initial raw-pointer and C ABI FFI subset: `ptr<T>`/`ptr<const T>` types, `&`/`&mut`
+address-of on locals and `*` read/write dereference inside `unsafe` blocks or `@Unsafe`
+methods (`TGL-E2028`, `TGL-E2034`), plus bodyless static class methods annotated
+`@Extern("symbol")` with C ABI-compatible signatures, linked from native object files
+passed to `tegalc build --object <PATH>` (`TGL-E2034`); raw pointers are unchecked and
+not lifetime-tracked, and address-of a reference-typed local conservatively disables
+release/drop so explicit `heap` objects in that function can leak.
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
-Full lifetime/region inference, deterministic destruction, heap deallocation, runtime
-ownership checks, raw-pointer/FFI operations, and memory-safety claims are not
-implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
+Full lifetime/region inference, complete ARC/weak coverage, remaining raw-pointer/FFI
+rules (pointer arithmetic, pointer/integer casts, function pointers, variadics, extern
+data, inline assembly, C layout rules), and full memory-safety claims are not implemented
+yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
 and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
 schemas are planned interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
 and must not be claimed until the Tegal compiler can build a reproducible compiler release
@@ -81,9 +92,13 @@ typed subsets (including `struct`/`enum` declarations and integer-ordinal enum v
 ADR 0009), Phase 3 is implemented for the initial native code-generation subset
 (including DWARF line-table debug information for that subset; ADR 0010), Phase 4
 implements the initial OOP subset with member-level access control (ADR 0008, ADR 0011),
-Phase 5 implements an initial static memory-safety analysis subset (ADR 0012) plus escape
-analysis and automatic stack placement for frame-confined allocations (ADR 0013) and the
-`@Unsafe`/`unsafe` boundary gate (ADR 0012; the rest of Phase 5 is not started), Phase 6
+Phase 5 implements partial memory-safety slices: static analysis and the `@Unsafe`/`unsafe`
+boundary gate (ADR 0012), escape analysis and stack placement (ADR 0013), explicit
+storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bindings
+(ADR 0021), the initial raw-pointer/C ABI FFI subset (ADR 0022), and whole-program
+no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
+ADR 0023); the Phase 5 exit
+gate is not met and the rest of Phase 5 remains open. Phase 6
 (incremental and parallel compiler) is not started, Phase 7's ecosystem primitives are
 **proposed / planned** coverage-first scope, Phase 8 self-hosting is not started, and
 Phase 9 (Gresik) is deferred to the end of the roadmap so it can be implemented in Tegal

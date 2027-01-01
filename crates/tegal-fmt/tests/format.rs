@@ -118,6 +118,19 @@ class Guard {
     }
 }
 "#,
+    r#"
+class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+
+    static int bump(int value) {
+        ptr<int> writable = &mut value;
+        ptr<const int> readonly = &value;
+        *writable = *readonly + 1;
+        return *writable;
+    }
+}
+"#,
 ];
 
 fn parse_ok(source: &str) -> tegal_ast::CompilationUnit {
@@ -380,6 +393,19 @@ fn formats_shared_and_weak_declarations() {
     assert_eq!(
         formatted,
         "class A {\n    void f(Box b) {\n        shared Box first = new Box();\n        shared var second = first;\n        weak Box observer = first;\n    }\n}\n"
+    );
+}
+
+#[test]
+fn formats_pointer_and_extern_declarations() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class Native{@Extern(\"tegal_add\")static int add(int left,int right);static int bump(int value){ptr<int> writable=&mut value;ptr<const int> readonly=&value;*writable=*readonly+1;return *writable;}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class Native {\n    @Extern(\"tegal_add\")\n    static int add(int left, int right);\n\n    static int bump(int value) {\n        ptr<int> writable = &mut value;\n        ptr<const int> readonly = &value;\n        *writable = *readonly + 1;\n        return *writable;\n    }\n}\n"
     );
 }
 

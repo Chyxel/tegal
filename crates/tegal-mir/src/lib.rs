@@ -106,6 +106,42 @@ impl MirGlobalId {
     }
 }
 
+/// Identifies an external C ABI function within one [`MirUnit`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct MirExternalFunctionId(u32);
+
+impl MirExternalFunctionId {
+    /// Creates an ID from its raw index.
+    #[must_use]
+    pub const fn new(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw index.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+/// A declaration of an external C ABI function bound with `@Extern`
+/// (ADR 0022).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MirExternalFunction {
+    /// The external function ID.
+    pub id: MirExternalFunctionId,
+    /// The external C symbol name supplied in `@Extern("symbol")`.
+    pub symbol: String,
+    /// A deterministic display name such as `Native.add`.
+    pub name: String,
+    /// Parameter types in source order.
+    pub parameters: Vec<MirType>,
+    /// Return type; [`MirType::Void`] for no result.
+    pub return_type: MirType,
+    /// The declaration source span.
+    pub span: SourceSpan,
+}
+
 /// A static-field global variable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirGlobal {
@@ -158,6 +194,10 @@ pub enum MirType {
     Char,
     /// An opaque pointer to a reference value such as `String` or an array.
     Reference,
+    /// A raw pointer value such as `ptr<int>` or `ptr<const User>`
+    /// (ADR 0022). Pointer pointee constness is a source-level distinction
+    /// erased in MIR; every pointer has the target pointer width.
+    Pointer,
 }
 
 impl MirType {
@@ -217,6 +257,7 @@ impl fmt::Display for MirType {
             Self::Double => "double",
             Self::Char => "char",
             Self::Reference => "ref",
+            Self::Pointer => "ptr",
         })
     }
 }
@@ -367,6 +408,8 @@ impl MirReleaseKind {
 pub enum MirCallee {
     /// A function defined in the same unit.
     Function(MirFunctionId),
+    /// An external C ABI function declared with `@Extern` (ADR 0022).
+    External(MirExternalFunctionId),
 }
 
 /// A MIR instruction. Instructions write their result to a local when they
@@ -510,6 +553,36 @@ pub enum MirInstruction {
         /// The originating source span.
         span: SourceSpan,
     },
+    /// Takes the address of the storage slot of a local variable into
+    /// `dest` (a [`MirType::Pointer`] local; ADR 0022).
+    AddressOfLocal {
+        /// The destination local of type [`MirType::Pointer`].
+        dest: MirLocalId,
+        /// The addressable local variable or parameter.
+        local: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Loads a value of the destination local's type from the raw address
+    /// held in `pointer`.
+    LoadIndirect {
+        /// The destination local; its type selects the load width.
+        dest: MirLocalId,
+        /// The local of type [`MirType::Pointer`] holding the address.
+        pointer: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Stores `value` at the raw address held in `pointer`; the value
+    /// local's type selects the store width.
+    StoreIndirect {
+        /// The local of type [`MirType::Pointer`] holding the address.
+        pointer: MirLocalId,
+        /// The value local to store.
+        value: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
     /// Traps with a runtime diagnostic through `tegal_null_check` when
     /// `value` is the null reference.
     CheckNonNull {
@@ -618,6 +691,9 @@ impl MirInstruction {
             | Self::StoreField { span, .. }
             | Self::LoadGlobal { span, .. }
             | Self::StoreGlobal { span, .. }
+            | Self::AddressOfLocal { span, .. }
+            | Self::LoadIndirect { span, .. }
+            | Self::StoreIndirect { span, .. }
             | Self::CheckNonNull { span, .. }
             | Self::DropObject { span, .. }
             | Self::FreeObject { span, .. }
@@ -774,6 +850,8 @@ impl MirFunction {
 pub struct MirUnit {
     /// Static-field globals in deterministic order.
     pub globals: Vec<MirGlobal>,
+    /// External C ABI function declarations in deterministic order.
+    pub externals: Vec<MirExternalFunction>,
     /// Functions in deterministic order.
     pub functions: Vec<MirFunction>,
 }
@@ -783,6 +861,12 @@ impl MirUnit {
     #[must_use]
     pub fn function(&self, id: MirFunctionId) -> Option<&MirFunction> {
         self.functions.get(id.raw() as usize)
+    }
+
+    /// Looks up an external function by ID.
+    #[must_use]
+    pub fn external(&self, id: MirExternalFunctionId) -> Option<&MirExternalFunction> {
+        self.externals.get(id.raw() as usize)
     }
 
     /// Looks up a global by ID.
@@ -805,6 +889,7 @@ pub fn lower(unit: &HirUnit) -> Result<MirUnit, Vec<Diagnostic>> {
 /// lowering.
 struct LoweringContext {
     function_map: HashMap<FunctionId, MirFunctionId>,
+    external_map: HashMap<FunctionId, MirExternalFunctionId>,
     default_constructors: HashMap<TypeDefId, MirFunctionId>,
     dispatchers: HashMap<(TypeDefId, String), MirFunctionId>,
     field_offsets: HashMap<FieldId, u64>,
@@ -817,6 +902,7 @@ struct Lowerer<'a> {
     context: LoweringContext,
     dispatcher_keys: Vec<((TypeDefId, String), SourceSpan)>,
     globals: Vec<MirGlobal>,
+    externals: Vec<MirExternalFunction>,
     diagnostics: Vec<Diagnostic>,
     next_function_id: u32,
 }
@@ -827,6 +913,7 @@ impl<'a> Lowerer<'a> {
             unit,
             context: LoweringContext {
                 function_map: HashMap::new(),
+                external_map: HashMap::new(),
                 default_constructors: HashMap::new(),
                 dispatchers: HashMap::new(),
                 field_offsets: HashMap::new(),
@@ -835,6 +922,7 @@ impl<'a> Lowerer<'a> {
             },
             dispatcher_keys: Vec::new(),
             globals: Vec::new(),
+            externals: Vec::new(),
             diagnostics: Vec::new(),
             next_function_id: 0,
         }
@@ -844,6 +932,7 @@ impl<'a> Lowerer<'a> {
         self.collect_fields();
         self.compute_layouts();
         self.assign_function_ids();
+        self.collect_externals();
         self.assign_dispatcher_ids();
 
         let mut functions = Vec::new();
@@ -896,6 +985,7 @@ impl<'a> Lowerer<'a> {
         }
         let mut unit = MirUnit {
             globals: self.globals,
+            externals: self.externals,
             functions,
         };
         let diagnostics = escape::assign_object_storage(&mut unit);
@@ -1020,6 +1110,62 @@ impl<'a> Lowerer<'a> {
             let id = MirFunctionId::new(self.next_function_id);
             self.next_function_id += 1;
             self.context.default_constructors.insert(declaration.id, id);
+        }
+    }
+
+    fn collect_externals(&mut self) {
+        let unit = self.unit;
+        for function in &unit.functions {
+            let Some(symbol) = &function.extern_symbol else {
+                continue;
+            };
+            let owner_name = unit
+                .type_decl(function.owner)
+                .map_or("<unknown>", |declaration| declaration.name.as_str());
+            let name = format!("{owner_name}.{}", function.name);
+            let Some(return_type) = map_type(unit, &function.return_type) else {
+                self.push_error(LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "return type '{}' of extern function '{}' is not supported by code generation yet",
+                        function.return_type, function.name
+                    ),
+                    function.span,
+                ));
+                continue;
+            };
+            let mut parameters = Vec::with_capacity(function.parameters.len());
+            let mut supported = true;
+            for parameter in &function.parameters {
+                match map_type(unit, &parameter.ty) {
+                    Some(ty) if ty != MirType::Void => parameters.push(ty),
+                    _ => {
+                        self.push_error(LowerError::new(
+                            "TGL-E3001",
+                            format!(
+                                "parameter '{}' of extern function '{}' has type '{}', which is not supported by code generation yet",
+                                parameter.name, function.name, parameter.ty
+                            ),
+                            parameter.span,
+                        ));
+                        supported = false;
+                        break;
+                    }
+                }
+            }
+            if !supported {
+                continue;
+            }
+            let id = MirExternalFunctionId::new(self.externals.len() as u32);
+            self.context.external_map.insert(function.id, id);
+            self.externals.push(MirExternalFunction {
+                id,
+                symbol: symbol.clone(),
+                name,
+                parameters,
+                return_type,
+                span: function.span,
+            });
         }
     }
 
@@ -1540,6 +1686,7 @@ fn map_type(unit: &HirUnit, ty: &Type) -> Option<MirType> {
             name,
             arguments,
         } if name == "String" && arguments.is_empty() => Some(MirType::Reference),
+        TypeKind::Pointer { .. } => Some(MirType::Pointer),
         TypeKind::Null => Some(MirType::Reference),
         _ => None,
     }
@@ -1894,7 +2041,7 @@ fn zero_const(ty: MirType) -> MirConst {
         MirType::Float | MirType::Double => MirConst::Float(0.0),
         MirType::Boolean => MirConst::Boolean(false),
         MirType::Char => MirConst::Char('\0'),
-        MirType::Reference => MirConst::Null,
+        MirType::Reference | MirType::Pointer => MirConst::Null,
         _ => MirConst::Integer(0),
     }
 }
@@ -1935,7 +2082,11 @@ fn evaluate_static_initializer(
                     MirConst::Float(value) => Ok(MirConst::Float(-value)),
                     _ => Err(unsupported_static_initializer(field_name, expression.span)),
                 },
-                UnaryOperator::Not | UnaryOperator::BitNot => {
+                UnaryOperator::Not
+                | UnaryOperator::BitNot
+                | UnaryOperator::AddressOf
+                | UnaryOperator::AddressOfMut
+                | UnaryOperator::Dereference => {
                     Err(unsupported_static_initializer(field_name, expression.span))
                 }
             }
@@ -1977,7 +2128,9 @@ fn literal_static_const(
         }
         Literal::Boolean(value) if target == MirType::Boolean => Ok(MirConst::Boolean(*value)),
         Literal::Char(value) if target == MirType::Char => Ok(MirConst::Char(*value)),
-        Literal::Null if target == MirType::Reference => Ok(MirConst::Null),
+        Literal::Null if matches!(target, MirType::Reference | MirType::Pointer) => {
+            Ok(MirConst::Null)
+        }
         _ => Err(unsupported_static_initializer(field_name, expression.span)),
     }
 }
@@ -1990,6 +2143,11 @@ fn can_convert(from: MirType, to: MirType) -> bool {
         return true;
     }
     if from == MirType::Reference && to == MirType::Reference {
+        return true;
+    }
+    // A null literal has the MIR type `Reference` and is assignable to any
+    // raw pointer type (ADR 0022).
+    if from == MirType::Reference && to == MirType::Pointer {
         return true;
     }
     matches!(
@@ -2835,10 +2993,25 @@ impl<'a> FnLower<'a> {
         return_type: MirType,
         arguments: Vec<MirLocalId>,
     ) -> Result<Option<MirLocalId>, LowerError> {
+        self.emit_callee_call(
+            expression,
+            MirCallee::Function(callee),
+            return_type,
+            arguments,
+        )
+    }
+
+    fn emit_callee_call(
+        &mut self,
+        expression: &HirExpr,
+        callee: MirCallee,
+        return_type: MirType,
+        arguments: Vec<MirLocalId>,
+    ) -> Result<Option<MirLocalId>, LowerError> {
         if return_type == MirType::Void {
             self.emit(MirInstruction::Call {
                 dest: None,
-                callee: MirCallee::Function(callee),
+                callee,
                 arguments,
                 span: expression.span,
             });
@@ -2847,7 +3020,7 @@ impl<'a> FnLower<'a> {
             let dest = self.declare_local(None, return_type);
             self.emit(MirInstruction::Call {
                 dest: Some(dest),
-                callee: MirCallee::Function(callee),
+                callee,
                 arguments,
                 span: expression.span,
             });
@@ -3577,6 +3750,15 @@ impl<'a> FnLower<'a> {
             )
         })?;
         if function.is_static {
+            let lowered_arguments = self.lower_call_arguments(function, arguments)?;
+            if let Some(external) = self.context.external_map.get(&function_id).copied() {
+                return self.emit_callee_call(
+                    expression,
+                    MirCallee::External(external),
+                    return_type,
+                    lowered_arguments,
+                );
+            }
             let Some(callee) = self.context.function_map.get(&function_id).copied() else {
                 return Err(LowerError::new(
                     "TGL-E3001",
@@ -3587,7 +3769,6 @@ impl<'a> FnLower<'a> {
                     expression.span,
                 ));
             };
-            let lowered_arguments = self.lower_call_arguments(function, arguments)?;
             return self.emit_function_call(expression, callee, return_type, lowered_arguments);
         }
         let Some(receiver) = receiver else {
@@ -3708,6 +3889,62 @@ impl<'a> FnLower<'a> {
         operator: UnaryOperator,
         operand: &HirExpr,
     ) -> Result<Option<MirLocalId>, LowerError> {
+        match operator {
+            UnaryOperator::AddressOf | UnaryOperator::AddressOfMut => {
+                let HirExprKind::Local(local_id) = &operand.kind else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: address-of operand is not a local".to_owned(),
+                        expression.span,
+                    ));
+                };
+                let Some(local) = self.local_map.get(local_id).copied() else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: address of undeclared local".to_owned(),
+                        expression.span,
+                    ));
+                };
+                let result_ty = self.value_type(expression)?;
+                if result_ty != MirType::Pointer {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: address-of result is not a pointer"
+                            .to_owned(),
+                        expression.span,
+                    ));
+                }
+                let dest = self.declare_local(None, result_ty);
+                self.emit(MirInstruction::AddressOfLocal {
+                    dest,
+                    local,
+                    span: expression.span,
+                });
+                return Ok(Some(dest));
+            }
+            UnaryOperator::Dereference => {
+                let pointer = self.lower_value(operand)?;
+                let pointer_ty = self.value_type(operand)?;
+                if pointer_ty != MirType::Pointer {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        format!(
+                            "internal MIR lowering error: dereference of non-pointer type '{pointer_ty}'"
+                        ),
+                        expression.span,
+                    ));
+                }
+                let result_ty = self.value_type(expression)?;
+                let dest = self.declare_local(None, result_ty);
+                self.emit(MirInstruction::LoadIndirect {
+                    dest,
+                    pointer,
+                    span: expression.span,
+                });
+                return Ok(Some(dest));
+            }
+            _ => {}
+        }
         let operand_value = self.lower_value(operand)?;
         let operand_ty = self.value_type(operand)?;
         let result_ty = self.value_type(expression)?;
@@ -3737,6 +3974,13 @@ impl<'a> FnLower<'a> {
                 operand: operand_value,
                 span: expression.span,
             }),
+            UnaryOperator::AddressOf | UnaryOperator::AddressOfMut | UnaryOperator::Dereference => {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: pointer operation was not lowered".to_owned(),
+                    expression.span,
+                ));
+            }
         }
         Ok(Some(dest))
     }
@@ -3872,6 +4116,24 @@ impl<'a> FnLower<'a> {
         target: &HirExpr,
     ) -> Result<AssignmentPlace, LowerError> {
         match &target.kind {
+            HirExprKind::Unary {
+                operator: UnaryOperator::Dereference,
+                operand,
+            } => {
+                let pointer = self.lower_value(operand)?;
+                let pointer_ty = self.value_type(operand)?;
+                if pointer_ty != MirType::Pointer {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        format!(
+                            "internal MIR lowering error: dereference of non-pointer type '{pointer_ty}'"
+                        ),
+                        target.span,
+                    ));
+                }
+                let ty = self.value_type(target)?;
+                Ok(AssignmentPlace::Indirect { pointer, ty })
+            }
             HirExprKind::Local(local_id) => {
                 let local = self.local_map.get(local_id).copied().ok_or_else(|| {
                     LowerError::new(
@@ -4037,6 +4299,13 @@ impl<'a> FnLower<'a> {
                     span,
                 });
             }
+            AssignmentPlace::Indirect { pointer, .. } => {
+                self.emit(MirInstruction::LoadIndirect {
+                    dest,
+                    pointer: *pointer,
+                    span,
+                });
+            }
         }
     }
 
@@ -4060,6 +4329,13 @@ impl<'a> FnLower<'a> {
                 self.emit(MirInstruction::StoreField {
                     object: *object,
                     offset: *offset,
+                    value: source,
+                    span,
+                });
+            }
+            AssignmentPlace::Indirect { pointer, .. } => {
+                self.emit(MirInstruction::StoreIndirect {
+                    pointer: *pointer,
                     value: source,
                     span,
                 });
@@ -4158,12 +4434,19 @@ enum AssignmentPlace {
         offset: u64,
         ty: MirType,
     },
+    Indirect {
+        pointer: MirLocalId,
+        ty: MirType,
+    },
 }
 
 impl AssignmentPlace {
     fn ty(&self) -> MirType {
         match self {
-            Self::Local { ty, .. } | Self::Global { ty, .. } | Self::Field { ty, .. } => *ty,
+            Self::Local { ty, .. }
+            | Self::Global { ty, .. }
+            | Self::Field { ty, .. }
+            | Self::Indirect { ty, .. } => *ty,
         }
     }
 }

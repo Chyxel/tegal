@@ -22,6 +22,7 @@ fn handcrafted_unit_with_span(span: SourceSpan) -> MirUnit {
     let local = MirLocalId::new(0);
     MirUnit {
         globals: Vec::new(),
+        externals: Vec::new(),
         functions: vec![MirFunction {
             id: MirFunctionId::new(0),
             symbol: "main".to_owned(),
@@ -464,5 +465,37 @@ fn plain_objects_do_not_include_debug_sections() {
     assert!(
         !names.iter().any(|name| name.starts_with(".debug")),
         "unexpected debug sections: {names:?}"
+    );
+}
+
+#[test]
+fn extern_declarations_reference_imported_c_symbols() {
+    let unit = mir_from_source(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    public static void main(String[] args) {
+        int value = 0;
+        unsafe {
+            value = Native.add(1, 2);
+        }
+        System.out.println(value);
+    }
+}
+"#,
+    );
+    let bytes = emit_object(&unit).expect("object emission");
+    let file = object::File::parse(bytes.as_slice()).expect("emitted object parses");
+    let extern_symbols: Vec<_> = file
+        .symbols()
+        .filter(|symbol| symbol.name() == Ok("tegal_add"))
+        .collect();
+    assert_eq!(extern_symbols.len(), 1, "expected one 'tegal_add' symbol");
+    assert!(
+        extern_symbols[0].is_undefined(),
+        "@Extern symbols must be imported, not defined, by the Tegal object"
     );
 }

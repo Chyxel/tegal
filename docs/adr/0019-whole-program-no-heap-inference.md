@@ -1,11 +1,14 @@
 # 0019 — Whole-program no-heap inference
 
-- **Status:** Accepted (Phase 5 partial slice; abstract/interface contracts, constructors,
-  runtime/library verification, allocator-aware effects, and separate-compilation summaries
-  remain unimplemented)
+- **Status:** Accepted (Phase 5 partial slice; abstract/interface inference amended by
+  [ADR 0023](0023-abstract-interface-no-heap-inference.md); constructors, runtime/library
+  verification, allocator-aware effects, and separate-compilation summaries remain
+  unimplemented)
 - **Date:** Phase 5
 - **Related:** [0012](0012-initial-memory-safety-analysis.md),
-  [0017](0017-scope-exact-heap-destruction.md), [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
+  [0017](0017-scope-exact-heap-destruction.md),
+  [0023](0023-abstract-interface-no-heap-inference.md),
+  [`../LANGUAGE_SPEC.md`](../LANGUAGE_SPEC.md),
   [`../MEMORY_MODEL.md`](../MEMORY_MODEL.md), [`../ROADMAP.md`](../ROADMAP.md)
 - **Roadmap milestone:** Phase 5 — Memory safety (item "No-heap transitive call-graph
   verification", partial)
@@ -29,8 +32,10 @@ proof that allocation occurs.
    unchanged.
 2. Every unannotated concrete method or function with a body is a candidate when it is
    not a constructor and not marked `@Unsafe`. Constructors are excluded because object
-   creation and `super(...)` are already direct allocation violations at the caller;
-   abstract and interface declarations without a body are never inferred.
+   creation and `super(...)` are already direct allocation violations at the caller.
+   Bodyless abstract and interface declarations may be inferred under the non-empty
+   effective concrete implementation rule added by
+   [ADR 0023](0023-abstract-interface-no-heap-inference.md) (amended).
 3. A candidate is rejected as not proven if its body contains:
    - `new` or `super(...)`;
    - a builtin call (`print`/`println`);
@@ -44,10 +49,14 @@ proof that allocation occurs.
      declared subtype (including classes implementing an interface). Private methods do
      not dispatch. This closure is deliberately conservative and does not use
      whole-program points-to or final-method analysis.
-   - Abstract/interface declarations are proven only when explicitly annotated
-     `@NoHeap`; an unannotated interface or abstract method call is rejected from a
-     `@NoHeap` body even if all current implementations happen to be allocation-free,
-     because the explicit annotation is the contract that implementations must preserve.
+   - Abstract/interface declarations without a body are inferred as amended by
+     [ADR 0023](0023-abstract-interface-no-heap-inference.md): an unannotated declaration
+     is proven only when at least one concrete class in the unit resolves an effective
+     concrete implementation and every effective concrete implementation is proven. With no
+     concrete implementation it remains unproven and requires an explicit `@NoHeap`
+     contract. Abstract/interface call dependencies use those effective implementations
+     rather than relying only on the generic same-name dispatch closure. Explicit
+     `@NoHeap` contracts and their preservation rules remain unchanged.
 5. Inference is the greatest fixed point over the call graph: all candidates start
    provisionally proven and candidates with a direct violation or a call to an unproven
    function are removed repeatedly until stable. A recursive or mutually recursive cycle
@@ -59,19 +68,23 @@ proof that allocation occurs.
    (outside a `@NoHeap` contract), and a `@NoHeap` caller of the base declaration is
    rejected because the allocating override is in the dispatch closure.
 7. No MIR, code-generation, runtime, or standard-library change is made. The proof covers
-   all source functions in one compiler invocation; the minimal C runtime and standard
-   library remain unverified, and separate compilation/interprocedural summaries across
-   independently compiled units are not implemented.
+   all source functions in one compiler invocation, including abstract/interface
+   declarations under [ADR 0023](0023-abstract-interface-no-heap-inference.md); the minimal
+   C runtime and standard library remain unverified, and separate
+   compilation/interprocedural summaries across independently compiled units are not
+   implemented.
 
 ## Consequences
 
 - A `@NoHeap` method may call an unannotated helper that is shown allocation-free,
   including through a pure recursive cycle, without weakening the contract.
-- Calls through unannotated abstract/interface declarations and calls with an allocating
-  override in the dispatch closure remain rejected; direct allocation, builtins, and
+- Calls through unannotated abstract/interface declarations are accepted only when the
+  inference conditions in [ADR 0023](0023-abstract-interface-no-heap-inference.md) hold;
+  calls with an allocating or missing concrete implementation, or with an allocating
+  override in the dispatch closure, remain rejected. Direct allocation, builtins, and
   `unsafe` blocks remain rejected.
 - HIR `is_no_heap`, generated MIR, and native code are unchanged, so no existing build
   behavior changes; only diagnostics and acceptance of no-heap proof paths change.
-- Abstract/interface inference, separate-compilation summaries, runtime/library
-  verification, and allocator-aware effects remain future Phase 5 work; the roadmap item
-  stays partial and no full memory-safety claim is made.
+- Separate-compilation summaries, runtime/library verification, and allocator-aware
+  effects remain future Phase 5 work; the roadmap item stays partial and no full
+  memory-safety claim is made.

@@ -46,7 +46,7 @@ pub fn write_runtime_source(path: &Path) -> Result<(), LinkError> {
 }
 
 /// Options controlling how the native linker driver is invoked.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LinkOptions {
     /// Ask the driver to preserve DWARF debug sections in the linked output.
     ///
@@ -55,6 +55,9 @@ pub struct LinkOptions {
     /// unless the link step opts in. Other platforms and drivers keep debug
     /// sections by default, so this option only adds a flag where needed.
     pub debug: bool,
+    /// Extra precompiled native object files to link with the generated object
+    /// and the runtime, for example C code called through `@Extern` (ADR 0022).
+    pub extra_objects: Vec<PathBuf>,
 }
 
 /// Links `object` and `runtime_source` into an executable at `output`.
@@ -79,7 +82,8 @@ pub fn link_executable(
 ///
 /// The first available compiler driver is used: the `CC` environment variable
 /// when set, otherwise `clang`, `cc`, and `gcc` in that order. The runtime
-/// source is compiled and linked in one driver invocation.
+/// source is compiled and linked in one driver invocation, together with any
+/// extra object files in [`LinkOptions::extra_objects`].
 ///
 /// # Errors
 ///
@@ -101,6 +105,9 @@ pub fn link_executable_with_options(
             .arg(runtime_source)
             .arg("-o")
             .arg(output);
+        for extra_object in &options.extra_objects {
+            command_line.arg(extra_object);
+        }
         if options.debug && driver_drops_dwarf_by_default(&candidate) {
             command_line.arg("-Wl,/debug:dwarf");
         }

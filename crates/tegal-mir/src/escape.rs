@@ -22,7 +22,11 @@
 //! emits at every lexical scope exit of an explicit `heap` declaration. A
 //! marker is kept only when the allocation cannot escape the function and
 //! every local that may alias it stays inside the allocation's lexical scope;
-//! all other markers are removed (the object is never freed).
+//! all other markers are removed (the object is never freed). Functions that
+//! take the address of a reference-typed local or perform reference-typed
+//! indirect operations conservatively treat all references as escaping, so
+//! explicit `heap` objects there are never freed and leak in this slice
+//! (ADR 0022).
 
 use crate::{
     MirCallee, MirFunction, MirInstruction, MirLocalId, MirObjectStorage, MirTerminator, MirType,
@@ -96,6 +100,25 @@ fn is_reference(function: &MirFunction, local: MirLocalId) -> bool {
         .locals
         .get(local.raw() as usize)
         .is_some_and(|local| local.ty == MirType::Reference)
+}
+
+/// Whether `function` performs a raw-pointer operation on an object reference
+/// (taking the address of a reference local, loading a reference through a
+/// pointer, or storing a reference through a pointer; ADR 0022). Raw pointers
+/// are an `unsafe` boundary, so the analysis conservatively assumes that every
+/// reference in such a function may escape through the pointer.
+fn uses_reference_pointer(function: &MirFunction) -> bool {
+    function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| match instruction {
+                MirInstruction::AddressOfLocal { local, .. } => is_reference(function, *local),
+                MirInstruction::LoadIndirect { dest, .. } => is_reference(function, *dest),
+                MirInstruction::StoreIndirect { value, .. } => is_reference(function, *value),
+                _ => false,
+            })
+    })
 }
 
 fn parameter_escape_summaries(unit: &MirUnit) -> Vec<Vec<bool>> {
@@ -189,6 +212,9 @@ fn escaping_parameters(
     summaries: &[Vec<bool>],
 ) -> Vec<bool> {
     let count = function.parameters.len();
+    if uses_reference_pointer(function) {
+        return vec![true; count];
+    }
     let mut escaping = vec![false; count];
 
     for block in &function.blocks {
@@ -434,6 +460,9 @@ fn allocation_aliases(function: &MirFunction, allocation: MirLocalId) -> Vec<boo
 /// stored into a field or global, passed to an escaping parameter position, or
 /// returned.
 fn aliases_escape(function: &MirFunction, aliases: &[bool], summaries: &[Vec<bool>]) -> bool {
+    if uses_reference_pointer(function) {
+        return true;
+    }
     for block in &function.blocks {
         for instruction in &block.instructions {
             match instruction {

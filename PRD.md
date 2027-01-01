@@ -20,10 +20,11 @@
 **Related documents:** detailed functional requirements and release gates are in
 `docs/PRD.md`; accepted decisions are in `docs/DECISIONS.md`; phased implementation is in
 `docs/ROADMAP.md`; current workspace status and commands are in `README.md`. Phases 0–4
-implement initial subsets (ADR 0001–0006, ADR 0008–0011), and Phase 5 adds an initial
-static memory-safety analysis subset and `@Unsafe`/`unsafe` boundary gate (ADR 0012) plus
-escape analysis with automatic stack placement (ADR 0013). The ecosystem primitives in §9 are
-**proposed / planned** and are not implemented, mature, or audited.
+implement initial subsets (ADR 0001–0006, ADR 0008–0011), and Phase 5 adds initial subsets:
+static memory-safety analysis and the `@Unsafe`/`unsafe` boundary gate (ADR 0012), escape
+analysis with automatic stack placement (ADR 0013), and raw-pointer/C ABI FFI rules
+(ADR 0022). The ecosystem primitives in §9 are **proposed / planned** and are not
+implemented, mature, or audited.
 
 ## 1. Vision
 
@@ -178,8 +179,9 @@ language conformance suite yet. Do not claim more than the tested subset.
 Full ownership/lifetime checking and deterministic destruction, LLVM, Gresik (local builds and
 registry), and self-hosting are subsequent milestones; they must not be represented as MVP
 capabilities until implemented and tested. Phase 4 inheritance and the Phase 5 static
-memory-safety subset with the `@Unsafe`/`unsafe` boundary gate and stack placement are only
-the initial subsets recorded in ADR 0011, ADR 0012, and ADR 0013.
+memory-safety subset with the `@Unsafe`/`unsafe` boundary gate, stack placement, and
+raw-pointer/C ABI FFI rules are only the initial subsets recorded in ADR 0011, ADR 0012,
+ADR 0013, and ADR 0015–0022.
 
 ## 8. Success metrics
 

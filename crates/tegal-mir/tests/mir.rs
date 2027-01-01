@@ -1995,3 +1995,133 @@ class Main {
         "expected a shared constructor escape diagnostic in {errors:?}"
     );
 }
+
+const POINTER_EXTERN_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    static int bump(int value) {
+        int result = value;
+        unsafe {
+            ptr<int> writable = &mut result;
+            ptr<const int> readonly = &result;
+            *writable = *readonly + 1;
+        }
+        return result;
+    }
+
+    public static void main(String[] args) {
+        int value = Main.bump(1);
+        unsafe {
+            System.out.println(Native.add(value, 2));
+        }
+    }
+}
+"#;
+
+#[test]
+fn pointer_operations_lower_to_address_of_and_indirect_access() {
+    let unit = mir_ok(POINTER_EXTERN_PROGRAM);
+    let bump = function(&unit, "Main.bump");
+    let result = bump
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("result"))
+        .expect("result local")
+        .id;
+    let mut address_of_result = 0;
+    let mut loads = 0;
+    let mut stores = 0;
+    for block in &bump.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                MirInstruction::AddressOfLocal { local, .. } if *local == result => {
+                    address_of_result += 1;
+                }
+                MirInstruction::LoadIndirect { pointer, .. } => {
+                    assert_eq!(local_type(bump, *pointer), MirType::Pointer);
+                    loads += 1;
+                }
+                MirInstruction::StoreIndirect { pointer, value, .. } => {
+                    assert_eq!(local_type(bump, *pointer), MirType::Pointer);
+                    assert_eq!(local_type(bump, *value), MirType::Int);
+                    stores += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        address_of_result, 2,
+        "both `&mut result` and `&result` take the address of `result`"
+    );
+    assert_eq!(loads, 1, "`*readonly` lowers to one indirect load");
+    assert_eq!(stores, 1, "`*writable = ...` lowers to one indirect store");
+    let text = dump::unit(&unit);
+    assert!(text.contains("addrof local#"));
+    assert!(text.contains("loadindirect local#"));
+    assert!(text.contains("storeindirect local#"));
+}
+
+#[test]
+fn extern_declarations_lower_to_external_calls() {
+    let unit = mir_ok(POINTER_EXTERN_PROGRAM);
+    assert_eq!(unit.externals.len(), 1);
+    let external = &unit.externals[0];
+    assert_eq!(external.id.raw(), 0);
+    assert_eq!(external.symbol, "tegal_add");
+    assert_eq!(external.name, "Native.add");
+    assert_eq!(external.parameters, vec![MirType::Int, MirType::Int]);
+    assert_eq!(external.return_type, MirType::Int);
+
+    let main = function(&unit, "Main.main");
+    let external_calls: Vec<MirCallee> = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            MirInstruction::Call { callee, .. } if matches!(callee, MirCallee::External(_)) => {
+                Some(*callee)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(external_calls, vec![MirCallee::External(external.id)]);
+
+    let text = dump::unit(&unit);
+    assert!(text.contains("extern #0 tegal_add Native.add (int, int) -> int"));
+    assert!(text.contains("call extern#0 tegal_add("));
+}
+
+#[test]
+fn address_taken_heap_object_is_kept_on_the_heap_and_not_freed() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(1);
+        int total = 0;
+        unsafe {
+            ptr<Box> pointer = &mut box;
+            total = (*pointer).value;
+        }
+        System.out.println(total);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(new_object_storages(main), vec![MirObjectStorage::Heap]);
+    assert!(
+        free_objects(main).is_empty(),
+        "an object whose address is taken may escape through the pointer"
+    );
+}

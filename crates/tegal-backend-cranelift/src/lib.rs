@@ -33,8 +33,8 @@ use std::fmt;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
 use cranelift_codegen::ir::{
-    AbiParam, InstBuilder, MemFlagsData, Signature, SourceLoc, StackSlotData, StackSlotKind,
-    TrapCode, Type as ClType, Value, types,
+    AbiParam, InstBuilder, MemFlagsData, Signature, SourceLoc, StackSlot, StackSlotData,
+    StackSlotKind, TrapCode, Type as ClType, Value, types,
 };
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_codegen::settings;
@@ -42,9 +42,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use tegal_mir::{
-    MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirGlobal, MirGlobalId,
-    MirInstruction, MirLocalId, MirObjectStorage, MirReleaseKind, MirTerminator, MirType,
-    MirUnaryOp, MirUnit,
+    MirBinaryOp, MirBlockId, MirCallee, MirConst, MirExternalFunctionId, MirFunction,
+    MirFunctionId, MirGlobal, MirGlobalId, MirInstruction, MirLocalId, MirObjectStorage,
+    MirReleaseKind, MirTerminator, MirType, MirUnaryOp, MirUnit,
 };
 use tegal_source::{SourceMap, SourceSpan};
 
@@ -144,6 +144,7 @@ fn emit_object_internal(
         function_ids.push(id);
     }
 
+    let external_ids = declare_unit_externals(&mut module, unit, pointer_type)?;
     let string_data = declare_string_data(&mut module, unit)?;
     let global_data = declare_global_data(&mut module, unit, pointer_type)?;
 
@@ -163,11 +164,13 @@ fn emit_object_internal(
                 unit,
                 function,
                 function_ids: &function_ids,
+                external_ids: &external_ids,
                 string_data: &string_data,
                 global_data: &global_data,
                 runtime,
                 pointer_type,
                 variables: Vec::with_capacity(function.locals.len()),
+                slots: Vec::with_capacity(function.locals.len()),
                 blocks: Vec::with_capacity(function.blocks.len()),
                 debug: sources.map(FunctionDebug::new),
             };
@@ -299,6 +302,65 @@ fn declare_external(
                 "failed to declare runtime function '{name}': {error}"
             ))
         })
+}
+
+/// Declares every `@Extern("symbol")` function in `unit` as an imported
+/// C ABI symbol (ADR 0022). `ObjectModule::make_signature` produces the
+/// target's default C calling convention, which matches the platform ABI on
+/// every supported host. Repeated declarations of the same C symbol with an
+/// identical signature reuse the first declaration; conflicting signatures are
+/// rejected.
+fn declare_unit_externals(
+    module: &mut ObjectModule,
+    unit: &MirUnit,
+    pointer_type: ClType,
+) -> Result<Vec<FuncId>, BackendError> {
+    let mut ids = Vec::with_capacity(unit.externals.len());
+    let mut declared: HashMap<String, (FuncId, usize)> = HashMap::new();
+    for (index, external) in unit.externals.iter().enumerate() {
+        if external.id.raw() as usize != index {
+            return Err(BackendError::new(format!(
+                "extern function '{}' has non-sequential external ID #{}",
+                external.name,
+                external.id.raw()
+            )));
+        }
+        if let Some(&(id, first_index)) = declared.get(&external.symbol) {
+            let first = &unit.externals[first_index];
+            if first.parameters != external.parameters || first.return_type != external.return_type
+            {
+                return Err(BackendError::new(format!(
+                    "extern symbol '{}' is declared with conflicting signatures by '{}' and '{}'",
+                    external.symbol, first.name, external.name
+                )));
+            }
+            ids.push(id);
+            continue;
+        }
+        let mut signature = module.make_signature();
+        for parameter in &external.parameters {
+            signature
+                .params
+                .push(AbiParam::new(mir_cl_type(*parameter, pointer_type)?));
+        }
+        if external.return_type != MirType::Void {
+            signature.returns.push(AbiParam::new(mir_cl_type(
+                external.return_type,
+                pointer_type,
+            )?));
+        }
+        let id = module
+            .declare_function(&external.symbol, Linkage::Import, &signature)
+            .map_err(|error| {
+                BackendError::new(format!(
+                    "failed to declare extern function '{}': {error}",
+                    external.symbol
+                ))
+            })?;
+        declared.insert(external.symbol.clone(), (id, index));
+        ids.push(id);
+    }
+    Ok(ids)
 }
 
 fn declare_runtime(
@@ -434,7 +496,7 @@ fn global_initializer_bytes(
     let mut bytes = [0u8; 8];
     match &global.initializer {
         MirConst::Null => {
-            if ty != MirType::Reference {
+            if !matches!(ty, MirType::Reference | MirType::Pointer) {
                 return Err(BackendError::new(format!(
                     "null initializer cannot initialize global '{}' of type '{ty}'",
                     global.name
@@ -596,6 +658,21 @@ fn validate_unit(unit: &MirUnit) -> Result<(), BackendError> {
             }
         }
     }
+    for (index, external) in unit.externals.iter().enumerate() {
+        if external.id.raw() as usize != index {
+            return Err(BackendError::new(format!(
+                "extern function '{}' has non-sequential external ID #{}",
+                external.name,
+                external.id.raw()
+            )));
+        }
+        if external.symbol.is_empty() {
+            return Err(BackendError::new(format!(
+                "extern function '{}' has an empty symbol name",
+                external.name
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -608,7 +685,7 @@ fn mir_cl_type(ty: MirType, pointer_type: ClType) -> Result<ClType, BackendError
         MirType::Short | MirType::U16 => Ok(types::I16),
         MirType::Int | MirType::U32 | MirType::Char => Ok(types::I32),
         MirType::Long | MirType::U64 => Ok(types::I64),
-        MirType::Isize | MirType::Usize | MirType::Reference => Ok(pointer_type),
+        MirType::Isize | MirType::Usize | MirType::Reference | MirType::Pointer => Ok(pointer_type),
         MirType::Float => Ok(types::F32),
         MirType::Double => Ok(types::F64),
     }
@@ -654,11 +731,13 @@ struct FunctionEmitter<'a> {
     unit: &'a MirUnit,
     function: &'a MirFunction,
     function_ids: &'a [FuncId],
+    external_ids: &'a [FuncId],
     string_data: &'a HashMap<String, DataId>,
     global_data: &'a [DataId],
     runtime: RuntimeFunctions,
     pointer_type: ClType,
     variables: Vec<Variable>,
+    slots: Vec<Option<StackSlot>>,
     blocks: Vec<cranelift_codegen::ir::Block>,
     debug: Option<FunctionDebug<'a>>,
 }
@@ -672,10 +751,34 @@ impl FunctionEmitter<'_> {
         let entry = self.declare_blocks(&mut builder)?;
         builder.append_block_params_for_function_params(entry);
 
+        let mut address_taken = vec![false; self.function.locals.len()];
+        for block in &self.function.blocks {
+            for instruction in &block.instructions {
+                if let MirInstruction::AddressOfLocal { local, .. } = instruction {
+                    if let Some(slot) = address_taken.get_mut(local.raw() as usize) {
+                        *slot = true;
+                    }
+                }
+            }
+        }
         for local in &self.function.locals {
             let cl_type = mir_cl_type(local.ty, self.pointer_type)?;
             let variable = builder.declare_var(cl_type);
             self.variables.push(variable);
+            let slot = if address_taken
+                .get(local.id.raw() as usize)
+                .copied()
+                .unwrap_or(false)
+            {
+                Some(builder.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8,
+                    3,
+                )))
+            } else {
+                None
+            };
+            self.slots.push(slot);
         }
 
         builder.switch_to_block(entry);
@@ -795,6 +898,13 @@ impl FunctionEmitter<'_> {
         id: MirLocalId,
     ) -> Result<(Value, MirType), BackendError> {
         let ty = self.local_type(id)?;
+        if let Some(Some(slot)) = self.slots.get(id.raw() as usize) {
+            let cl_type = mir_cl_type(ty, self.pointer_type)?;
+            let value = builder
+                .ins()
+                .stack_load(self.pointer_type, cl_type, *slot, 0);
+            return Ok((value, ty));
+        }
         let variable = self.local_variable(id)?;
         Ok((builder.use_var(variable), ty))
     }
@@ -815,9 +925,29 @@ impl FunctionEmitter<'_> {
                 self.function.name
             )));
         }
+        if let Some(Some(slot)) = self.slots.get(id.raw() as usize) {
+            builder
+                .ins()
+                .stack_store(self.pointer_type, value, *slot, 0);
+            return Ok(());
+        }
         let variable = self.local_variable(id)?;
         builder.def_var(variable, value);
         Ok(())
+    }
+
+    fn local_slot(&self, id: MirLocalId) -> Result<StackSlot, BackendError> {
+        let _ = self.local_type(id)?;
+        self.slots
+            .get(id.raw() as usize)
+            .and_then(|slot| *slot)
+            .ok_or_else(|| {
+                BackendError::new(format!(
+                    "local #{} in function '{}' is not addressable",
+                    id.raw(),
+                    self.function.name
+                ))
+            })
     }
 
     fn block(&self, id: MirBlockId) -> Result<cranelift_codegen::ir::Block, BackendError> {
@@ -966,6 +1096,36 @@ impl FunctionEmitter<'_> {
             }
             MirInstruction::StoreGlobal { global, value, .. } => {
                 self.emit_store_global(builder, *global, *value)
+            }
+            MirInstruction::AddressOfLocal { dest, local, .. } => {
+                let slot = self.local_slot(*local)?;
+                let address = builder.ins().stack_addr(self.pointer_type, slot, 0);
+                self.define_local(builder, *dest, address)
+            }
+            MirInstruction::LoadIndirect { dest, pointer, .. } => {
+                let (address, pointer_type) = self.use_local(builder, *pointer)?;
+                if pointer_type != MirType::Pointer {
+                    return Err(BackendError::new(format!(
+                        "indirect load in function '{}' requires a raw pointer, found '{pointer_type}'",
+                        self.function.name
+                    )));
+                }
+                let dest_type = self.local_type(*dest)?;
+                let cl_type = mir_cl_type(dest_type, self.pointer_type)?;
+                let value = builder.ins().load(cl_type, MemFlagsData::new(), address, 0);
+                self.define_local(builder, *dest, value)
+            }
+            MirInstruction::StoreIndirect { pointer, value, .. } => {
+                let (address, pointer_type) = self.use_local(builder, *pointer)?;
+                if pointer_type != MirType::Pointer {
+                    return Err(BackendError::new(format!(
+                        "indirect store in function '{}' requires a raw pointer, found '{pointer_type}'",
+                        self.function.name
+                    )));
+                }
+                let (stored, _) = self.use_local(builder, *value)?;
+                builder.ins().store(MemFlagsData::new(), stored, address, 0);
+                Ok(())
             }
             MirInstruction::CheckNonNull { value, .. } => {
                 let (reference, reference_type) = self.use_local(builder, *value)?;
@@ -1283,7 +1443,7 @@ impl FunctionEmitter<'_> {
                 Ok(builder.ins().symbol_value(self.pointer_type, global))
             }
             MirConst::Null => {
-                if dest_type != MirType::Reference {
+                if !matches!(dest_type, MirType::Reference | MirType::Pointer) {
                     return Err(BackendError::new(format!(
                         "null constant cannot initialize type '{dest_type}'"
                     )));
@@ -1301,6 +1461,11 @@ impl FunctionEmitter<'_> {
         to: MirType,
     ) -> Result<Value, BackendError> {
         if from == to {
+            return Ok(value);
+        }
+        // A `null` literal is typed as an opaque reference in MIR and
+        // converts directly to any raw pointer (ADR 0022).
+        if from == MirType::Reference && to == MirType::Pointer {
             return Ok(value);
         }
         let to_cl = mir_cl_type(to, self.pointer_type)?;
@@ -1430,6 +1595,7 @@ impl FunctionEmitter<'_> {
                 } else if operand_type.is_integer()
                     || operand_type == MirType::Boolean
                     || operand_type == MirType::Reference
+                    || operand_type == MirType::Pointer
                 {
                     let condition = if operator == MirBinaryOp::Equal {
                         IntCC::Equal
@@ -1486,7 +1652,23 @@ impl FunctionEmitter<'_> {
         callee: MirCallee,
         arguments: &[MirLocalId],
     ) -> Result<(), BackendError> {
-        let MirCallee::Function(target_id) = callee;
+        match callee {
+            MirCallee::Function(target_id) => {
+                self.emit_direct_call(builder, dest, target_id, arguments)
+            }
+            MirCallee::External(external_id) => {
+                self.emit_external_call(builder, dest, external_id, arguments)
+            }
+        }
+    }
+
+    fn emit_direct_call(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: Option<MirLocalId>,
+        target_id: MirFunctionId,
+        arguments: &[MirLocalId],
+    ) -> Result<(), BackendError> {
         let target_index = target_id.raw() as usize;
         let target =
             self.unit.functions.get(target_index).ok_or_else(|| {
@@ -1548,6 +1730,71 @@ impl FunctionEmitter<'_> {
         Ok(())
     }
 
+    fn emit_external_call(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: Option<MirLocalId>,
+        external_id: MirExternalFunctionId,
+        arguments: &[MirLocalId],
+    ) -> Result<(), BackendError> {
+        let index = external_id.raw() as usize;
+        let external = self
+            .unit
+            .externals
+            .get(index)
+            .ok_or_else(|| BackendError::new(format!("unknown external function #{index}")))?;
+        let symbol = external.symbol.clone();
+        let parameters = external.parameters.clone();
+        let return_type = external.return_type;
+        if let Some(dest) = dest {
+            let dest_type = self.local_type(dest)?;
+            if return_type == MirType::Void {
+                return Err(BackendError::new(format!(
+                    "call to void extern function '{symbol}' cannot produce a value"
+                )));
+            }
+            if dest_type != return_type {
+                return Err(BackendError::new(format!(
+                    "extern call result type mismatch for '{symbol}': expected '{dest_type}', found '{return_type}'"
+                )));
+            }
+        } else if return_type != MirType::Void {
+            return Err(BackendError::new(format!(
+                "extern call to '{symbol}' returns '{return_type}' but has no destination"
+            )));
+        }
+        if arguments.len() != parameters.len() {
+            return Err(BackendError::new(format!(
+                "extern call to '{symbol}' has {} argument(s), expected {}",
+                arguments.len(),
+                parameters.len()
+            )));
+        }
+        let mut values = Vec::with_capacity(arguments.len());
+        for (argument, parameter_type) in arguments.iter().zip(&parameters) {
+            let (value, argument_type) = self.use_local(builder, *argument)?;
+            if argument_type != *parameter_type {
+                return Err(BackendError::new(format!(
+                    "argument type mismatch in extern call to '{symbol}': expected '{parameter_type}', found '{argument_type}'"
+                )));
+            }
+            values.push(value);
+        }
+        let function_id = *self.external_ids.get(index).ok_or_else(|| {
+            BackendError::new(format!("missing external function reference #{index}"))
+        })?;
+        let function_ref = self.module.declare_func_in_func(function_id, builder.func);
+        let call = builder.ins().call(function_ref, &values);
+        if let Some(dest) = dest {
+            let result =
+                builder.inst_results(call).first().copied().ok_or_else(|| {
+                    BackendError::new("extern function call did not produce a value")
+                })?;
+            self.define_local(builder, dest, result)?;
+        }
+        Ok(())
+    }
+
     fn local_type_of(
         &self,
         function: &MirFunction,
@@ -1584,6 +1831,11 @@ impl FunctionEmitter<'_> {
             }
             MirType::Reference => {
                 self.call_runtime(builder, self.runtime.print_str, &[value]);
+            }
+            MirType::Pointer => {
+                return Err(BackendError::new(
+                    "cannot print a raw pointer value in code generation",
+                ));
             }
             ty if ty.is_signed_integer() => {
                 let cl_type = mir_cl_type(ty, self.pointer_type)?;
@@ -1740,7 +1992,9 @@ fn integer_width(ty: MirType, pointer_type: ClType) -> u32 {
         MirType::Short | MirType::U16 => 16,
         MirType::Int | MirType::U32 | MirType::Char => 32,
         MirType::Long | MirType::U64 => 64,
-        MirType::Isize | MirType::Usize | MirType::Reference => pointer_type.bits(),
+        MirType::Isize | MirType::Usize | MirType::Reference | MirType::Pointer => {
+            pointer_type.bits()
+        }
         MirType::Float => 32,
         MirType::Double => 64,
         MirType::Void => 0,

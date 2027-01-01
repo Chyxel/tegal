@@ -1576,3 +1576,112 @@ fn build_compiles_and_runs_explicit_shared_and_weak_bindings() {
     );
     assert_eq!(run.stdout, b"14\n1\n7\n27\n1\n37\n0\n");
 }
+
+const EXTERN_FFI_C_SOURCE: &str = r#"int tegal_add(int left, int right) {
+    return left + right;
+}
+
+int tegal_accumulate(int *target, int delta) {
+    *target += delta;
+    return *target;
+}
+"#;
+
+const EXTERN_FFI_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+
+    @Extern("tegal_accumulate")
+    static int accumulate(ptr<int> target, int delta);
+}
+
+class Main {
+    public static void main(String[] args) {
+        int value = 40;
+        int result = 0;
+        unsafe {
+            result = Native.accumulate(&mut value, 2);
+            System.out.println(Native.add(result, 0));
+        }
+        System.out.println(value);
+    }
+}
+"#;
+
+fn native_c_compiler() -> Option<String> {
+    let mut candidates = Vec::new();
+    if let Ok(cc) = std::env::var("CC")
+        && !cc.trim().is_empty()
+    {
+        candidates.push(cc);
+    }
+    for candidate in ["clang", "cc", "gcc"] {
+        if !candidates.iter().any(|existing| existing == candidate) {
+            candidates.push(candidate.to_owned());
+        }
+    }
+    candidates.into_iter().find(|candidate| {
+        Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    })
+}
+
+#[test]
+fn build_links_and_runs_extern_c_functions_from_an_object_file() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-extern-ffi");
+    let c_source = dir.join("helper.c");
+    let object = dir.join(if cfg!(windows) {
+        "helper.obj"
+    } else {
+        "helper.o"
+    });
+    let source = dir.join("Ffi.tgl");
+    let executable = dir.join(exe_name("extern-ffi"));
+    std::fs::write(&c_source, EXTERN_FFI_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, EXTERN_FFI_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n42\n");
+    assert!(run.stderr.is_empty());
+}

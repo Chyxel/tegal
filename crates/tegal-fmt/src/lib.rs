@@ -174,7 +174,15 @@ impl Printer {
     fn annotation_lines(&mut self, annotations: &[Annotation]) {
         for annotation in annotations {
             self.push_indent();
-            let _ = writeln!(self.out, "@{}", qualified_name(&annotation.name));
+            let _ = write!(self.out, "@{}", qualified_name(&annotation.name));
+            if let Some(value) = &annotation.value {
+                self.out.push_str("(\"");
+                for ch in value.chars() {
+                    escape_char(&mut self.out, ch, '"');
+                }
+                self.out.push_str("\")");
+            }
+            self.out.push('\n');
         }
     }
 
@@ -610,6 +618,13 @@ fn type_text(ty: &TypeRef) -> String {
     let mut text = match &ty.kind {
         TypeRefKind::Primitive(primitive) => primitive.keyword().to_owned(),
         TypeRefKind::Named(named) => named_text(named),
+        TypeRefKind::Pointer { is_const, target } => {
+            if *is_const {
+                format!("ptr<const {}>", type_text(target))
+            } else {
+                format!("ptr<{}>", type_text(target))
+            }
+        }
     };
     if ty.nullable {
         text.push('?');

@@ -37,6 +37,8 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0019 — Whole-program no-heap inference](0019-whole-program-no-heap-inference.md)
 - [0020 — Deterministic user-defined destructors (`drop()`)](0020-deterministic-destructors.md)
 - [0021 — Explicit `shared`/`weak` local bindings (opt-in ARC subset)](0021-explicit-shared-weak-ownership.md)
+- [0022 — Raw pointers and C ABI FFI (`ptr<T>`, `@Extern("symbol")`)](0022-raw-pointers-and-c-abi-ffi.md)
+- [0023 — Abstract/interface no-heap inference](0023-abstract-interface-no-heap-inference.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -50,10 +52,11 @@ classes, static members, runtime allocation/null checks, and static/dynamic disp
 Generics, method overloading, arrays, structs at runtime, destruction/GC, and full memory-safety
 verification remain unimplemented. ADR 0012 is accepted and covers the initial Phase 5 static
 analysis subset (definite assignment, explicit move, lexical borrows, transitive
-`@NoHeap` checks, and the `@Unsafe`/`unsafe` boundary gate); later ADRs 0013-0021 add
-escape placement, deterministic release and destructors, and explicit local
-`shared`/`weak` bindings, while full lifetime/region inference, inline aggregate and
-static storage, and raw-pointer/FFI rules remain unimplemented. ADR 0013 is accepted and
+`@NoHeap` checks, and the `@Unsafe`/`unsafe` boundary gate); later ADRs 0013–0022 add
+escape placement, deterministic release and destructors, explicit local
+`shared`/`weak` bindings, and the initial raw-pointer/C ABI FFI subset, while full
+lifetime/region inference, inline aggregate and static storage, and the remaining
+raw-pointer/FFI rules remain unimplemented. ADR 0013 is accepted and
 covers interprocedural parameter escape summaries and automatic stack placement of
 non-escaping `new` objects in MIR and the Cranelift backend; ADR 0016/0017/0020 add
 deterministic release and destructors for non-escaping allocations, and ADR 0021 adds
@@ -73,8 +76,8 @@ conservatively keeping the region live across the loop; interprocedural and
 field-sensitive region inference remain unimplemented. ADR 0019 is accepted and adds
 whole-program `@NoHeap` inference: unannotated allocation-free helpers (including recursive
 cycles) are proven and accepted from `@NoHeap` bodies, while calls whose static or dynamic
-dispatch closure may allocate remain rejected; abstract/interface inference and
-separate-compilation summaries remain unimplemented. ADR 0020 is accepted and adds the
+dispatch closure may allocate remain rejected; abstract/interface inference is added by
+ADR 0023, and separate-compilation summaries remain unimplemented. ADR 0020 is accepted and adds the
 deterministic destructor protocol: classes may declare `void drop()` (invalid
 declarations and direct calls are `TGL-E2031`), and lowering/escape analysis invoke the
 derived-first destructor chain at lexical scope exits for non-escaping allocations before
@@ -84,4 +87,14 @@ with an opt-in explicit ARC subset: `shared`/`weak` local bindings of non-nullab
 types emit explicit retain/release/downgrade/upgrade operations and non-atomic C runtime
 counts at scope exit, while ordinary objects remain unaffected and never reference-counted;
 shared fields/parameters/returns, destructors at zero strong count, cycle collection, and
-thread-safe atomic ownership remain unimplemented.
+thread-safe atomic ownership remain unimplemented. ADR 0022 is accepted and adds the
+initial raw-pointer/C ABI FFI subset: `ptr<T>`/`ptr<const T>` types, `&`/`&mut`/`*`
+operations gated by `unsafe`/`@Unsafe`, and bodyless static `@Extern("symbol")` C ABI
+declarations linked through `tegalc build --object`; pointer arithmetic, pointer/integer
+casts, function pointers, variadic declarations, extern data, inline assembly, C
+layout/struct rules, and pointer lifetime tracking remain unimplemented. ADR 0023 is
+accepted and extends whole-program `@NoHeap` inference to unannotated bodyless
+abstract/interface declarations when at least one concrete implementation exists in the
+unit and every effective concrete implementation is proven; zero-implementation
+declarations remain unproven, inference stays proof-only (`HirFunction::is_no_heap`
+unchanged), and separate-compilation summaries remain unimplemented.

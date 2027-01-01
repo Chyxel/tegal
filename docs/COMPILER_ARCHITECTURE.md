@@ -80,35 +80,52 @@ The workspace contains only crates with implemented content so far:
 - Phase 5 static memory-safety subset: `tegal-typeck` enforces `@Unsafe` method
   contracts and the `unsafe { ... }` call boundary, while `tegal-typeck::safety` checks
   definite assignment, explicit `move`, lexical `borrow`/`borrow mut`, and `@NoHeap`
-  contracts (concrete methods and abstract/interface declarations) over typed HIR
-  (ADR `docs/adr/0012-initial-memory-safety-analysis.md`); `tegal-mir::escape` adds
+  contracts (concrete methods and abstract/interface declarations), including
+  whole-program inference over concrete helpers and unannotated abstract/interface
+  declarations with proven effective concrete implementations, over typed HIR
+  (ADR `docs/adr/0012-initial-memory-safety-analysis.md`,
+  ADR `docs/adr/0019-whole-program-no-heap-inference.md`,
+  ADR `docs/adr/0023-abstract-interface-no-heap-inference.md`); `tegal-mir::escape` adds
   interprocedural parameter escape summaries and selects frame stack storage for
   non-escaping `NewObject` instructions (ADR
   `docs/adr/0013-escape-analysis-and-stack-placement.md`), and the Cranelift backend emits
-  those as zero-initialized stack slots without an allocator call.
+  those as zero-initialized stack slots without an allocator call. Raw-pointer types and
+  C ABI FFI declarations (ADR `docs/adr/0022-raw-pointers-and-c-abi-ffi.md`) are checked
+  in `tegal-typeck` (`ptr<T>`/`ptr<const T>`, `&`/`&mut`/`*` under the `unsafe` gate,
+  `@Extern("symbol")` signature/symbol rules), lowered to pointer MIR instructions and
+  `MirUnit::externals` with conservative escape handling, declared as imported C ABI
+  functions in Cranelift (address-taken locals use stack slots), and linked from native
+  objects passed through `LinkOptions::extra_objects` / `tegalc build --object`.
 
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
 formatting, structural AST dumping, whole-program name resolution across one or more
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
 values per ADR 0009), type checking, lowering to typed HIR and static memory-safety
-analysis (Phase 5 subset per ADR 0012), lowering to backend-neutral MIR plus escape
-analysis and automatic stack placement (Phase 5 per ADR 0013), Cranelift object-file
-code generation for the implemented Phase 3/Phase 4 subset (including the initial OOP
-object model per ADR 0011), native linking with a system C compiler driver and
-a minimal C runtime, optional DWARF 4 line-table and function debug information for that
-subset (ADR 0010), and lexical/syntax/semantic/code-generation diagnostics.
+analysis (Phase 5 subset per ADR 0012, ADR 0019, ADR 0022, ADR 0023), lowering to backend-neutral MIR plus
+escape analysis and automatic stack placement (Phase 5 per ADR 0013), Cranelift
+object-file code generation for the implemented Phase 3/Phase 4 subset (including the
+initial OOP object model per ADR 0011 and imported `@Extern` C ABI declarations per
+ADR 0022), native linking with a system C compiler driver, a minimal C runtime, and
+optional extra native object files (`--object`), optional DWARF 4 line-table and
+function debug information for that subset (ADR 0010), and
+lexical/syntax/semantic/code-generation diagnostics.
 Lifetime/region inference beyond last-use borrow regions, reclamation of escaping heap
 objects, runtime ownership/borrow operations, the LLVM
 backend, optimization passes, incremental compilation, local-variable/type debug
-information, arrays/structs at runtime, and the standard library are not yet
+information, arrays/structs at runtime, the remaining raw-pointer/FFI rules (pointer
+arithmetic, casts, function pointers, variadics, extern data, inline assembly, C layout),
+and the standard library are not yet
 implemented (the Phase 5 subset covers definite assignment, explicit move, lexical
 borrows with last-use regions, the `@Unsafe`/`unsafe` boundary gate, `@NoHeap` including
-whole-program inference, stack placement of
+whole-program inference over concrete helpers and unannotated abstract/interface
+declarations with proven effective concrete implementations, stack placement of
 non-escaping allocations, explicit `stack`/`heap`/`inline` storage modifiers,
 deterministic `tegal_free` deallocation of non-escaping explicit `heap` locals at scope
-exits, and the `drop()` destructor protocol for non-escaping allocations;
-ADR 0012, ADR 0013, ADR 0015, ADR 0016, ADR 0017, ADR 0018, ADR 0019, ADR 0020). The remaining crates
+exits, the `drop()` destructor protocol for non-escaping allocations, explicit
+`shared`/`weak` local bindings, and the initial raw-pointer/C ABI FFI subset;
+ADR 0012, ADR 0013, ADR 0015, ADR 0016, ADR 0017, ADR 0018, ADR 0019, ADR 0020,
+ADR 0021, ADR 0022, ADR 0023). The remaining crates
 are introduced as later roadmap phases reach them. Phase 7 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
@@ -230,7 +247,10 @@ local syntax checks.
 Phase 5 status: deterministic destruction emits `DropObject`/`FreeObject` markers
 (ADR 0016, ADR 0017, ADR 0020), and explicit local `shared`/`weak` bindings emit
 `NewSharedObject`, `RetainShared`, `WeakDowngrade`, `WeakUpgrade`, and
-`ReleaseObject { Shared | Weak }` (ADR 0021). `move` and `borrow`/`borrow mut` remain
+`ReleaseObject { Shared | Weak }` (ADR 0021). Raw-pointer operations lower to
+`AddressOfLocal`, `LoadIndirect`, and `StoreIndirect`, and `@Extern` calls to
+`MirCallee::External` with declarations in `MirUnit::externals` (ADR 0022). `move` and
+`borrow`/`borrow mut` remain
 static-only operations lowered as ordinary reference copies; Initialize/Move/Borrow/
 EndBorrow MIR instructions and interprocedural region inference are not implemented.
 
@@ -274,6 +294,25 @@ boundary, escape analysis (ADR 0013) emits a frame stack slot instead of a `tega
 call for `new` objects that cannot outlive their frame, and explicit storage modifiers
 (ADR 0015) pin storage or reject escaping frame allocations.
 
+Phase 5 raw-pointer/FFI status (`docs/adr/0022-raw-pointers-and-c-abi-ffi.md`):
+`ptr<T>` and `ptr<const T>` erase to pointer-width `MirType::Pointer` values. Locals
+whose address is taken are pre-scanned from `AddressOfLocal` and stored in explicit
+stack slots (8 bytes on the supported 64-bit hosts) accessed with `stack_load`/
+`stack_store` and addressed with `stack_addr`; other locals remain Cranelift SSA
+variables. `LoadIndirect`/`StoreIndirect` emit Cranelift `load`/`store`, and pointer
+comparisons use integer comparisons. `@Extern("symbol")` methods are declared as imported
+symbols (`Linkage::Import`) with a signature from `ObjectModule::make_signature()` (the
+target's default C ABI calling convention); identical repeated declarations share one
+imported symbol and conflicting signatures are rejected as a backend error.
+`tegalc build --object <PATH>` passes extra precompiled native object files to the
+system C compiler driver alongside the generated object and runtime. Pointer arithmetic,
+casts, function pointers, variadic declarations, extern data, inline assembly, C
+layout/struct ABI rules, and pointer lifetime tracking remain unimplemented; escape
+handling is conservative, so reference-typed address-of or indirect operations keep
+reference allocations on the heap and suppress `FreeObject`/`DropObject`, which can leak
+explicit `heap` objects in that function. Final
+object layout, symbol mangling, calling convention, and panic behavior remain open.
+
 Module model (`docs/adr/0006-multi-file-modules.md`): each source file passed to a
 `tegalc` command is a module. `tegal-hir` records modules (`HirModule`) and the declaring
 module of every type; `tegal-typeck::check_program` checks all modules together. Type
@@ -283,8 +322,9 @@ imports, and the same package, and non-public types are rejected across modules 
 source sets in Phase 9.
 
 Proposed ecosystem architecture (not implemented): layout/allocator control would carry
-explicit layout and allocation information into HIR/MIR; C ABI FFI, raw sockets/`pcap`/
-TUN-TAP, and GPU/OS bindings would live behind explicit `unsafe` boundaries; event loops,
+explicit layout and allocation information into HIR/MIR; OS/hardware interop beyond the
+ADR 0022 C ABI FFI subset (raw sockets/`pcap`/TUN-TAP and GPU/OS bindings) would live
+behind explicit `unsafe` boundaries; event loops,
 time/backpressure, and SIMD/BLAS/GPU hooks would become runtime/backend interfaces. None of
 this is designed into MIR or the Cranelift backend yet, and adding it must preserve the
 no-GC, no-implicit-reference-counting, and `@NoHeap` rules.

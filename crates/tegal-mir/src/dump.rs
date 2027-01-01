@@ -23,6 +23,22 @@ pub fn unit(unit: &MirUnit) -> String {
             constant_text(&global.initializer)
         );
     }
+    for external in &unit.externals {
+        let parameters: Vec<String> = external
+            .parameters
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let _ = writeln!(
+            out,
+            "  extern #{} {} {} ({}) -> {}",
+            external.id.raw(),
+            external.symbol,
+            external.name,
+            parameters.join(", "),
+            external.return_type
+        );
+    }
     for function in &unit.functions {
         write_function(&mut out, unit, function);
     }
@@ -156,6 +172,12 @@ fn write_instruction(
                         .map_or("<unknown>", |function| function.symbol.as_str());
                     format!("fn#{} {symbol}", id.raw())
                 }
+                MirCallee::External(id) => {
+                    let symbol = unit
+                        .external(*id)
+                        .map_or("<unknown>", |external| external.symbol.as_str());
+                    format!("extern#{} {symbol}", id.raw())
+                }
             };
             let args: Vec<String> = arguments
                 .iter()
@@ -240,19 +262,41 @@ fn write_instruction(
                 value.raw()
             );
         }
+        MirInstruction::AddressOfLocal { dest, local, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = addrof local#{}",
+                dest.raw(),
+                local.raw()
+            );
+        }
+        MirInstruction::LoadIndirect { dest, pointer, .. } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = loadindirect local#{}",
+                dest.raw(),
+                pointer.raw()
+            );
+        }
+        MirInstruction::StoreIndirect { pointer, value, .. } => {
+            let _ = writeln!(
+                out,
+                "      storeindirect local#{}, local#{}",
+                pointer.raw(),
+                value.raw()
+            );
+        }
         MirInstruction::CheckNonNull { value, .. } => {
             let _ = writeln!(out, "      checknonnull local#{}", value.raw());
         }
         MirInstruction::DropObject {
             object, destructor, ..
         } => {
-            let MirCallee::Function(destructor) = destructor;
-            let _ = writeln!(
-                out,
-                "      drop local#{} via fn#{}",
-                object.raw(),
-                destructor.raw()
-            );
+            let callee_text = match destructor {
+                MirCallee::Function(destructor) => format!("fn#{}", destructor.raw()),
+                MirCallee::External(external) => format!("extern#{}", external.raw()),
+            };
+            let _ = writeln!(out, "      drop local#{} via {callee_text}", object.raw());
         }
         MirInstruction::FreeObject { object, .. } => {
             let _ = writeln!(out, "      free local#{}", object.raw());

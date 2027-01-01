@@ -3154,7 +3154,7 @@ class User {
 }
 "#,
     );
-    assert_has_code(
+    let unit = check_ok(
         r#"interface I {
     int value();
 }
@@ -3172,8 +3172,10 @@ class User {
     }
 }
 "#,
-        "TGL-E2027",
     );
+    assert!(!method(&unit, 0, "value").is_no_heap);
+    assert!(!method(&unit, 1, "value").is_no_heap);
+    assert!(method(&unit, 2, "call").is_no_heap);
     check_ok(
         r#"class Box {
 }
@@ -3198,6 +3200,401 @@ class User {
 }
 "#,
     );
+}
+
+#[test]
+fn no_heap_inference_accepts_multiple_abstract_and_interface_implementations() {
+    let unit = check_ok(
+        r#"interface I {
+    int value();
+}
+
+class A implements I {
+    public int value() {
+        return 1;
+    }
+}
+
+class B implements I {
+    public int value() {
+        return 2;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "value").is_no_heap);
+    assert!(!method(&unit, 1, "value").is_no_heap);
+    assert!(!method(&unit, 2, "value").is_no_heap);
+    assert!(method(&unit, 3, "call").is_no_heap);
+
+    let unit = check_ok(
+        r#"abstract class Base {
+    abstract int size();
+}
+
+class A extends Base {
+    int size() {
+        return 1;
+    }
+}
+
+class B extends A {
+    int size() {
+        return 2;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.size();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "size").is_no_heap);
+    assert!(!method(&unit, 1, "size").is_no_heap);
+    assert!(!method(&unit, 2, "size").is_no_heap);
+    assert!(method(&unit, 3, "call").is_no_heap);
+}
+
+#[test]
+fn no_heap_inference_handles_interface_extension_and_inherited_implementations() {
+    let unit = check_ok(
+        r#"interface I {
+    int value();
+}
+
+interface J extends I {
+    int value();
+}
+
+class A implements J {
+    public int value() {
+        return 1;
+    }
+}
+
+class User {
+    @NoHeap
+    static int callI(I i) {
+        return i.value();
+    }
+
+    @NoHeap
+    static int callJ(J j) {
+        return j.value();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "value").is_no_heap);
+    assert!(!method(&unit, 1, "value").is_no_heap);
+    assert!(!method(&unit, 2, "value").is_no_heap);
+    assert!(method(&unit, 3, "callI").is_no_heap);
+    assert!(method(&unit, 3, "callJ").is_no_heap);
+
+    let unit = check_ok(
+        r#"interface I {
+    int value();
+}
+
+class Base {
+    public int value() {
+        return 1;
+    }
+}
+
+class A extends Base implements I {
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "value").is_no_heap);
+    assert!(!method(&unit, 1, "value").is_no_heap);
+    assert!(method(&unit, 3, "call").is_no_heap);
+
+    let unit = check_ok(
+        r#"abstract class Base {
+    abstract int size();
+}
+
+class Mid extends Base {
+    int size() {
+        return 1;
+    }
+}
+
+class Leaf extends Mid {
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.size();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "size").is_no_heap);
+    assert!(!method(&unit, 1, "size").is_no_heap);
+    assert!(method(&unit, 3, "call").is_no_heap);
+}
+
+#[test]
+fn no_heap_inference_rejects_allocating_abstract_and_interface_implementations() {
+    assert_has_code(
+        r#"class Box {
+}
+
+interface I {
+    int value();
+}
+
+class A implements I {
+    public int value() {
+        Box b = new Box();
+        return 1;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+interface I {
+    int value();
+}
+
+class A implements I {
+    public int value() {
+        return 1;
+    }
+}
+
+class B implements I {
+    public int value() {
+        Box b = new Box();
+        return 2;
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+interface I {
+    int value();
+}
+
+class Base {
+    public int value() {
+        Box b = new Box();
+        return 1;
+    }
+}
+
+class A extends Base implements I {
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+abstract class Base {
+    abstract int size();
+}
+
+class Mid extends Base {
+    int size() {
+        Box b = new Box();
+        return 1;
+    }
+}
+
+class Leaf extends Mid {
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.size();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+}
+
+#[test]
+fn no_heap_inference_accepts_pure_abstract_and_interface_recursion_cycles() {
+    let unit = check_ok(
+        r#"interface I {
+    int value();
+}
+
+class A implements I {
+    public int value() {
+        return recurse(this);
+    }
+
+    int recurse(I i) {
+        return i.value();
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "value").is_no_heap);
+    assert!(!method(&unit, 1, "value").is_no_heap);
+    assert!(!method(&unit, 1, "recurse").is_no_heap);
+    assert!(method(&unit, 2, "call").is_no_heap);
+
+    let unit = check_ok(
+        r#"abstract class Base {
+    abstract int size();
+}
+
+class A extends Base {
+    int size() {
+        return recurse(this);
+    }
+
+    int recurse(Base b) {
+        return b.size();
+    }
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.size();
+    }
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "size").is_no_heap);
+    assert!(!method(&unit, 1, "size").is_no_heap);
+    assert!(!method(&unit, 1, "recurse").is_no_heap);
+    assert!(method(&unit, 2, "call").is_no_heap);
+}
+
+#[test]
+fn no_heap_inference_leaves_declarations_without_concrete_implementations_unproven() {
+    let unit = check_ok(
+        r#"interface I {
+    int value();
+}
+
+abstract class Base {
+    abstract int size();
+}
+"#,
+    );
+    assert!(!method(&unit, 0, "value").is_no_heap);
+    assert!(!method(&unit, 1, "size").is_no_heap);
+    assert_has_code(
+        r#"interface I {
+    int value();
+}
+
+class User {
+    @NoHeap
+    static int call(I i) {
+        return i.value();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    assert_has_code(
+        r#"abstract class Base {
+    abstract int size();
+}
+
+class User {
+    @NoHeap
+    static int call(Base b) {
+        return b.size();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+    let unit = check_ok(
+        r#"interface I {
+    @NoHeap
+    int value();
+}
+
+abstract class Base {
+    @NoHeap
+    abstract int size();
+}
+
+class User {
+    @NoHeap
+    static int callI(I i) {
+        return i.value();
+    }
+
+    @NoHeap
+    static int callBase(Base b) {
+        return b.size();
+    }
+}
+"#,
+    );
+    assert!(method(&unit, 0, "value").is_no_heap);
+    assert!(method(&unit, 1, "size").is_no_heap);
+    assert!(method(&unit, 2, "callI").is_no_heap);
+    assert!(method(&unit, 2, "callBase").is_no_heap);
 }
 
 #[test]
@@ -4215,5 +4612,662 @@ class A {
 }
 "#,
         "TGL-E2033",
+    );
+}
+
+const POINTER_AND_EXTERN_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+
+    @Extern("tegal_read")
+    static ptr<const int> read(ptr<const int> input);
+
+    @Unsafe
+    static int helper(int value) {
+        return Native.add(value, 1);
+    }
+}
+
+class Main {
+    static int bump(int value) {
+        int result = value;
+        unsafe {
+            ptr<int> writable = &mut result;
+            ptr<const int> readonly = &result;
+            *writable = *readonly + 1;
+            ptr<int> null_pointer = null;
+            if (readonly != null && writable == writable) {
+                null_pointer = &mut result;
+            }
+            int sum = Native.add(*writable, 1);
+            ptr<const int> fetched = Native.read(readonly);
+            if (fetched != null) {
+                System.out.println(*fetched + sum);
+            }
+        }
+        return result;
+    }
+}
+"#;
+
+#[test]
+fn pointer_program_type_checks_and_records_extern_declarations() {
+    let unit = check_ok(POINTER_AND_EXTERN_PROGRAM);
+    let add = method(&unit, 0, "add");
+    assert!(add.is_static);
+    assert!(add.is_unsafe);
+    assert_eq!(add.extern_symbol.as_deref(), Some("tegal_add"));
+    assert!(add.body.is_none());
+    assert_eq!(add.return_type.to_string(), "int");
+    let read = method(&unit, 0, "read");
+    assert_eq!(read.return_type.to_string(), "ptr<const int>");
+    assert_eq!(read.parameters[0].ty.to_string(), "ptr<const int>");
+    let helper = method(&unit, 0, "helper");
+    assert!(helper.is_unsafe);
+    assert_eq!(helper.extern_symbol, None);
+
+    let bump = method(&unit, 1, "bump");
+    let body = bump.body.as_ref().expect("bump body");
+    let HirStatement::Unsafe {
+        block: unsafe_block,
+        ..
+    } = &body.statements[1]
+    else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Local { initializer, .. } = &unsafe_block.statements[1] else {
+        panic!("expected pointer local declaration");
+    };
+    let initializer = initializer.as_ref().expect("pointer initializer");
+    assert_eq!(initializer.ty.to_string(), "ptr<const int>");
+}
+
+#[test]
+fn pointer_operations_require_unsafe_and_respect_constness() {
+    assert_has_code(
+        r#"class A {
+    int f() {
+        int x = 1;
+        ptr<int> p = &mut x;
+        return *p;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class A {
+    int f(ptr<int> p) {
+        return *p;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    check_ok(
+        r#"class A {
+    void f(ptr<int> p) {
+        unsafe {
+            *p = 1;
+        }
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class A {
+    void f(ptr<int> p) {
+        unsafe {
+            p;
+        }
+        int x = *p;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class A {
+    int f(ptr<const int> p) {
+        unsafe {
+            *p = 1;
+            return *p;
+        }
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        int x = 1;
+        unsafe {
+            ptr<int> p = &(x + 1);
+            return *p;
+        }
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    int field;
+
+    int f() {
+        unsafe {
+            ptr<int> p = &field;
+            return *p;
+        }
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        int x = 1;
+        unsafe {
+            int y = *x;
+            return y;
+        }
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        final int x = 1;
+        unsafe {
+            ptr<int> p = &mut x;
+            return *p;
+        }
+    }
+}
+"#,
+        "TGL-E2008",
+    );
+}
+
+#[test]
+fn pointer_type_rules_are_enforced() {
+    for source in [
+        r#"class A {
+    void f() {
+        ptr<void> p;
+    }
+}
+"#,
+        r#"class A {
+    void f() {
+        ptr<int>? p;
+    }
+}
+"#,
+        r#"class A {
+    void f() {
+        ptr<int?> p;
+    }
+}
+"#,
+        r#"class A {
+    void f() {
+        ptr<int>[] p;
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2005");
+    }
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = 1;
+        unsafe {
+            ptr<int> writable = &mut x;
+            ptr<const int> readonly = writable;
+            ptr<int> restored = readonly;
+        }
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = 1;
+        unsafe {
+            ptr<int> p = &mut x;
+            System.out.println(p);
+        }
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+    assert_has_code(
+        r#"class A {
+    void f() {
+        int x = 1;
+        unsafe {
+            ptr<int> p = &mut x;
+            int y = p;
+        }
+    }
+}
+"#,
+        "TGL-E2006",
+    );
+}
+
+#[test]
+fn extern_declarations_are_validated() {
+    assert_has_code(
+        r#"class Native {
+    @Extern
+    static int add(int left, int right);
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("9bad")
+    static int add(int left, int right);
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right) {
+        return left + right;
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    int add(int value);
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"interface Native {
+    @Extern("tegal_add")
+    int add(int value);
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_flag")
+    static boolean flag();
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_len")
+    static int len(String text);
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_char")
+    static int code(char value);
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Native {
+    @NoHeap
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    @Extern("tegal_add_two")
+    static int add(int left, int right);
+}
+"#,
+        "TGL-E2003",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Unsafe("bad")
+    static int raw() {
+        return 0;
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+}
+
+#[test]
+fn extern_calls_require_an_unsafe_context() {
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    static int f() {
+        return Native.add(1, 2);
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    @NoHeap
+    static int f() {
+        return Native.add(1, 2);
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn no_heap_methods_cannot_call_extern_methods_directly_or_indirectly() {
+    let direct = error_codes(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    @NoHeap
+    static int f() {
+        return Native.add(1, 2);
+    }
+}
+"#,
+    );
+    assert!(
+        direct.iter().any(|code| code == "TGL-E2027"),
+        "expected @NoHeap rejection for a direct @Extern call in {direct:?}"
+    );
+    assert!(
+        direct.iter().any(|code| code == "TGL-E2028"),
+        "expected an unsafe-boundary rejection for a direct @Extern call in {direct:?}"
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    @NoHeap
+    static int f() {
+        unsafe {
+            return Native.add(1, 2);
+        }
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+
+    let indirect = error_codes(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    static int bridge() {
+        unsafe {
+            return Native.add(1, 2);
+        }
+    }
+
+    @NoHeap
+    static int f() {
+        return bridge();
+    }
+}
+"#,
+    );
+    assert!(
+        indirect.iter().any(|code| code == "TGL-E2027"),
+        "expected @NoHeap rejection for an indirect @Extern call in {indirect:?}"
+    );
+    assert!(
+        !indirect.iter().any(|code| code == "TGL-E2028"),
+        "indirect path should be rejected by @NoHeap proof, not the outer call boundary: {indirect:?}"
+    );
+    assert_has_code(
+        r#"class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+}
+
+class Main {
+    @Unsafe
+    static int bridge() {
+        return Native.add(1, 2);
+    }
+
+    @NoHeap
+    static int f() {
+        return bridge();
+    }
+}
+"#,
+        "TGL-E2027",
+    );
+}
+
+#[test]
+fn address_of_local_respects_definite_assignment_move_and_borrow_rules() {
+    for source in [
+        r#"class A {
+    void f() {
+        int x;
+        unsafe {
+            ptr<const int> p = &x;
+        }
+    }
+}
+"#,
+        r#"class A {
+    void f() {
+        int x;
+        unsafe {
+            ptr<int> p = &mut x;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2022");
+    }
+    for source in [
+        r#"class A {
+    void f() {
+        int x = 1;
+        int y = move x;
+        unsafe {
+            ptr<const int> p = &x;
+        }
+    }
+}
+"#,
+        r#"class A {
+    void f() {
+        int x = 1;
+        int y = move x;
+        unsafe {
+            ptr<int> p = &mut x;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2024");
+    }
+    for source in [
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+}
+
+class A {
+    void f() {
+        Box owner = new Box();
+        borrow Box view = owner;
+        unsafe {
+            ptr<const Box> p = &owner;
+            int v = view.value;
+        }
+    }
+}
+"#,
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+}
+
+class A {
+    void f() {
+        Box owner = new Box();
+        borrow Box view = owner;
+        unsafe {
+            ptr<Box> p = &mut owner;
+            int v = view.value;
+        }
+    }
+}
+"#,
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+}
+
+class A {
+    void f() {
+        Box owner = new Box();
+        borrow mut Box edit = owner;
+        unsafe {
+            ptr<const Box> p = &owner;
+            int v = edit.value;
+        }
+    }
+}
+"#,
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+}
+
+class A {
+    void f() {
+        Box owner = new Box();
+        borrow mut Box edit = owner;
+        unsafe {
+            ptr<Box> p = &mut owner;
+            int v = edit.value;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2025");
+    }
+    for source in [
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+}
+
+class A {
+    void f() {
+        Box owner = new Box();
+        borrow Box view = owner;
+        unsafe {
+            ptr<const Box> p = &view;
+        }
+    }
+}
+"#,
+        r#"class Box {
+    int value;
+
+    Box() {
+        this.value = 1;
+    }
+}
+
+class A {
+    void f() {
+        Box owner = new Box();
+        borrow Box view = owner;
+        unsafe {
+            ptr<Box> p = &mut view;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2034");
+    }
+    check_ok(
+        r#"class A {
+    static int f() {
+        int x = 1;
+        int y = move x;
+        x = 2;
+        unsafe {
+            ptr<int> p = &mut x;
+            return *p;
+        }
+    }
+}
+"#,
     );
 }

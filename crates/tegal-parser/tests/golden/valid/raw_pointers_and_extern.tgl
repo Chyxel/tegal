@@ -1,0 +1,11 @@
+class Native {
+    @Extern("tegal_add")
+    static int add(int left, int right);
+
+    static int bump(int value) {
+        ptr<int> writable = &mut value;
+        ptr<const int> readonly = &value;
+        *writable = *readonly + 1;
+        return *writable;
+    }
+}

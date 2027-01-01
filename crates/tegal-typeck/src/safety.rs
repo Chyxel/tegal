@@ -4,7 +4,9 @@
 //! definite assignment, explicit `move` usage, `borrow` declarations for class
 //! and interface references, and transitive `@NoHeap` contracts on concrete
 //! methods. Whole-program no-heap inference extends the proof to unannotated
-//! concrete allocation-free methods (ADR 0019). It never changes runtime code
+//! concrete allocation-free methods (ADR 0019) and, per ADR 0023, to unannotated
+//! bodyless abstract/interface declarations whose effective concrete implementations
+//! are all proven. It never changes runtime code
 //! generation: borrow bindings are lowered as ordinary reference aliases, so
 //! the analysis is a static discipline rather than a runtime ownership
 //! mechanism yet.
@@ -19,8 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tegal_ast::AssignmentOperator;
-use tegal_ast::OwnershipKind;
+use tegal_ast::{AssignmentOperator, OwnershipKind, TypeDeclKind};
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Severity};
 use tegal_hir::{
     BorrowKind, CallTarget, FunctionId, HirBlock, HirExpr, HirExprKind, HirFunction, HirLocal,
@@ -80,7 +81,8 @@ struct Analyzer<'a> {
 /// Runs all Phase 5 safety analyses over `unit`.
 pub(crate) fn analyze(unit: &HirUnit, diagnostics: &mut Vec<Diagnostic>) {
     let dispatch_targets = build_dispatch_targets(unit);
-    let proven_no_heap = infer_no_heap(unit, &dispatch_targets);
+    let abstract_implementations = build_abstract_implementations(unit);
+    let proven_no_heap = infer_no_heap(unit, &dispatch_targets, &abstract_implementations);
     for function in &unit.functions {
         let Some(body) = &function.body else {
             continue;
@@ -92,6 +94,7 @@ pub(crate) fn analyze(unit: &HirUnit, diagnostics: &mut Vec<Diagnostic>) {
                 body,
                 &proven_no_heap,
                 &dispatch_targets,
+                &abstract_implementations,
                 diagnostics,
             );
         }
@@ -1030,14 +1033,177 @@ fn build_dispatch_targets(unit: &HirUnit) -> HashMap<FunctionId, Vec<FunctionId>
     dispatch_targets
 }
 
+/// Collects effective concrete implementation IDs for every bodyless
+/// abstract/interface declaration in `unit` (ADR 0023).
+fn build_abstract_implementations(unit: &HirUnit) -> HashMap<FunctionId, Vec<FunctionId>> {
+    let mut implementations = HashMap::new();
+    for function in &unit.functions {
+        if is_bodyless_abstract_method(function) {
+            implementations.insert(function.id, concrete_implementations(unit, function));
+        }
+    }
+    implementations
+}
+
+fn is_bodyless_abstract_method(function: &HirFunction) -> bool {
+    function.is_abstract && function.body.is_none()
+}
+
+fn is_inferable_abstract_method(function: &HirFunction) -> bool {
+    is_bodyless_abstract_method(function)
+        && !function.is_static
+        && !function.is_constructor
+        && !function.is_unsafe
+        && function.extern_symbol.is_none()
+        && !function.is_no_heap
+}
+
+/// Resolves every effective concrete implementation of a bodyless
+/// abstract/interface declaration by walking concrete classes assignable to the
+/// declaration's owner through transitive `extends`/`implements`, then
+/// resolving the effective method by name through the class chain (ADR 0023).
+fn concrete_implementations(unit: &HirUnit, function: &HirFunction) -> Vec<FunctionId> {
+    let mut implementations = Vec::new();
+    if !is_bodyless_abstract_method(function) {
+        return implementations;
+    }
+    let Some(owner) = unit.type_decl(function.owner) else {
+        return implementations;
+    };
+    if !matches!(owner.kind, TypeDeclKind::Class | TypeDeclKind::Interface) {
+        return implementations;
+    }
+    for type_decl in &unit.types {
+        if type_decl.kind != TypeDeclKind::Class || type_decl.is_abstract {
+            continue;
+        }
+        if !class_assignable_to(unit, type_decl.id, owner) {
+            continue;
+        }
+        let Some(implementation) = effective_class_method(unit, type_decl.id, &function.name)
+        else {
+            continue;
+        };
+        if implementation.is_abstract || implementation.is_static || implementation.body.is_none() {
+            continue;
+        }
+        implementations.push(implementation.id);
+    }
+    implementations.sort_by_key(|id| id.raw());
+    implementations.dedup();
+    implementations
+}
+
+fn class_assignable_to(unit: &HirUnit, class: TypeDefId, owner: &tegal_hir::HirType) -> bool {
+    match owner.kind {
+        TypeDeclKind::Class => class_chain(unit, class).contains(&owner.id),
+        TypeDeclKind::Interface => {
+            for class_id in class_chain(unit, class) {
+                let Some(class_decl) = unit.type_decl(class_id) else {
+                    continue;
+                };
+                if class_decl.kind != TypeDeclKind::Class {
+                    continue;
+                }
+                for implemented in &class_decl.implements {
+                    let Some(interface_id) = type_definition(implemented) else {
+                        continue;
+                    };
+                    if interface_ancestors(unit, interface_id).contains(&owner.id) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        TypeDeclKind::Struct | TypeDeclKind::Enum => false,
+    }
+}
+
+fn class_chain(unit: &HirUnit, start: TypeDefId) -> Vec<TypeDefId> {
+    let mut chain = Vec::new();
+    let mut current = Some(start);
+    while let Some(id) = current {
+        if chain.contains(&id) {
+            break;
+        }
+        chain.push(id);
+        let Some(type_decl) = unit.type_decl(id) else {
+            break;
+        };
+        current = if type_decl.kind == TypeDeclKind::Class {
+            type_decl.extends.first().and_then(type_definition)
+        } else {
+            None
+        };
+    }
+    chain
+}
+
+fn interface_ancestors(unit: &HirUnit, start: TypeDefId) -> Vec<TypeDefId> {
+    let mut ancestors = Vec::new();
+    let mut pending = vec![start];
+    while let Some(id) = pending.pop() {
+        if ancestors.contains(&id) {
+            continue;
+        }
+        ancestors.push(id);
+        let Some(type_decl) = unit.type_decl(id) else {
+            continue;
+        };
+        if type_decl.kind == TypeDeclKind::Interface {
+            for parent in type_decl.extends.iter().rev() {
+                if let Some(parent_id) = type_definition(parent) {
+                    pending.push(parent_id);
+                }
+            }
+        }
+    }
+    ancestors
+}
+
+fn effective_class_method<'a>(
+    unit: &'a HirUnit,
+    class: TypeDefId,
+    name: &str,
+) -> Option<&'a HirFunction> {
+    for current in class_chain(unit, class) {
+        let Some(type_decl) = unit.type_decl(current) else {
+            continue;
+        };
+        let mut effective = None;
+        for function_id in &type_decl.functions {
+            let Some(function) = unit.function(*function_id) else {
+                continue;
+            };
+            if function.is_constructor || function.name != name {
+                continue;
+            }
+            effective = Some(function);
+            break;
+        }
+        let Some(function) = effective else {
+            continue;
+        };
+        if current != class && function.visibility == MemberVisibility::Private {
+            continue;
+        }
+        return Some(function);
+    }
+    None
+}
+
 /// Computes the set of functions proven not to allocate anywhere in their
-/// transitive call graph (ADR 0019). Explicit `@NoHeap` declarations are
-/// trusted contracts; unannotated concrete methods are inferred by a greatest
-/// fixed point, so pure recursion is accepted. Abstract/interface
-/// declarations, constructors, and `@Unsafe` methods are never inferred.
+/// transitive call graph (ADR 0019, ADR 0023). Explicit `@NoHeap` declarations
+/// are trusted contracts; unannotated concrete methods and bodyless
+/// abstract/interface declarations with effective concrete implementations are
+/// inferred by a greatest fixed point, so pure recursion is accepted.
+/// Constructors, `@Unsafe` methods, and declarations with no concrete
+/// implementation are never inferred.
 fn infer_no_heap(
     unit: &HirUnit,
     dispatch_targets: &HashMap<FunctionId, Vec<FunctionId>>,
+    abstract_implementations: &HashMap<FunctionId, Vec<FunctionId>>,
 ) -> HashSet<FunctionId> {
     let mut summaries: HashMap<FunctionId, BodySummary> = HashMap::new();
     for function in &unit.functions {
@@ -1065,6 +1231,29 @@ fn infer_no_heap(
         })
         .map(|function| function.id)
         .collect();
+    for function in &unit.functions {
+        if !is_inferable_abstract_method(function) {
+            continue;
+        }
+        let Some(implementations) = abstract_implementations.get(&function.id) else {
+            continue;
+        };
+        if implementations.is_empty() {
+            continue;
+        }
+        let summary = BodySummary {
+            direct_violation: false,
+            calls: implementations
+                .iter()
+                .map(|target| CallSite {
+                    target: *target,
+                    dispatched: false,
+                })
+                .collect(),
+        };
+        summaries.insert(function.id, summary);
+        inferred.insert(function.id);
+    }
 
     loop {
         let mut removed = Vec::new();
@@ -1078,14 +1267,12 @@ fn infer_no_heap(
                 continue;
             }
             let unproven = summary.calls.iter().any(|call| {
-                let required: Vec<FunctionId> = if call.dispatched {
-                    dispatch_targets
-                        .get(&call.target)
-                        .cloned()
-                        .unwrap_or_else(|| vec![call.target])
-                } else {
-                    vec![call.target]
-                };
+                let required = required_targets(
+                    dispatch_targets,
+                    abstract_implementations,
+                    call.target,
+                    call.dispatched,
+                );
                 required
                     .iter()
                     .any(|target| !proven.contains(target) && !inferred.contains(target))
@@ -1103,6 +1290,30 @@ fn infer_no_heap(
     }
     proven.extend(inferred);
     proven
+}
+
+fn required_targets(
+    dispatch_targets: &HashMap<FunctionId, Vec<FunctionId>>,
+    abstract_implementations: &HashMap<FunctionId, Vec<FunctionId>>,
+    target: FunctionId,
+    dispatched: bool,
+) -> Vec<FunctionId> {
+    if let Some(implementations) = abstract_implementations.get(&target) {
+        let mut required = Vec::with_capacity(implementations.len() + 1);
+        required.push(target);
+        required.extend(implementations.iter().copied());
+        required.sort_by_key(|id| id.raw());
+        required.dedup();
+        return required;
+    }
+    if dispatched {
+        dispatch_targets
+            .get(&target)
+            .cloned()
+            .unwrap_or_else(|| vec![target])
+    } else {
+        vec![target]
+    }
 }
 
 fn named_parents(type_decl: &tegal_hir::HirType) -> Vec<TypeDefId> {
@@ -1226,6 +1437,7 @@ fn verify_no_heap(
     body: &HirBlock,
     proven_no_heap: &HashSet<FunctionId>,
     dispatch_targets: &HashMap<FunctionId, Vec<FunctionId>>,
+    abstract_implementations: &HashMap<FunctionId, Vec<FunctionId>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut verifier = NoHeapVerifier {
@@ -1233,6 +1445,7 @@ fn verify_no_heap(
         function,
         proven_no_heap,
         dispatch_targets,
+        abstract_implementations,
         diagnostics,
     };
     verifier.block(body);
@@ -1243,6 +1456,7 @@ struct NoHeapVerifier<'a> {
     function: &'a HirFunction,
     proven_no_heap: &'a HashSet<FunctionId>,
     dispatch_targets: &'a HashMap<FunctionId, Vec<FunctionId>>,
+    abstract_implementations: &'a HashMap<FunctionId, Vec<FunctionId>>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
@@ -1331,22 +1545,15 @@ impl<'a> NoHeapVerifier<'a> {
                 }
                 match target {
                     CallTarget::Function(id) => {
-                        let unproven = if receiver.is_some() {
-                            self.dispatch_targets.get(id).map_or_else(
-                                || vec![*id],
-                                |targets| {
-                                    targets
-                                        .iter()
-                                        .copied()
-                                        .filter(|target| !self.proven_no_heap.contains(target))
-                                        .collect()
-                                },
-                            )
-                        } else if self.proven_no_heap.contains(id) {
-                            Vec::new()
-                        } else {
-                            vec![*id]
-                        };
+                        let unproven: Vec<FunctionId> = required_targets(
+                            self.dispatch_targets,
+                            self.abstract_implementations,
+                            *id,
+                            receiver.is_some(),
+                        )
+                        .into_iter()
+                        .filter(|target| !self.proven_no_heap.contains(target))
+                        .collect();
                         if let Some(unproven_id) = unproven.first() {
                             let callee = self.unit.function(*unproven_id);
                             let name = callee.map_or_else(

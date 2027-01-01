@@ -304,6 +304,13 @@ fn type_text(ty: &TypeRef) -> String {
             }
             name
         }
+        TypeRefKind::Pointer { is_const, target } => {
+            if *is_const {
+                format!("ptr<const {}>", type_text(target))
+            } else {
+                format!("ptr<{}>", type_text(target))
+            }
+        }
     };
     if ty.nullable {
         text.push('?');
@@ -326,7 +333,12 @@ fn append_attributes(out: &mut String, annotations: &[Annotation], modifiers: &[
     if !annotations.is_empty() {
         let names: Vec<_> = annotations
             .iter()
-            .map(|annotation| format!("@{}", qualified_name(&annotation.name)))
+            .map(|annotation| match &annotation.value {
+                Some(value) => {
+                    format!("@{}({value:?})", qualified_name(&annotation.name))
+                }
+                None => format!("@{}", qualified_name(&annotation.name)),
+            })
             .collect();
         let _ = write!(out, " annotations=[{}]", names.join(", "));
     }

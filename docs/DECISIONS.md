@@ -131,7 +131,9 @@ validated by implementation and tests.
    class/interface values whose active regions are inferred from last use within the
    declaring block (ADR 0018), with overlapping or conflicting use rejected
    (`TGL-E2025`, `TGL-E2026`). `@NoHeap` is verified transitively for concrete methods
-   and preserved by overrides (`TGL-E2027`). The analysis runs in `tegal-typeck::safety`
+   and preserved by overrides (`TGL-E2027`), and whole-program inference covers
+   unannotated concrete helpers (ADR 0019) plus abstract/interface declarations whose
+   effective concrete implementations are all proven (ADR 0023). The analysis runs in `tegal-typeck::safety`
    after HIR lowering and does not change MIR or code generation: `move` and borrow
    bindings remain ordinary references at runtime. Escape analysis in `tegal-mir` adds
    interprocedural parameter escape summaries and selects frame stack storage instead of
@@ -142,13 +144,21 @@ validated by implementation and tests.
    be inside an `unsafe { ... }` block or another `@Unsafe` method (`TGL-E2028`);
    overrides, implementations, and interface refinements must preserve `@Unsafe`,
    `@Unsafe` cannot be combined with `@NoHeap`, and `@NoHeap` methods reject `unsafe`
-   blocks. `unsafe` blocks are boundary markers only because raw-pointer operations,
-   unchecked casts, inline assembly, and C ABI FFI are unimplemented; they do not change
-   code generation. Full lifetime/region inference beyond last-use borrow regions,
+   blocks. Raw-pointer and C ABI FFI operations exist in the initial ADR 0022 subset:
+   `ptr<T>`/`ptr<const T>` types, `&`/`&mut` address-of on locals, `*` dereference read
+   and write, pointer null assignment/comparison, `ptr<T>` to `ptr<const T>` conversion,
+   and bodyless static class methods annotated `@Extern("symbol")` with C ABI-compatible
+   signatures, linked from native objects passed with `tegalc build --object`. Every
+   raw-pointer operation and `@Extern` call requires an `unsafe` block or `@Unsafe`
+   method (`TGL-E2028`); `@Extern` is implicitly `@Unsafe` and cannot be combined with
+   `@NoHeap`. Pointer arithmetic, pointer/integer casts, unchecked non-pointer casts,
+   function pointers, variadic declarations, extern data, inline assembly, C
+   layout/struct rules, and pointer lifetime tracking remain unimplemented; raw pointers
+   are unchecked boundary values that can dangle, so this subset is not a full
+   memory-safety claim. Full lifetime/region inference beyond last-use borrow regions,
    reclamation of escaping heap objects, inline aggregate
-   embedding and static object storage, and raw-pointer/FFI rules
-   remain unimplemented, so this subset is not a full
-   memory-safety claim. Deterministic
+   embedding and static object storage, and complete ARC/weak coverage remain
+   unimplemented. Deterministic
    deallocation of non-escaping explicit `heap` locals is implemented through the runtime
    `tegal_free` helper (ADR 0016), released at every lexical scope exit (nested blocks,
    loops, `return`, `break`, and `continue`) when the allocation cannot escape the
@@ -157,7 +167,10 @@ validated by implementation and tests.
    ADR 0015: `heap` pins dynamic allocation, while `stack`/`inline` pin frame storage and
    are rejected when escaping or repeating (`TGL-E2029`, `TGL-E2030`). Whole-program
    `@NoHeap` inference (ADR 0019) proves unannotated allocation-free helpers from
-   `@NoHeap` bodies while keeping explicit contracts on abstract/interface declarations.
+   `@NoHeap` bodies, and ADR 0023 extends it to unannotated bodyless abstract/interface
+   declarations with at least one concrete implementation when every effective concrete
+   implementation is proven; declarations with no concrete implementation remain unproven,
+   and explicit contracts on abstract/interface declarations remain unchanged.
    A deterministic user-defined destructor protocol (ADR 0020) lets a class declare
    compiler-invoked `void drop()`: non-escaping allocations run the derived-first
    destructor chain at scope exit before any `tegal_free` release, while invalid
@@ -185,6 +198,9 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022 subset: pointer arithmetic,
+  pointer/integer casts, function pointers, variadic extern declarations, extern
+  data/globals, C struct/layout ABI across FFI, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
   behavior, and partially initialized objects.
 - Nullability representation and flow narrowing.
