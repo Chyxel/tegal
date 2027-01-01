@@ -183,7 +183,7 @@ unimplemented.
 Raw pointers, manual allocation, FFI, and operations outside static proof are confined to
 `unsafe` boundaries. Safe abstractions must document and uphold invariants.
 
-Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028): methods may be annotated
+Phase 5 subset status (ADR 0012, ADR 0022, ADR 0024, ADR 0025, ADR 0026, ADR 0027, ADR 0028, ADR 0029): methods may be annotated
 `@Unsafe`, including as contracts on abstract and interface method declarations.
 Calling an `@Unsafe` method requires the call site to be inside an `unsafe { ... }`
 block or inside another `@Unsafe` method (`TGL-E2028`), and overrides,
@@ -208,7 +208,11 @@ layout offset through a `FieldAddress` MIR instruction, with no field load or st
 rejecting static fields (`TGL-E2034`) and `&mut` on `final` fields (`TGL-E2008`)); ADR 0028
 adds address-of a dereference (`&*p`/`&mut *p` yielding the pointer value itself as
 `ptr<const T>`/`ptr<T>` with no load or store and no new MIR instructions, rejecting
-`&mut` through `ptr<const T>` and non-pointer dereference operands with `TGL-E2034`).
+`&mut` through `ptr<const T>` and non-pointer dereference operands with `TGL-E2034`);
+ADR 0029 adds explicit floating-point casts between integer primitives and
+`float`/`double` and between `float` and `double` in safe code, with float-to-integer
+casts truncating toward zero and saturating, while pointer-to-float, float-to-pointer,
+boolean, and reference casts remain rejected (`TGL-E2034`).
 Every address-of, dereference,
 pointer index read or write, indirect write, pointer cast, pointer arithmetic operation,
 compound pointer assignment, pointer ordering comparison, and `@Extern` call requires
@@ -221,7 +225,8 @@ automatic release/drop for reference allocations in the function, so explicit `h
 objects there are never freed and leak in this subset (see §9). Raw pointers are
 unchecked boundary values with no lifetime or validity tracking: they can be null,
 dangle, be freed by C, or drift out of bounds through pointer arithmetic or indexing,
-and `unsafe` code owns those invariants. Floating/boolean/reference casts, array types
+and `unsafe` code owns those invariants. Boolean/reference casts (floating-point casts
+added by ADR 0029), array types
 and bounds-checked indexing, manual
 allocation APIs, inline assembly, function pointers, variadics, extern data, and C
 layout/struct FFI rules remain unimplemented. `@Unsafe` cannot be combined with
@@ -275,7 +280,10 @@ access, static fields and bare implicit `this` field names rejected `TGL-E2034`,
 `&mut` on `final` fields rejected `TGL-E2008`), and ADR 0028 adds address-of a
 dereference (`&*p`/`&mut *p` evaluating the pointer operand once and returning the same
 pointer value with no indirect access and no new MIR instructions, `&mut` through
-`ptr<const T>` and non-pointer dereference operands rejected `TGL-E2034`);
+`ptr<const T>` and non-pointer dereference operands rejected `TGL-E2034`), and ADR 0029
+adds explicit floating-point casts (`int`-family to/from `float`/`double` and `float` to
+`double`/`double` to `float` in safe code, with float-to-integer truncation and
+saturation, rejecting pointer-to-float and float-to-pointer casts with `TGL-E2034`);
 escape analysis conservatively treats reference operations in pointer-using functions as
 escaping. Address-taken reference locals and instance-field addresses are the current
 leak case: a function that
@@ -287,7 +295,7 @@ are never freed and leak in this subset. Address-of a primitive local does not t
 this treatment. Raw pointers remain unchecked values without lifetime tracking: use-after-free,
 double destruction, dangling cross-frame borrows, dangling raw pointers, data races, and
 the remaining raw-pointer/FFI rules (function pointers, variadics, extern data, inline
-assembly, C layout rules, floating/reference casts, and pointer lifetime tracking) remain
+assembly, C layout rules, boolean/reference casts, and pointer lifetime tracking) remain
 unimplemented, so this is not full memory safety. Explicit `shared`/`weak` local bindings (ADR 0021) provide
 a partial ARC subset: opt-in non-atomic reference counts for `shared`/`weak` local
 bindings, deterministic release at scope exit, and `weak.upgrade()` null checks

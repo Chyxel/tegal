@@ -1527,8 +1527,20 @@ impl FunctionEmitter<'_> {
         if from.is_unsigned_integer() && to.is_float() {
             return Ok(builder.ins().fcvt_from_uint(to_cl, value));
         }
+        // Floating-point casts (ADR 0029): widening is exact, narrowing rounds
+        // to nearest, and float-to-integer casts truncate toward zero and
+        // saturate on out-of-range and NaN inputs (NaN converts to 0).
         if from == MirType::Float && to == MirType::Double {
             return Ok(builder.ins().fpromote(types::F64, value));
+        }
+        if from == MirType::Double && to == MirType::Float {
+            return Ok(builder.ins().fdemote(types::F32, value));
+        }
+        if from.is_float() && to.is_signed_integer() {
+            return Ok(builder.ins().fcvt_to_sint_sat(to_cl, value));
+        }
+        if from.is_float() && to.is_unsigned_integer() {
+            return Ok(builder.ins().fcvt_to_uint_sat(to_cl, value));
         }
         Err(BackendError::new(format!(
             "unsupported conversion from '{from}' to '{to}'"

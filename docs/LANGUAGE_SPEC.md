@@ -66,8 +66,9 @@ Proposed types:
 - `String` (standard-library owned string type)
 
 Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only pointee)
-are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts and raw
-pointer arithmetic in ADR 0024 and raw-pointer indexing (`p[i]`) in ADR 0025; see §13.
+are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts (including
+floating-point casts in ADR 0029) and raw pointer arithmetic in ADR 0024 and raw-pointer
+indexing (`p[i]`) in ADR 0025; see §13.
 
 Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
 rules must be specified before stabilization.
@@ -494,16 +495,20 @@ and C ABI FFI declarations to that gate:
   write, pointer cast, pointer arithmetic operation, compound pointer assignment,
   pointer ordering comparison, and `@Extern` call requires an `unsafe` block or
   `@Unsafe` method (`TGL-E2028`).
-- **Casts (`as`).** `expression as Type` is an explicit value cast (ADR 0024). Casts
-  bind tighter than multiplicative operators and looser than unary operators, and chain
-  left-to-right. Integer-to-integer casts between integer primitives widen with sign or
-  zero extension according to the source signedness and narrow by truncation with no
-  overflow trap. Pointer-to-pointer casts may change the pointee type and pointer
-  constness; pointer-to-integer and integer-to-pointer casts must use `isize` or `usize`.
-  Every pointer cast requires the pointer's pointee to be C ABI-compatible and requires
-  `unsafe` (`TGL-E2028`). All other casts (floating point, `boolean`, `char`, classes,
-  interfaces, `String`, structs, enums, arrays, `null`, or non-C-ABI pointees) are
-  rejected (`TGL-E2034`). A cast result is a value, not an lvalue.
+- **Casts (`as`).** `expression as Type` is an explicit value cast (ADR 0024, ADR 0029).
+  Casts bind tighter than multiplicative operators and looser than unary operators, and
+  chain left-to-right. Casts between numeric primitive types are allowed in safe code:
+  integer-to-integer casts widen with sign or zero extension according to the source
+  signedness and narrow by truncation with no overflow trap; integer-to-`float`/`double`
+  conversions round per floating-point conversion, `float` to `double` is exact,
+  `double` to `float` narrows, and floating-point-to-integer casts truncate toward zero
+  and saturate on out-of-range or NaN inputs (NaN converts to 0). Pointer-to-pointer
+  casts may change the pointee type and pointer constness; pointer-to-integer and
+  integer-to-pointer casts must use `isize` or `usize`. Every pointer cast requires the
+  pointer's pointee to be C ABI-compatible and requires `unsafe` (`TGL-E2028`). All
+  other casts (`boolean`, `char`, classes, interfaces, `String`, structs, enums, arrays,
+  `null`, pointer-to-floating-point, floating-point-to-pointer, or non-C-ABI pointees)
+  are rejected (`TGL-E2034`). A cast result is a value, not an lvalue.
 - **Pointer arithmetic.** In `unsafe` code, `ptr<T> + integer`, `integer + ptr<T>`,
   `ptr<T> - integer`, and compound `+=`/`-=` produce `ptr<T>` scaled by the static byte
   size of `T`; signed indices are sign-extended, unsigned indices are zero-extended, and
@@ -535,7 +540,7 @@ and C ABI FFI declarations to that gate:
   classes, interfaces, structs, and enums are rejected (`TGL-E2034`). External symbols
   are supplied by precompiled native object files passed with
   `tegalc build --object <PATH>`.
-- **Limitations.** Floating-point/boolean/reference casts, function-pointer types,
+- **Limitations.** Boolean/reference casts (floating-point casts added by ADR 0029), function-pointer types,
   variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
   rules, array types, address-of static fields, pointer arithmetic over
   non-C-ABI pointees, and pointer lifetime/validity tracking remain unimplemented. Raw

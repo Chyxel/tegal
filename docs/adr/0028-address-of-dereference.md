@@ -72,7 +72,8 @@ is the pointer value itself with the requested constness; no memory is read or w
   instance fields, and dereferences (`&(a + b)`, `&call()`, `&(*p)` still report
   `TGL-E2034`).
 - No array types (`T[]`), function pointers, variadics, extern data, inline assembly, C
-  layout/struct ABI rules, or floating/reference casts.
+  layout/struct ABI rules, or boolean/reference casts (floating-point casts added by
+  ADR 0029).
 - No bounds, null, alignment, aliasing, provenance, or lifetime/validity checks: `&*p`
   is the pointer value itself and may be null or dangle like any raw pointer; `unsafe`
   code owns the invariant.

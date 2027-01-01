@@ -101,7 +101,8 @@ neither loaded nor stored when the address is formed.
   computed pointer: the pointer may dangle after the object is freed or after a return,
   and `unsafe` code owns the invariant.
 - No field drop order, partial initialization, C struct/union layout rules, function
-  pointers, variadics, extern data, inline assembly, or floating/reference casts; no
+  pointers, variadics, extern data, inline assembly, or boolean/reference casts
+  (floating-point casts added by ADR 0029); no
   ARC/weak interaction beyond the conservative escape treatment in decision 6.
 - This slice is not a full memory-safety claim.
 

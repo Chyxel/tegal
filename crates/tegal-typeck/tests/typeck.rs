@@ -5375,7 +5375,7 @@ class A {
     assert_has_code(
         r#"class A {
     int f() {
-        return 1.5 as int;
+        return 1.5 as boolean;
     }
 }
 "#,
@@ -5412,6 +5412,121 @@ class A {
 "#,
         "TGL-E2028",
     );
+}
+
+#[test]
+fn floating_point_casts_lower_to_hir_and_validate_operand_types() {
+    let unit = check_ok(
+        r#"class A {
+    int truncate(double value) {
+        return value as int;
+    }
+
+    double widen(int value) {
+        return value as double;
+    }
+
+    float narrow(double value) {
+        return value as float;
+    }
+
+    u8 saturated(double value) {
+        return value as u8;
+    }
+
+    double promoted(float value) {
+        return value as double;
+    }
+
+    int literal() {
+        return 1.5 as int;
+    }
+}
+"#,
+    );
+    for (name, target, source) in [
+        ("truncate", "int", "double"),
+        ("widen", "double", "int"),
+        ("narrow", "float", "double"),
+        ("saturated", "u8", "double"),
+        ("promoted", "double", "float"),
+        ("literal", "int", "double"),
+    ] {
+        let function = method(&unit, 0, name);
+        let HirStatement::Return {
+            value: Some(value), ..
+        } = &function.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("expected return");
+        };
+        assert_eq!(value.ty.to_string(), target);
+        let HirExprKind::Cast { expression, ty } = &value.kind else {
+            panic!("expected cast expression");
+        };
+        assert_eq!(ty.to_string(), target);
+        assert_eq!(expression.ty.to_string(), source);
+    }
+    for source in [
+        r#"class A {
+    double f(boolean flag) {
+        return flag as double;
+    }
+}
+"#,
+        r#"class A {
+    boolean f(double value) {
+        return value as boolean;
+    }
+}
+"#,
+        r#"class Box {
+}
+
+class A {
+    double f() {
+        Box box = new Box();
+        return box as double;
+    }
+}
+"#,
+        r#"class A {
+    float f() {
+        String text = "x";
+        return text as float;
+    }
+}
+"#,
+        r#"class A {
+    double f() {
+        return null as double;
+    }
+}
+"#,
+        r#"class A {
+    double f(float[] values) {
+        return values as double;
+    }
+}
+"#,
+        r#"class A {
+    double f(ptr<int> pointer) {
+        unsafe {
+            return pointer as double;
+        }
+    }
+}
+"#,
+        r#"class A {
+    ptr<int> f(double value) {
+        unsafe {
+            return value as ptr<int>;
+        }
+    }
+}
+"#,
+    ] {
+        assert_has_code(source, "TGL-E2034");
+    }
 }
 
 #[test]

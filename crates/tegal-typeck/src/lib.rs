@@ -4753,9 +4753,13 @@ impl Checker {
         };
         let source_c_abi = is_c_abi_pointer(&operand.ty);
         let target_c_abi = is_c_abi_pointer(&target);
+        // Numeric casts cover integer-to-integer and floating-point casts
+        // (ADR 0024, ADR 0029).
+        let source_numeric = is_numeric_operand(&operand.ty);
+        let target_numeric = is_numeric_operand(&target);
         let allowed = (source_pointer && target_integer && pointer_width(&target) && source_c_abi)
             || (source_integer && target_pointer && pointer_width(&operand.ty) && target_c_abi)
-            || (source_integer && target_integer)
+            || (source_numeric && target_numeric)
             || ((source_pointer && target_pointer) && source_c_abi && target_c_abi);
         if !allowed {
             let message = if (source_pointer && target_integer && !pointer_width(&target))
@@ -4772,7 +4776,7 @@ impl Checker {
                 )
             } else {
                 format!(
-                    "cannot cast '{}' to '{}'; only integer casts and raw-pointer casts are supported",
+                    "cannot cast '{}' to '{}'; only numeric (integer and floating-point) casts and raw-pointer casts are supported",
                     operand.ty, target
                 )
             };

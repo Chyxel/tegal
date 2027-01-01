@@ -2093,3 +2093,108 @@ fn build_runs_address_of_dereference_with_extern_c_object() {
     assert_eq!(run.stdout, b"7\n7\n17\n17\n");
     assert!(run.stderr.is_empty());
 }
+
+const FLOAT_CAST_C_SOURCE: &str = r#"double tegal_scale(double value) {
+    return value * 2.0;
+}
+
+float tegal_halve(float value) {
+    return value * 0.5f;
+}
+
+int tegal_truncate(double value) {
+    return (int)value;
+}
+"#;
+
+const FLOAT_CAST_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_scale")
+    static double scale(double value);
+
+    @Extern("tegal_halve")
+    static float halve(float value);
+
+    @Extern("tegal_truncate")
+    static int truncate(double value);
+}
+
+class Main {
+    public static void main(String[] args) {
+        int seed = 3;
+        double widened = seed as double;
+        System.out.println(widened);
+        float half = 5.0 as float;
+        System.out.println(half);
+        float rounded = 2.75 as float;
+        System.out.println(rounded as double);
+        double negative = -7.9;
+        System.out.println(negative as int);
+        u8 wrapped = 300 as u8;
+        System.out.println(wrapped);
+        System.out.println(wrapped as double);
+        unsafe {
+            System.out.println(Native.scale(widened));
+            System.out.println(Native.halve(half) as double);
+            System.out.println(Native.truncate(7.9));
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_floating_point_casts_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-float-casts");
+    let c_source = dir.join("float_casts.c");
+    let object = dir.join(if cfg!(windows) {
+        "float_casts.obj"
+    } else {
+        "float_casts.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("float-casts"));
+    std::fs::write(&c_source, FLOAT_CAST_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, FLOAT_CAST_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"3\n5\n2.75\n-7\n44\n44\n6\n2.5\n7\n");
+    assert!(run.stderr.is_empty());
+}

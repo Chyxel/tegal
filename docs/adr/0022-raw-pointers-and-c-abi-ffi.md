@@ -132,7 +132,8 @@ limitations below remain open unless noted there.
   casts, no integer/pointer (`isize`/`usize`) casts, and no unchecked casts of any kind;
   any such expression is rejected by the current type checker or is not expressible in
   the grammar (superseded by ADR 0024 for the cast and arithmetic forms it lists;
-  arrays, `p[n]` indexing, floating/boolean/reference casts, and non-C-ABI pointee
+  arrays, `p[n]` indexing, boolean/reference casts (floating-point casts added by
+  ADR 0029), and non-C-ABI pointee
   arithmetic remain unimplemented).
 - No function-pointer types, variadic `@Extern` declarations, extern global variables or
   constants, inline assembly, or `@Extern` annotations on fields/types; no C struct/

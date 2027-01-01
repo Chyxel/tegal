@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (Phase 5 partial slice; extends ADR 0022 with `as` value casts,
   raw-pointer arithmetic, compound pointer assignment, and pointer ordering
-  comparisons; float/reference/boolean casts, function pointers, variadics, extern
+  comparisons; reference/boolean casts (floating-point casts added by ADR 0029), function pointers, variadics, extern
   data, inline assembly, C layout rules, and pointer lifetime tracking remain
   unimplemented; no full memory-safety claim)
 - **Date:** Phase 5
@@ -66,10 +66,11 @@ code still owns those contracts.
      types are rejected (`TGL-E2034`) so that pointer loss cannot be hidden behind
      a narrowing integer type.
 
-   All other casts are rejected with `TGL-E2034`: floating-point casts, boolean or
+   All other casts are rejected with `TGL-E2034`: boolean or
    `char` casts, casts involving classes, interfaces, `String`, structs, enums, or
    arrays, casts from `null`, and pointer casts whose pointee is not C ABI-compatible
-   (for example `ptr<Box> as ptr<int>` or `ptr<Box> as usize`). A cast never requires
+   (for example `ptr<Box> as ptr<int>` or `ptr<Box> as usize`). Floating-point casts
+   are specified separately in ADR 0029. A cast never requires
    a companion runtime check and never calls a runtime helper.
 3. **Raw-pointer arithmetic.**
    - `ptr<T> + integer`, `integer + ptr<T>`, `ptr<T> - integer`, and compound
@@ -129,8 +130,8 @@ code still owns those contracts.
 
 ## Limitations (explicitly not implemented)
 
-- No floating-point, boolean, `char`, class, interface, `String`, struct, enum, or
-  array casts; no user-defined conversion operators and no checked casts.
+- No boolean, `char`, class, interface, `String`, struct, enum, or
+  array casts (floating-point casts added by ADR 0029); no user-defined conversion operators and no checked casts.
 - No pointer arithmetic over `ptr<Class>`, `ptr<Interface>`, `ptr<Struct>`,
   `ptr<Enum>`, or `ptr<String>`, and no C struct/union layout rules; element sizes
   are limited to the scalar sizes listed above, so arrays of objects and field

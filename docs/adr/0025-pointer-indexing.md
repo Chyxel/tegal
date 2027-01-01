@@ -102,7 +102,7 @@ those contracts.
 - No multi-index or slice forms, no implicit pointer decay from arrays, and no
   overloadable indexing.
 - No C struct/union layout rules, function pointers, variadics, extern data, inline
-  assembly, floating/reference casts, or ownership/drop/ARC interaction with indexed
+  assembly, boolean/reference casts (floating-point casts added by ADR 0029), or ownership/drop/ARC interaction with indexed
   pointers beyond the conservative escape treatment inherited from ADR 0022.
 
 ## Tests

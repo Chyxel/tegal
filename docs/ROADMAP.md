@@ -25,7 +25,8 @@ frame-confined allocations (ADR 0013), explicit `stack`/`heap`/`inline` storage 
 (ADR 0015), deterministic deallocation of non-escaping explicit `heap` locals
 (ADR 0016, ADR 0017), explicit casts and pointer arithmetic (ADR 0024), pointer indexing
 (ADR 0025), address-of a pointer index (ADR 0026), address-of an instance field
-(ADR 0027), address-of a dereference (ADR 0028), and the initial raw-pointer and C ABI
+(ADR 0027), address-of a dereference (ADR 0028), explicit floating-point casts
+(ADR 0029), and the initial raw-pointer and C ABI
 FFI subset (ADR 0022); the rest of Phase 5,
 Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
 deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
@@ -130,12 +131,13 @@ the deterministic `drop()` destructor protocol in ADR 0020, explicit `shared`/`w
 local bindings with opt-in ARC in ADR 0021, and the initial raw-pointer/C ABI FFI
 subset in ADR 0022, extended with casts and pointer arithmetic in ADR 0024, pointer
 indexing in ADR 0025, address-of a pointer index in ADR 0026, address-of an instance
-field in ADR 0027, and address-of a dereference in ADR 0028 (partially complete: the
+field in ADR 0027, address-of a dereference in ADR 0028, and explicit floating-point
+casts in ADR 0029 (partially complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
 thread-safe variants), and the remaining raw-pointer/FFI rules beyond
-ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028 remain unimplemented):
+ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029 remain unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -182,7 +184,8 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028 remain unimplemented):
   `unsafe` blocks gate raw-pointer operations, pointer `as` casts, pointer arithmetic,
   pointer indexing, address-of a pointer index, address-of an instance field, address-of a
   dereference, and `@Extern` C ABI calls since
-  ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028; integer `as` casts do not need
+  ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028; integer and floating-point `as`
+  casts (ADR 0029) do not need
   `unsafe`, and inline assembly is still not implemented.
 - [ ] Raw-pointer operations and C ABI FFI rules (partial: ADR 0022 adds `ptr<T>` and
   `ptr<const T>` types, `&`/`&mut` address-of on locals, `*` read/write dereference,
@@ -204,9 +207,13 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028 remain unimplemented):
   field reports `TGL-E2008` (`TGL-E2028`). ADR 0028 adds address-of a dereference:
   `&*p` yields `ptr<const T>` and `&mut *p` yields `ptr<T>` as the pointer value itself
   with no load or store and no new MIR instructions (`TGL-E2028`; `&mut` through
-  `ptr<const T>` and non-pointer dereference operands report `TGL-E2034`). Function
+  `ptr<const T>` and non-pointer dereference operands report `TGL-E2034`). ADR 0029 adds
+  explicit floating-point casts: integer-to-`float`/`double`, `float` to `double`,
+  `double` to `float`, and floating-point-to-integer casts that truncate toward zero and
+  saturate (`TGL-E2034` for boolean/reference, pointer-to-float, and float-to-pointer
+  casts). Function
   pointers, variadic declarations, extern data/globals, inline assembly, C
-  layout/struct FFI rules, floating/reference casts, array types, address-of static
+  layout/struct FFI rules, boolean/reference casts, array types, address-of static
   fields, and pointer lifetime/validity tracking are not implemented; address-of a
   reference-typed local and
   address-of an instance field conservatively disable release/drop for reference

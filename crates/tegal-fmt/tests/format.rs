@@ -470,6 +470,21 @@ fn formats_address_of_dereference() {
 }
 
 #[test]
+fn formats_floating_point_casts() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{static int f(double value){return value as int;}static double g(int value){return value as double;}static float h(double value){return value as float;}static double k(float value){return value as double;}static u8 m(double value){return value as u8;}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    static int f(double value) {\n        return value as int;\n    }\n\n    static double g(int value) {\n        return value as double;\n    }\n\n    static float h(double value) {\n        return value as float;\n    }\n\n    static double k(float value) {\n        return value as double;\n    }\n\n    static u8 m(double value) {\n        return value as u8;\n    }\n}\n"
+    );
+    let reparsed = format_source(FileId::new(0), &formatted).unwrap();
+    assert_eq!(reparsed, formatted);
+}
+
+#[test]
 fn comments_are_dropped_by_the_ast_baseline() {
     let formatted = format_source(FileId::new(0), "// leading\nclass A { /* inner */ }\n").unwrap();
     assert_eq!(formatted, "class A {}\n");

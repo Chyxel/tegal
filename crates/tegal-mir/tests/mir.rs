@@ -2606,3 +2606,58 @@ fn address_of_dereference_lowers_without_indirect_access() {
         );
     }
 }
+
+#[test]
+fn floating_point_casts_lower_to_typed_cast_instructions() {
+    const PROGRAM: &str = r#"class Main {
+    static double widen(int value) {
+        return value as double;
+    }
+
+    static int truncate(double value) {
+        return value as int;
+    }
+
+    static float narrow(double value) {
+        return value as float;
+    }
+
+    static double promote(float value) {
+        return value as double;
+    }
+
+    static u8 wrap(float value) {
+        return value as u8;
+    }
+
+    public static void main(String[] args) {
+        int seed = 7;
+        System.out.println(widen(seed));
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    for (name, from, to) in [
+        ("Main.widen", MirType::Int, MirType::Double),
+        ("Main.truncate", MirType::Double, MirType::Int),
+        ("Main.narrow", MirType::Double, MirType::Float),
+        ("Main.promote", MirType::Float, MirType::Double),
+        ("Main.wrap", MirType::Float, MirType::U8),
+    ] {
+        let function = function(&unit, name);
+        let cast = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .find_map(|instruction| match instruction {
+                MirInstruction::Cast { dest, source, .. } => Some((*dest, *source)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} must lower to a cast instruction"));
+        assert_eq!(local_type(function, cast.1), from);
+        assert_eq!(local_type(function, cast.0), to);
+    }
+    let text = dump::unit(&unit);
+    assert!(text.contains(" -> double)"));
+    assert!(text.contains(" -> float)"));
+}

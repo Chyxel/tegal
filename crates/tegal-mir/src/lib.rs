@@ -3670,8 +3670,9 @@ impl<'a> FnLower<'a> {
         Ok(dest)
     }
 
-    /// Lowers an explicit `as` cast (ADR 0024). Unlike [`Self::convert`], an
-    /// explicit cast may narrow integers and reinterpret raw pointers and
+    /// Lowers an explicit `as` cast (ADR 0024, ADR 0029). Unlike [`Self::convert`], an
+    /// explicit cast may narrow integers, convert between numeric types and
+    /// floating-point types, and reinterpret raw pointers and
     /// pointer-width integers as each other.
     fn explicit_cast(
         &mut self,
@@ -3683,8 +3684,10 @@ impl<'a> FnLower<'a> {
         if from == to {
             return Ok(source);
         }
-        let scalar = |ty: MirType| ty.is_integer() || ty == MirType::Pointer;
-        if !(scalar(from) && scalar(to)) {
+        let scalar = |ty: MirType| ty.is_integer() || ty.is_float() || ty == MirType::Pointer;
+        let pointer_to_float = (from == MirType::Pointer && to.is_float())
+            || (from.is_float() && to == MirType::Pointer);
+        if !(scalar(from) && scalar(to)) || pointer_to_float {
             return Err(LowerError::new(
                 "TGL-E3003",
                 format!(

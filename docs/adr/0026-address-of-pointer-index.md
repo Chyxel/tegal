@@ -68,7 +68,7 @@ existing pointer arithmetic is reused.
   may produce an out-of-bounds or dangling pointer, and using it is undefined behavior at
   the native level; `unsafe` code owns the invariant.
 - No C struct/union layout rules, function pointers, variadics, extern data, inline
-  assembly, floating/reference casts, or ownership/drop/ARC interaction with indexed
+  assembly, boolean/reference casts (floating-point casts added by ADR 0029), or ownership/drop/ARC interaction with indexed
   pointers beyond the conservative escape treatment inherited from ADR 0022.
 
 ## Tests
