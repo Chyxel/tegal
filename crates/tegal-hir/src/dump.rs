@@ -49,6 +49,9 @@ fn write_type(out: &mut String, unit: &HirUnit, type_decl: &HirType) {
     if type_decl.is_abstract {
         out.push_str(" abstract");
     }
+    if type_decl.is_final {
+        out.push_str(" final");
+    }
     if type_decl.is_public {
         out.push_str(" public");
     }
@@ -225,6 +228,7 @@ fn expression_text(unit: &HirUnit, expression: &HirExpr) -> String {
         },
         HirExprKind::Local(id) => format!("local#{}", id.raw()),
         HirExprKind::This => "this".to_owned(),
+        HirExprKind::Super => "super".to_owned(),
         HirExprKind::Field { receiver, field } => {
             let field_text = unit.field(*field).map_or_else(
                 || format!("field#{}", field.raw()),
@@ -269,6 +273,25 @@ fn expression_text(unit: &HirUnit, expression: &HirExpr) -> String {
                 "new({} #{}, [{}])",
                 name,
                 type_def.raw(),
+                argument_list_text(unit, arguments)
+            )
+        }
+        HirExprKind::SuperCall {
+            type_def,
+            constructor,
+            arguments,
+        } => {
+            let name = unit
+                .type_decl(*type_def)
+                .map_or("<unknown>", |type_decl| type_decl.name.as_str());
+            let constructor_text = constructor
+                .map(|id| format!(" ctor#{}", id.raw()))
+                .unwrap_or_default();
+            format!(
+                "super({} #{}{}, [{}])",
+                name,
+                type_def.raw(),
+                constructor_text,
                 argument_list_text(unit, arguments)
             )
         }
@@ -368,6 +391,7 @@ mod tests {
                 name: "A".to_owned(),
                 kind: TypeDeclKind::Class,
                 is_abstract: false,
+                is_final: false,
                 is_public: false,
                 type_parameters: Vec::new(),
                 extends: Vec::new(),

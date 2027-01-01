@@ -73,17 +73,22 @@ The workspace contains only crates with implemented content so far:
   `tegal-linker`, and `runtime/tegal_runtime.c` (ADR
   `docs/adr/0005-mir-cranelift-codegen-and-linker.md`, ADR
   `docs/adr/0006-multi-file-modules.md`, ADR `docs/adr/0010-dwarf-debug-information.md`).
+- Phase 4 OOP subset: `tegal-hir`, `tegal-typeck`, `tegal-mir`,
+  `tegal-backend-cranelift`, and `runtime/tegal_runtime.c` gain the initial object model
+  (ADR `docs/adr/0008-member-visibility.md`, ADR `docs/adr/0011-oop-object-model.md`).
 
 The pipeline currently covers source loading, lexing, parsing, AST construction, canonical
 formatting, structural AST dumping, whole-program name resolution across one or more
 source modules (imports, same-package lookup, type visibility per ADR 0006, and member
 visibility per ADR 0008; `struct`/`enum` declarations and integer-ordinal enum
 values per ADR 0009), type checking, lowering to typed HIR, lowering to backend-neutral MIR, Cranelift object-file
-code generation for an initial subset, native linking with a system C compiler driver and
+code generation for the implemented Phase 3/Phase 4 subset (including the initial OOP
+object model per ADR 0011), native linking with a system C compiler driver and
 a minimal C runtime, optional DWARF 4 line-table and function debug information for that
 subset (ADR 0010), and lexical/syntax/semantic/code-generation diagnostics.
 Ownership/borrow checking, the LLVM backend, optimization passes, incremental compilation,
-local-variable/type debug information, and the standard library are not yet implemented. The remaining crates
+local-variable/type debug information, arrays/structs at runtime, and the standard library
+are not yet implemented. The remaining crates
 are introduced as later roadmap phases reach them. Phase 8 ecosystem primitives
 (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`) are **proposed / planned** coverage-first
 scope: no crate, runtime hook, MIR construct, or standard-library module exists for them
@@ -218,6 +223,18 @@ driver. The initial subset ABI maps primitives to fixed-width machine types, str
 NUL-terminated UTF-8 pointers, and exports a C-ABI `main` wrapper returning `0`. It is a
 runtime boundary, not a verified no-heap or memory-safe layer, and final object layout,
 symbol mangling, panic behavior, and FFI rules remain open.
+
+Phase 4 object-model status (`docs/adr/0011-oop-object-model.md`): objects are pointer
+values with an 8-byte type-id header at offset 0 and 8-byte field slots laid out
+base-class first (`8 + 8 * index`); references use `MirType::Reference`. Instance methods
+and constructors have an implicit first `this` parameter and are emitted as ordinary
+functions with deterministic `tegal_fn_<id>` symbols; static fields are module-local
+8-byte globals (`tegal_global_<index>`). Dynamic dispatch uses generated compare/branch
+dispatcher functions keyed by declared receiver type and method instead of virtual
+tables. The runtime adds `tegal_alloc` (calloc-based, zero-initialized, never freed) and
+`tegal_null_check` (writes `tegal runtime error: null reference` to stderr and exits with
+status 1). There is no GC, reference counting, or destruction yet; Phase 5 owns ownership
+semantics and memory safety.
 
 Module model (`docs/adr/0006-multi-file-modules.md`): each source file passed to a
 `tegalc` command is a module. `tegal-hir` records modules (`HirModule`) and the declaring

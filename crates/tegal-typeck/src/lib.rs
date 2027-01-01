@@ -12,10 +12,10 @@
 //!
 //! - `TGL-E2001`: unresolved type.
 //! - `TGL-E2002`: construct outside the initial typed subset (generics,
-//!   inheritance, `super`).
+//!   annotations).
 //! - `TGL-E2003`: duplicate declaration.
 //! - `TGL-E2004`: invalid declaration shape (constructor name, method body,
-//!   abstract class rules).
+//!   abstract class rules, interface member restrictions).
 //! - `TGL-E2005`: invalid type use (`void` variables, nullable primitives,
 //!   void arrays).
 //! - `TGL-E2006`: type mismatch.
@@ -32,8 +32,11 @@
 //! - `TGL-E2018`: access to a type that is not public across modules.
 //! - `TGL-E2019`: access to a member that is not accessible from the current
 //!   type or module.
+//! - `TGL-E2020`: invalid inheritance, override, `super`, or dispatch rule.
+//! - `TGL-E2021`: a concrete class does not implement an abstract or interface
+//!   method.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tegal_ast::{
     Annotation, AssignmentOperator, BinaryOperator, Block, CompilationUnit, ConstructorDecl,
@@ -128,6 +131,7 @@ struct Checker {
     next_field: u32,
     next_function: u32,
     next_local: u32,
+    final_methods: HashSet<FunctionId>,
 }
 
 #[derive(Clone, Debug)]
@@ -143,8 +147,11 @@ struct TypeInfo {
     name: String,
     kind: TypeDeclKind,
     is_abstract: bool,
+    is_final: bool,
     is_public: bool,
     type_params: Vec<String>,
+    extends: Vec<TypeDefId>,
+    implements: Vec<TypeDefId>,
     fields: HashMap<String, FieldId>,
     methods: HashMap<String, FunctionId>,
     constructor: Option<FunctionId>,
@@ -204,6 +211,7 @@ struct FnContext {
     return_type: Type,
     scopes: Vec<HashMap<String, LocalBinding>>,
     loop_depth: usize,
+    super_call_allowed: bool,
 }
 
 impl FnContext {
@@ -224,6 +232,7 @@ impl FnContext {
             return_type,
             scopes: vec![HashMap::new()],
             loop_depth: 0,
+            super_call_allowed: false,
         }
     }
 
@@ -263,13 +272,17 @@ impl Checker {
             next_field: 0,
             next_function: 0,
             next_local: 0,
+            final_methods: HashSet::new(),
         }
     }
 
     fn run(&mut self, units: &[CompilationUnit]) {
         self.register_types(units);
         self.resolve_imports(units);
+        self.resolve_supertypes(units);
+        self.check_inheritance_cycles();
         self.register_members(units);
+        self.check_inheritance_rules();
         self.lower_bodies(units);
     }
 
@@ -337,23 +350,29 @@ impl Checker {
                         first_param.span,
                     );
                 }
-                if !declaration.extends.is_empty() || !declaration.implements.is_empty() {
-                    let span = declaration
-                        .extends
-                        .first()
-                        .or_else(|| declaration.implements.first())
-                        .map_or(declaration.span, |ty| ty.span);
+                let is_abstract = declaration.modifiers.contains(&Modifier::Abstract);
+                let is_final = declaration.modifiers.contains(&Modifier::Final);
+                if is_final && declaration.kind != TypeDeclKind::Class {
                     self.error(
-                        "TGL-E2002",
+                        "TGL-E2004",
                         format!(
-                            "inheritance on '{}' is not supported yet",
+                            "{} '{}' cannot be declared final",
+                            declaration.kind.keyword(),
                             declaration.name.name
                         ),
-                        span,
+                        declaration.name.span,
                     );
                 }
-
-                let is_abstract = declaration.modifiers.contains(&Modifier::Abstract);
+                if is_abstract && is_final && declaration.kind == TypeDeclKind::Class {
+                    self.error(
+                        "TGL-E2004",
+                        format!(
+                            "class '{}' cannot be both abstract and final",
+                            declaration.name.name
+                        ),
+                        declaration.name.span,
+                    );
+                }
                 if is_abstract
                     && matches!(declaration.kind, TypeDeclKind::Struct | TypeDeclKind::Enum)
                 {
@@ -417,6 +436,7 @@ impl Checker {
                     name: declaration.name.name.clone(),
                     kind: declaration.kind,
                     is_abstract,
+                    is_final,
                     is_public,
                     type_parameters: type_params.clone(),
                     extends: Vec::new(),
@@ -431,8 +451,11 @@ impl Checker {
                     name: declaration.name.name.clone(),
                     kind: declaration.kind,
                     is_abstract,
+                    is_final,
                     is_public,
                     type_params,
+                    extends: Vec::new(),
+                    implements: Vec::new(),
                     fields: HashMap::new(),
                     methods: HashMap::new(),
                     constructor: None,
@@ -522,8 +545,885 @@ impl Checker {
     }
 
     // ------------------------------------------------------------------
+    // Pass A3: supertypes
+    // ------------------------------------------------------------------
+
+    fn resolve_supertypes(&mut self, units: &[CompilationUnit]) {
+        for (module_index, ast) in units.iter().enumerate() {
+            let module = ModuleId::new(module_index as u32);
+            for (declaration_index, declaration) in ast.declarations.iter().enumerate() {
+                let owner = self.type_ids_by_module[module_index][declaration_index];
+                let type_index = owner.raw() as usize;
+                let kind = self.types[type_index].kind;
+                let owner_name = self.types[type_index].name.clone();
+                let type_params = self.types[type_index].type_params.clone();
+
+                if matches!(kind, TypeDeclKind::Struct | TypeDeclKind::Enum) {
+                    if let Some(first) = declaration
+                        .extends
+                        .first()
+                        .or_else(|| declaration.implements.first())
+                    {
+                        self.error(
+                            "TGL-E2020",
+                            format!(
+                                "{} '{}' cannot participate in inheritance",
+                                kind.keyword(),
+                                owner_name
+                            ),
+                            first.span,
+                        );
+                    }
+                    continue;
+                }
+
+                if kind == TypeDeclKind::Interface {
+                    if let Some(first) = declaration.implements.first() {
+                        self.error(
+                            "TGL-E2020",
+                            format!("interface '{owner_name}' cannot implement types"),
+                            first.span,
+                        );
+                    }
+                }
+
+                if kind == TypeDeclKind::Class && declaration.extends.len() > 1 {
+                    self.error(
+                        "TGL-E2020",
+                        format!("class '{owner_name}' can extend at most one class"),
+                        declaration.extends[1].span,
+                    );
+                }
+
+                let mut extends_ids = Vec::new();
+                let mut extends_types = Vec::new();
+                let extends_limit = if kind == TypeDeclKind::Class {
+                    1
+                } else {
+                    declaration.extends.len()
+                };
+                for type_ref in declaration.extends.iter().take(extends_limit) {
+                    let Some(parent) = self.resolve_supertype(module, type_ref, &type_params)
+                    else {
+                        continue;
+                    };
+                    let parent_kind = self.types[parent.raw() as usize].kind;
+                    let expected_kind = match kind {
+                        TypeDeclKind::Class => TypeDeclKind::Class,
+                        TypeDeclKind::Interface => TypeDeclKind::Interface,
+                        _ => continue,
+                    };
+                    if parent_kind != expected_kind {
+                        let parent_name = self.types[parent.raw() as usize].name.clone();
+                        self.error(
+                            "TGL-E2020",
+                            format!(
+                                "{} '{}' cannot extend {} '{}'",
+                                kind.keyword(),
+                                owner_name,
+                                parent_kind.keyword(),
+                                parent_name
+                            ),
+                            type_ref.span,
+                        );
+                        continue;
+                    }
+                    let parent_name = self.types[parent.raw() as usize].name.clone();
+                    extends_ids.push(parent);
+                    extends_types.push(Type::declared(parent, parent_name));
+                }
+
+                let mut implements_ids = Vec::new();
+                let mut implements_types = Vec::new();
+                if kind == TypeDeclKind::Class {
+                    for type_ref in &declaration.implements {
+                        let Some(interface) =
+                            self.resolve_supertype(module, type_ref, &type_params)
+                        else {
+                            continue;
+                        };
+                        let interface_kind = self.types[interface.raw() as usize].kind;
+                        let interface_name = self.types[interface.raw() as usize].name.clone();
+                        if interface_kind != TypeDeclKind::Interface {
+                            self.error(
+                                "TGL-E2020",
+                                format!(
+                                    "class '{}' cannot implement {} '{}'",
+                                    owner_name,
+                                    interface_kind.keyword(),
+                                    interface_name
+                                ),
+                                type_ref.span,
+                            );
+                            continue;
+                        }
+                        implements_ids.push(interface);
+                        implements_types.push(Type::declared(interface, interface_name));
+                    }
+                }
+
+                self.types[type_index].extends = extends_ids;
+                self.types[type_index].implements = implements_ids;
+                self.hir.types[type_index].extends = extends_types;
+                self.hir.types[type_index].implements = implements_types;
+            }
+        }
+    }
+
+    fn resolve_supertype(
+        &mut self,
+        module: ModuleId,
+        type_ref: &TypeRef,
+        type_params: &[String],
+    ) -> Option<TypeDefId> {
+        let ty = self.resolve_type(module, type_ref, type_params);
+        if ty.is_error() {
+            return None;
+        }
+        if ty.nullable || ty.array_dimensions > 0 {
+            self.error(
+                "TGL-E2020",
+                format!("invalid supertype '{ty}': supertypes must be non-nullable named types"),
+                type_ref.span,
+            );
+            return None;
+        }
+        match ty.definition() {
+            Some(id) => Some(id),
+            None => {
+                self.error(
+                    "TGL-E2020",
+                    format!("invalid supertype '{ty}'"),
+                    type_ref.span,
+                );
+                None
+            }
+        }
+    }
+
+    fn check_inheritance_cycles(&mut self) {
+        let count = self.types.len();
+        let mut adjacency: Vec<Vec<TypeDefId>> = Vec::with_capacity(count);
+        for info in &self.types {
+            let mut edges = Vec::new();
+            if matches!(info.kind, TypeDeclKind::Class | TypeDeclKind::Interface) {
+                edges.extend(info.extends.iter().copied());
+            }
+            adjacency.push(edges);
+        }
+        let mut color = vec![0u8; count];
+        let mut reported = vec![false; count];
+        for start in 0..count {
+            if color[start] != 0 {
+                continue;
+            }
+            color[start] = 1;
+            let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+            while let Some(&(node, edge_index)) = stack.last() {
+                let neighbors = &adjacency[node];
+                if edge_index >= neighbors.len() {
+                    color[node] = 2;
+                    stack.pop();
+                    continue;
+                }
+                if let Some(entry) = stack.last_mut() {
+                    entry.1 += 1;
+                }
+                let next = neighbors[edge_index].raw() as usize;
+                match color[next] {
+                    0 => {
+                        color[next] = 1;
+                        stack.push((next, 0));
+                    }
+                    1 if !reported[next] => {
+                        reported[next] = true;
+                        let name = self.types[next].name.clone();
+                        let span = self.type_span(TypeDefId::new(next as u32));
+                        self.error(
+                            "TGL-E2020",
+                            format!("cyclic inheritance involving '{name}'"),
+                            span,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Pass B: member signatures
     // ------------------------------------------------------------------
+
+    // ------------------------------------------------------------------
+    // Pass B2: inheritance, interface, and override rules
+    // ------------------------------------------------------------------
+
+    fn check_inheritance_rules(&mut self) {
+        let count = self.types.len();
+        for index in 0..count {
+            let id = TypeDefId::new(index as u32);
+            match self.types[index].kind {
+                TypeDeclKind::Class => self.check_class_inheritance_rules(id),
+                TypeDeclKind::Interface => self.check_interface_inheritance_rules(id),
+                TypeDeclKind::Struct | TypeDeclKind::Enum => {}
+            }
+        }
+    }
+
+    /// Returns `start` followed by its superclass chain, guarding against
+    /// cycles that have already been diagnosed.
+    fn class_chain(&self, start: TypeDefId) -> Vec<TypeDefId> {
+        let mut chain = Vec::new();
+        let mut current = Some(start);
+        while let Some(id) = current {
+            if chain.contains(&id) {
+                break;
+            }
+            chain.push(id);
+            let info = &self.types[id.raw() as usize];
+            current = if info.kind == TypeDeclKind::Class {
+                info.extends.first().copied()
+            } else {
+                None
+            };
+        }
+        chain
+    }
+
+    /// Returns `start` and every interface it extends, directly or
+    /// transitively, in declaration order.
+    fn interface_ancestors(&self, start: TypeDefId) -> Vec<TypeDefId> {
+        let mut result = Vec::new();
+        let mut stack = vec![start];
+        while let Some(id) = stack.pop() {
+            if result.contains(&id) {
+                continue;
+            }
+            result.push(id);
+            let info = &self.types[id.raw() as usize];
+            if info.kind == TypeDeclKind::Interface {
+                for parent in info.extends.iter().rev() {
+                    stack.push(*parent);
+                }
+            }
+        }
+        result
+    }
+
+    /// Every interface implemented by `class` directly, by its superclasses,
+    /// or inherited through interface extension, in deterministic order.
+    fn implemented_interfaces(&self, class: TypeDefId) -> Vec<TypeDefId> {
+        let mut result = Vec::new();
+        for class_id in self.class_chain(class) {
+            let info = &self.types[class_id.raw() as usize];
+            if info.kind != TypeDeclKind::Class {
+                continue;
+            }
+            for interface in &info.implements {
+                for ancestor in self.interface_ancestors(*interface) {
+                    if !result.contains(&ancestor) {
+                        result.push(ancestor);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    fn is_subclass(&self, sub: TypeDefId, sup: TypeDefId) -> bool {
+        self.class_chain(sub).contains(&sup)
+    }
+
+    /// Returns whether a value of type `actual` can be assigned to `expected`,
+    /// including class and interface subtyping.
+    fn assignable(&self, expected: &Type, actual: &Type) -> bool {
+        if expected.is_error() || actual.is_error() {
+            return true;
+        }
+        if matches!(actual.kind, TypeKind::Null) {
+            return expected.nullable || matches!(expected.kind, TypeKind::Null);
+        }
+        if matches!(expected.kind, TypeKind::Null) {
+            return false;
+        }
+        if !expected.nullable && actual.nullable {
+            return false;
+        }
+        if expected.array_dimensions != actual.array_dimensions {
+            return false;
+        }
+        if expected.array_dimensions > 0 {
+            return same_non_nullable_kind(expected, actual);
+        }
+        match (&expected.kind, &actual.kind) {
+            (TypeKind::Primitive(expected_primitive), TypeKind::Primitive(actual_primitive)) => {
+                can_widen_primitive(*expected_primitive, *actual_primitive)
+            }
+            (
+                TypeKind::Named {
+                    definition: Some(expected_id),
+                    arguments: expected_arguments,
+                    ..
+                },
+                TypeKind::Named {
+                    definition: Some(actual_id),
+                    arguments: actual_arguments,
+                    ..
+                },
+            ) if expected_arguments.is_empty() && actual_arguments.is_empty() => {
+                expected_id == actual_id || self.is_named_subtype(*actual_id, *expected_id)
+            }
+            (TypeKind::Named { .. }, TypeKind::Named { .. }) => {
+                same_non_nullable_kind(expected, actual)
+            }
+            _ => false,
+        }
+    }
+
+    fn equality_allowed(&self, left: &Type, right: &Type) -> bool {
+        if equality_compatible(left, right) {
+            return true;
+        }
+        if left.array_dimensions > 0 || right.array_dimensions > 0 {
+            return false;
+        }
+        match (&left.kind, &right.kind) {
+            (
+                TypeKind::Named {
+                    definition: Some(left_id),
+                    arguments: left_arguments,
+                    ..
+                },
+                TypeKind::Named {
+                    definition: Some(right_id),
+                    arguments: right_arguments,
+                    ..
+                },
+            ) if left_arguments.is_empty() && right_arguments.is_empty() => {
+                self.is_named_subtype(*left_id, *right_id)
+                    || self.is_named_subtype(*right_id, *left_id)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_named_subtype(&self, sub: TypeDefId, sup: TypeDefId) -> bool {
+        if sub == sup {
+            return true;
+        }
+        let sub_info = &self.types[sub.raw() as usize];
+        match sub_info.kind {
+            TypeDeclKind::Class => {
+                if self.class_chain(sub).contains(&sup) {
+                    return true;
+                }
+                self.implemented_interfaces(sub).contains(&sup)
+            }
+            TypeDeclKind::Interface => self.interface_ancestors(sub).contains(&sup),
+            TypeDeclKind::Struct | TypeDeclKind::Enum => false,
+        }
+    }
+
+    fn lookup_field(&self, start: TypeDefId, name: &str) -> Option<FieldId> {
+        for id in self.class_chain(start) {
+            if let Some(field) = self.types[id.raw() as usize].fields.get(name) {
+                return Some(*field);
+            }
+        }
+        None
+    }
+
+    fn lookup_method_in_chain(&self, start: TypeDefId, name: &str) -> Option<FunctionId> {
+        for id in self.class_chain(start) {
+            if let Some(method) = self.types[id.raw() as usize].methods.get(name) {
+                return Some(*method);
+            }
+        }
+        None
+    }
+
+    fn lookup_method(&self, start: TypeDefId, name: &str) -> Option<FunctionId> {
+        let info = &self.types[start.raw() as usize];
+        if info.kind == TypeDeclKind::Interface {
+            for id in self.interface_ancestors(start) {
+                if let Some(method) = self.types[id.raw() as usize].methods.get(name) {
+                    return Some(*method);
+                }
+            }
+            return None;
+        }
+        if let Some(method) = self.lookup_method_in_chain(start, name) {
+            return Some(method);
+        }
+        for interface in self.implemented_interfaces(start) {
+            if let Some(method) = self.types[interface.raw() as usize].methods.get(name) {
+                return Some(*method);
+            }
+        }
+        None
+    }
+
+    fn effective_method(&self, class: TypeDefId, name: &str) -> Option<FunctionId> {
+        for current in self.class_chain(class) {
+            let Some(method) = self.types[current.raw() as usize]
+                .methods
+                .get(name)
+                .copied()
+            else {
+                continue;
+            };
+            if current != class {
+                let Some(function) = self.hir.function(method) else {
+                    continue;
+                };
+                if function.visibility == MemberVisibility::Private {
+                    continue;
+                }
+            }
+            return Some(method);
+        }
+        None
+    }
+
+    fn signatures_match(&self, own: &FunctionSignature, inherited: &FunctionSignature) -> bool {
+        own.parameters.len() == inherited.parameters.len()
+            && own
+                .parameters
+                .iter()
+                .zip(&inherited.parameters)
+                .all(|(left, right)| types_identical(left, right))
+            && types_identical(&own.return_type, &inherited.return_type)
+    }
+
+    fn check_class_inheritance_rules(&mut self, id: TypeDefId) {
+        let index = id.raw() as usize;
+        let class_name = self.types[index].name.clone();
+        let parent = self.types[index].extends.first().copied();
+        let declaration_span = self.type_span(id);
+
+        if let Some(parent) = parent {
+            let parent_info = &self.types[parent.raw() as usize];
+            if parent_info.is_final {
+                let parent_name = parent_info.name.clone();
+                self.error(
+                    "TGL-E2020",
+                    format!("class '{class_name}' cannot extend final class '{parent_name}'"),
+                    declaration_span,
+                );
+            }
+        }
+
+        let own_functions = self.hir.types[index].functions.clone();
+        let mut own_methods = Vec::new();
+        for function_id in own_functions {
+            if self
+                .hir
+                .function(function_id)
+                .is_some_and(|function| !function.is_constructor)
+            {
+                own_methods.push(function_id);
+            }
+        }
+
+        for method_id in own_methods {
+            let Some(name) = self
+                .hir
+                .function(method_id)
+                .map(|function| function.name.clone())
+            else {
+                continue;
+            };
+            let inherited_class =
+                parent.and_then(|parent| self.lookup_method_in_chain(parent, &name));
+            if let Some(inherited_id) = inherited_class {
+                self.check_override_against(id, method_id, inherited_id, false);
+            }
+            let mut seen_interfaces = Vec::new();
+            for interface in self.implemented_interfaces(id) {
+                let Some(inherited_id) = self.types[interface.raw() as usize]
+                    .methods
+                    .get(&name)
+                    .copied()
+                else {
+                    continue;
+                };
+                if seen_interfaces.contains(&inherited_id) || inherited_class == Some(inherited_id)
+                {
+                    continue;
+                }
+                seen_interfaces.push(inherited_id);
+                self.check_override_against(id, method_id, inherited_id, true);
+            }
+        }
+
+        if !self.types[index].is_abstract {
+            self.check_abstract_completeness(id);
+        }
+        if self.types[index].constructor.is_none() {
+            self.check_implicit_super_constructor(id, declaration_span);
+        }
+    }
+
+    fn check_override_against(
+        &mut self,
+        class_id: TypeDefId,
+        method_id: FunctionId,
+        inherited_id: FunctionId,
+        from_interface: bool,
+    ) {
+        let Some(own) = self.function_signature(method_id) else {
+            return;
+        };
+        let Some(inherited) = self.function_signature(inherited_id) else {
+            return;
+        };
+        if !from_interface && inherited.visibility == MemberVisibility::Private {
+            // Private superclass members are not inherited and not overridden.
+            return;
+        }
+        let own_name = self
+            .hir
+            .function(method_id)
+            .map_or_else(String::new, |function| function.name.clone());
+        let class_name = self.types[class_id.raw() as usize].name.clone();
+        if own.is_static && !inherited.is_static {
+            self.error(
+                "TGL-E2020",
+                format!(
+                    "static method '{own_name}' in class '{class_name}' cannot hide an inherited instance method"
+                ),
+                own.span,
+            );
+            return;
+        }
+        if !own.is_static && inherited.is_static {
+            self.error(
+                "TGL-E2020",
+                format!(
+                    "instance method '{own_name}' in class '{class_name}' cannot override an inherited static method"
+                ),
+                own.span,
+            );
+            return;
+        }
+        if self.final_methods.contains(&inherited_id) {
+            self.error_related(
+                "TGL-E2020",
+                format!(
+                    "method '{own_name}' in class '{class_name}' cannot override a final method"
+                ),
+                own.span,
+                "final method declared here",
+                inherited.span,
+            );
+            return;
+        }
+        if own.is_static && inherited.is_static {
+            if !self.signatures_match(&own, &inherited) {
+                self.error_related(
+                    "TGL-E2020",
+                    format!(
+                        "static method '{own_name}' in class '{class_name}' must match the inherited static method"
+                    ),
+                    own.span,
+                    "inherited method declared here",
+                    inherited.span,
+                );
+            }
+            return;
+        }
+        if !self.signatures_match(&own, &inherited) {
+            self.error_related(
+                "TGL-E2020",
+                format!(
+                    "method '{own_name}' in class '{class_name}' must have the same parameters and return type as the inherited method"
+                ),
+                own.span,
+                "inherited method declared here",
+                inherited.span,
+            );
+        }
+        if from_interface {
+            if own.visibility != MemberVisibility::Public {
+                self.error_related(
+                    "TGL-E2020",
+                    format!(
+                        "method '{own_name}' in class '{class_name}' implements an interface method and must be public"
+                    ),
+                    own.span,
+                    "interface method declared here",
+                    inherited.span,
+                );
+            }
+        } else if visibility_rank(own.visibility) < visibility_rank(inherited.visibility) {
+            self.error_related(
+                "TGL-E2020",
+                format!(
+                    "method '{own_name}' in class '{class_name}' cannot reduce the visibility of the inherited method"
+                ),
+                own.span,
+                "inherited method declared here",
+                inherited.span,
+            );
+        }
+    }
+
+    fn check_abstract_completeness(&mut self, id: TypeDefId) {
+        let index = id.raw() as usize;
+        let class_name = self.types[index].name.clone();
+        let mut requirements: Vec<(String, FunctionId, bool)> = Vec::new();
+        let mut seen_names = Vec::new();
+
+        for current in self.class_chain(id).into_iter().skip(1) {
+            let functions = self.hir.types[current.raw() as usize].functions.clone();
+            for function_id in functions {
+                let Some(function) = self.hir.function(function_id) else {
+                    continue;
+                };
+                if function.is_constructor {
+                    continue;
+                }
+                let Some(signature) = self.function_signature(function_id) else {
+                    continue;
+                };
+                if !signature.is_abstract || signature.visibility == MemberVisibility::Private {
+                    continue;
+                }
+                if seen_names.contains(&function.name) {
+                    continue;
+                }
+                seen_names.push(function.name.clone());
+                requirements.push((function.name.clone(), function_id, false));
+            }
+        }
+
+        for interface in self.implemented_interfaces(id) {
+            let functions = self.hir.types[interface.raw() as usize].functions.clone();
+            for function_id in functions {
+                let Some(function) = self.hir.function(function_id) else {
+                    continue;
+                };
+                if function.is_constructor
+                    || requirements
+                        .iter()
+                        .any(|(_, existing, _)| *existing == function_id)
+                {
+                    continue;
+                }
+                requirements.push((function.name.clone(), function_id, true));
+            }
+        }
+
+        let mut missing_reported = Vec::new();
+        for (name, declared, from_interface) in requirements {
+            let Some(declared_signature) = self.function_signature(declared) else {
+                continue;
+            };
+            let implemented = self.effective_method(id, &name).and_then(|method_id| {
+                let signature = self.function_signature(method_id)?;
+                (!signature.is_abstract && !signature.is_static).then_some(signature)
+            });
+            let Some(implementation) = implemented else {
+                if missing_reported.contains(&name) {
+                    continue;
+                }
+                missing_reported.push(name.clone());
+                let owner_name = self.types[declared_signature.owner.raw() as usize]
+                    .name
+                    .clone();
+                self.error_related(
+                    "TGL-E2021",
+                    format!(
+                        "class '{class_name}' must implement abstract method '{name}' declared by '{owner_name}'"
+                    ),
+                    self.type_span(id),
+                    "abstract method declared here",
+                    declared_signature.span,
+                );
+                continue;
+            };
+            // Own methods are already validated against inherited abstract and
+            // interface methods in `check_class_inheritance_rules`. An
+            // inherited concrete method still has to satisfy interface
+            // requirements that its declaring superclass did not know about.
+            if from_interface && implementation.owner != id {
+                let owner_name = self.types[implementation.owner.raw() as usize].name.clone();
+                let interface_name = self.types[declared_signature.owner.raw() as usize]
+                    .name
+                    .clone();
+                if !self.signatures_match(&implementation, &declared_signature) {
+                    self.error_related(
+                        "TGL-E2020",
+                        format!(
+                            "method '{name}' inherited from '{owner_name}' does not match the interface method declared by '{interface_name}'"
+                        ),
+                        implementation.span,
+                        "interface method declared here",
+                        declared_signature.span,
+                    );
+                } else if implementation.visibility != MemberVisibility::Public {
+                    self.error_related(
+                        "TGL-E2020",
+                        format!(
+                            "method '{name}' inherited from '{owner_name}' implements an interface method and must be public"
+                        ),
+                        implementation.span,
+                        "interface method declared here",
+                        declared_signature.span,
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_interface_inheritance_rules(&mut self, id: TypeDefId) {
+        let index = id.raw() as usize;
+        let interface_name = self.types[index].name.clone();
+        let declaration_span = self.type_span(id);
+        let own_functions = self.hir.types[index].functions.clone();
+        for function_id in own_functions {
+            let Some(function) = self.hir.function(function_id) else {
+                continue;
+            };
+            if function.is_constructor {
+                continue;
+            }
+            let Some(own_signature) = self.function_signature(function_id) else {
+                continue;
+            };
+            let name = function.name.clone();
+            let mut seen = Vec::new();
+            for parent in self.types[index].extends.clone() {
+                for ancestor in self.interface_ancestors(parent) {
+                    let Some(inherited_id) = self.types[ancestor.raw() as usize]
+                        .methods
+                        .get(&name)
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    if seen.contains(&inherited_id) {
+                        continue;
+                    }
+                    seen.push(inherited_id);
+                    let Some(inherited_signature) = self.function_signature(inherited_id) else {
+                        continue;
+                    };
+                    if own_signature.is_static
+                        || inherited_signature.is_static
+                        || !self.signatures_match(&own_signature, &inherited_signature)
+                    {
+                        self.error_related(
+                            "TGL-E2020",
+                            format!(
+                                "method '{name}' in interface '{interface_name}' must match the inherited interface method"
+                            ),
+                            own_signature.span,
+                            "inherited method declared here",
+                            inherited_signature.span,
+                        );
+                    }
+                }
+            }
+        }
+
+        let mut inherited: Vec<(String, FunctionId)> = Vec::new();
+        let mut reported: Vec<String> = Vec::new();
+        for parent in self.types[index].extends.clone() {
+            for ancestor in self.interface_ancestors(parent) {
+                let functions = self.hir.types[ancestor.raw() as usize].functions.clone();
+                for function_id in functions {
+                    let Some(function) = self.hir.function(function_id) else {
+                        continue;
+                    };
+                    if function.is_constructor
+                        || self.types[index].methods.contains_key(&function.name)
+                    {
+                        continue;
+                    }
+                    if let Some((_, existing)) = inherited
+                        .iter()
+                        .find(|(existing_name, _)| *existing_name == function.name)
+                    {
+                        let (Some(existing_signature), Some(new_signature)) = (
+                            self.function_signature(*existing),
+                            self.function_signature(function_id),
+                        ) else {
+                            continue;
+                        };
+                        if !self.signatures_match(&existing_signature, &new_signature)
+                            && !reported.contains(&function.name)
+                        {
+                            reported.push(function.name.clone());
+                            self.error(
+                                "TGL-E2020",
+                                format!(
+                                    "interface '{interface_name}' inherits conflicting declarations of method '{}'",
+                                    function.name
+                                ),
+                                declaration_span,
+                            );
+                        }
+                    } else {
+                        inherited.push((function.name.clone(), function_id));
+                    }
+                }
+            }
+        }
+    }
+
+    fn check_implicit_super_constructor(&mut self, class_id: TypeDefId, span: SourceSpan) {
+        let Some(parent) = self.types[class_id.raw() as usize].extends.first().copied() else {
+            return;
+        };
+        let class_name = self.types[class_id.raw() as usize].name.clone();
+        let parent_name = self.types[parent.raw() as usize].name.clone();
+        let Some(constructor) = self.types[parent.raw() as usize].constructor else {
+            return;
+        };
+        let Some(signature) = self.function_signature(constructor) else {
+            return;
+        };
+        if !signature.parameters.is_empty() {
+            self.error(
+                "TGL-E2020",
+                format!(
+                    "superclass '{parent_name}' of '{class_name}' has no no-argument constructor; add an explicit super(...) call"
+                ),
+                span,
+            );
+            return;
+        }
+        if !self.constructor_accessible(class_id, signature.owner, signature.visibility) {
+            self.error_related(
+                "TGL-E2019",
+                format!(
+                    "constructor of superclass '{parent_name}' is not accessible from '{class_name}'"
+                ),
+                span,
+                "constructor declared here",
+                signature.span,
+            );
+        }
+    }
+
+    fn constructor_accessible(
+        &self,
+        accessing_class: TypeDefId,
+        owner: TypeDefId,
+        visibility: MemberVisibility,
+    ) -> bool {
+        match visibility {
+            MemberVisibility::Public => true,
+            MemberVisibility::Private => false,
+            MemberVisibility::Module => self.module_of(accessing_class) == self.module_of(owner),
+            MemberVisibility::Protected => {
+                self.module_of(accessing_class) == self.module_of(owner)
+                    || self.is_subclass(accessing_class, owner)
+            }
+        }
+    }
 
     fn register_members(&mut self, units: &[CompilationUnit]) {
         for (module_index, ast) in units.iter().enumerate() {
@@ -600,13 +1500,23 @@ impl Checker {
         &mut self,
         type_index: usize,
         owner: TypeDefId,
-        _owner_name: &str,
+        owner_name: &str,
         field: &FieldDecl,
         type_params: &[String],
     ) -> FieldId {
         let field_id = FieldId::new(self.next_field);
         self.next_field += 1;
 
+        if self.types[type_index].kind == TypeDeclKind::Interface {
+            self.error(
+                "TGL-E2004",
+                format!(
+                    "interface '{owner_name}' cannot declare field '{}'",
+                    field.name.name
+                ),
+                field.name.span,
+            );
+        }
         let module = self.types[type_index].module;
         let mut ty = self.resolve_type(module, &field.ty, type_params);
         if is_void_type(&ty) {
@@ -770,7 +1680,28 @@ impl Checker {
         let is_static = method.modifiers.contains(&Modifier::Static);
         let is_abstract =
             kind == TypeDeclKind::Interface || method.modifiers.contains(&Modifier::Abstract);
+        let is_final = method.modifiers.contains(&Modifier::Final);
 
+        if is_final && kind == TypeDeclKind::Interface {
+            self.error(
+                "TGL-E2004",
+                format!(
+                    "interface method '{}' cannot be declared final",
+                    method.name.name
+                ),
+                method.name.span,
+            );
+        }
+        if is_final && is_abstract && kind == TypeDeclKind::Class {
+            self.error(
+                "TGL-E2004",
+                format!(
+                    "abstract method '{}' cannot be declared final",
+                    method.name.name
+                ),
+                method.name.span,
+            );
+        }
         if is_abstract && is_static {
             self.error(
                 "TGL-E2004",
@@ -826,11 +1757,29 @@ impl Checker {
                 .insert(method.name.name.clone(), function_id);
         }
 
-        let visibility = self.resolve_member_visibility(
+        let mut visibility = self.resolve_member_visibility(
             &method.modifiers,
             &format!("method '{}'", method.name.name),
             method.name.span,
         );
+        if kind == TypeDeclKind::Interface {
+            if let Some(modifier) = method
+                .modifiers
+                .iter()
+                .find(|modifier| matches!(modifier, Modifier::Private | Modifier::Protected))
+            {
+                self.error(
+                    "TGL-E2004",
+                    format!(
+                        "interface method '{}' cannot be declared '{}'",
+                        method.name.name,
+                        modifier.keyword()
+                    ),
+                    method.name.span,
+                );
+            }
+            visibility = MemberVisibility::Public;
+        }
         self.hir.functions.push(HirFunction {
             id: function_id,
             owner,
@@ -845,6 +1794,9 @@ impl Checker {
             span: method.span,
         });
         self.hir.types[type_index].functions.push(function_id);
+        if is_final {
+            self.final_methods.insert(function_id);
+        }
         (function_id, is_abstract)
     }
 
@@ -1008,6 +1960,16 @@ impl Checker {
             );
         }
         let body = self.check_block(&mut ctx, body_ast, false);
+        let has_super_call = body.statements.iter().any(|statement| {
+            matches!(
+                statement,
+                HirStatement::Expression { expression, .. }
+                    if matches!(expression.kind, HirExprKind::SuperCall { .. })
+            )
+        });
+        if !has_super_call {
+            self.check_implicit_super_constructor(owner, constructor_ast.span);
+        }
         if let Some(function) = self.hir.functions.get_mut(function_id.raw() as usize) {
             function.body = Some(body);
         }
@@ -1270,8 +2232,9 @@ impl Checker {
         let allowed = match member.visibility {
             MemberVisibility::Public => true,
             MemberVisibility::Private => false,
-            MemberVisibility::Module | MemberVisibility::Protected => {
-                owner_module == accessing_module
+            MemberVisibility::Module => owner_module == accessing_module,
+            MemberVisibility::Protected => {
+                owner_module == accessing_module || self.is_subclass(ctx.owner, owner)
             }
         };
         if allowed {
@@ -1285,7 +2248,7 @@ impl Checker {
                 "{kind} '{name}' is private and cannot be accessed outside type '{owner_name}'"
             ),
             MemberVisibility::Protected => format!(
-                "{kind} '{name}' is protected and cannot be accessed from another module yet"
+                "{kind} '{name}' is protected and cannot be accessed outside its declaring type, subclasses, or module"
             ),
             MemberVisibility::Module => {
                 format!("{kind} '{name}' is not public and cannot be accessed from another module")
@@ -1317,9 +2280,14 @@ impl Checker {
             ctx.scopes.push(HashMap::new());
         }
         let mut statements = Vec::with_capacity(block.statements.len());
-        for statement in &block.statements {
+        for (index, statement) in block.statements.iter().enumerate() {
+            ctx.super_call_allowed = !new_scope
+                && ctx.is_constructor
+                && index == 0
+                && matches!(statement, Statement::Expression { .. });
             statements.push(self.check_statement(ctx, statement));
         }
+        ctx.super_call_allowed = false;
         if new_scope {
             ctx.scopes.pop();
         }
@@ -1584,8 +2552,8 @@ impl Checker {
             }
             ExpressionKind::Super => {
                 self.error(
-                    "TGL-E2002",
-                    "'super' is not supported in the initial typed subset".to_owned(),
+                    "TGL-E2020",
+                    "'super' can only be used to access superclass members".to_owned(),
                     span,
                 );
                 HirExpr::error(span)
@@ -1680,6 +2648,17 @@ impl Checker {
                 let Some(info) = self.field_info(field_id) else {
                     return HirExpr::error(span);
                 };
+                let _ = self.require_accessible_member(
+                    ctx,
+                    MemberAccess {
+                        owner: info.owner,
+                        visibility: info.visibility,
+                        kind: "field",
+                        name: &ident.name,
+                        span: ident.span,
+                        declaration_span: info.span,
+                    },
+                );
                 let receiver = if info.is_static {
                     None
                 } else {
@@ -1723,6 +2702,285 @@ impl Checker {
         }
     }
 
+    fn super_type(&mut self, ctx: &FnContext, span: SourceSpan) -> Option<TypeDefId> {
+        let owner = ctx.owner;
+        if self.types[owner.raw() as usize].kind != TypeDeclKind::Class {
+            self.error(
+                "TGL-E2020",
+                "'super' is only valid inside a class".to_owned(),
+                span,
+            );
+            return None;
+        }
+        if ctx.is_static {
+            self.error(
+                "TGL-E2020",
+                "'super' cannot be used from a static context".to_owned(),
+                span,
+            );
+            return None;
+        }
+        match self.types[owner.raw() as usize].extends.first().copied() {
+            Some(parent) => Some(parent),
+            None => {
+                let name = self.types[owner.raw() as usize].name.clone();
+                self.error(
+                    "TGL-E2020",
+                    format!("class '{name}' has no superclass"),
+                    span,
+                );
+                None
+            }
+        }
+    }
+
+    fn super_receiver_expr(&self, parent: TypeDefId, span: SourceSpan) -> HirExpr {
+        let name = self.types[parent.raw() as usize].name.clone();
+        HirExpr {
+            ty: Type::declared(parent, name),
+            kind: HirExprKind::Super,
+            span,
+        }
+    }
+
+    fn check_super_field_access(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        receiver: &Expression,
+        name: &Ident,
+    ) -> HirExpr {
+        let Some(parent) = self.super_type(ctx, receiver.span) else {
+            return HirExpr::error(expression.span);
+        };
+        let parent_name = self.types[parent.raw() as usize].name.clone();
+        let Some(field_id) = self.lookup_field(parent, &name.name) else {
+            self.error(
+                "TGL-E2007",
+                format!("superclass '{parent_name}' has no field '{}'", name.name),
+                name.span,
+            );
+            return HirExpr::error(expression.span);
+        };
+        let Some(info) = self.field_info(field_id) else {
+            return HirExpr::error(expression.span);
+        };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: info.owner,
+                visibility: info.visibility,
+                kind: "field",
+                name: &name.name,
+                span: name.span,
+                declaration_span: info.span,
+            },
+        );
+        let receiver_expr = if info.is_static {
+            None
+        } else {
+            Some(Box::new(self.super_receiver_expr(parent, receiver.span)))
+        };
+        HirExpr {
+            ty: info.ty,
+            kind: HirExprKind::Field {
+                receiver: receiver_expr,
+                field: field_id,
+            },
+            span: expression.span,
+        }
+    }
+
+    fn check_super_field_lvalue(
+        &mut self,
+        ctx: &mut FnContext,
+        target: &Expression,
+        receiver: &Expression,
+        name: &Ident,
+    ) -> HirExpr {
+        let Some(parent) = self.super_type(ctx, receiver.span) else {
+            return HirExpr::error(target.span);
+        };
+        let parent_name = self.types[parent.raw() as usize].name.clone();
+        let Some(field_id) = self.lookup_field(parent, &name.name) else {
+            self.error(
+                "TGL-E2007",
+                format!("superclass '{parent_name}' has no field '{}'", name.name),
+                name.span,
+            );
+            return HirExpr::error(target.span);
+        };
+        let Some(info) = self.field_info(field_id) else {
+            return HirExpr::error(target.span);
+        };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: info.owner,
+                visibility: info.visibility,
+                kind: "field",
+                name: &name.name,
+                span: name.span,
+                declaration_span: info.span,
+            },
+        );
+        if info.is_final {
+            self.error_related(
+                "TGL-E2008",
+                format!("cannot assign to final field '{}'", name.name),
+                name.span,
+                "declared here",
+                info.span,
+            );
+        }
+        let receiver_expr = if info.is_static {
+            None
+        } else {
+            Some(Box::new(self.super_receiver_expr(parent, receiver.span)))
+        };
+        HirExpr {
+            ty: info.ty,
+            kind: HirExprKind::Field {
+                receiver: receiver_expr,
+                field: field_id,
+            },
+            span: target.span,
+        }
+    }
+
+    fn check_super_member_call(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        receiver: &Expression,
+        name: &Ident,
+        arguments: &[Expression],
+    ) -> HirExpr {
+        let Some(parent) = self.super_type(ctx, receiver.span) else {
+            let _ = self.check_call_arguments(ctx, arguments, None, expression.span);
+            return HirExpr::error(expression.span);
+        };
+        let parent_name = self.types[parent.raw() as usize].name.clone();
+        let Some(method_id) = self.lookup_method_in_chain(parent, &name.name) else {
+            self.error(
+                "TGL-E2007",
+                format!("superclass '{parent_name}' has no method '{}'", name.name),
+                name.span,
+            );
+            let _ = self.check_call_arguments(ctx, arguments, None, expression.span);
+            return HirExpr::error(expression.span);
+        };
+        let Some(signature) = self.function_signature(method_id) else {
+            return HirExpr::error(expression.span);
+        };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: signature.owner,
+                visibility: signature.visibility,
+                kind: "method",
+                name: &name.name,
+                span: name.span,
+                declaration_span: signature.span,
+            },
+        );
+        if signature.is_abstract {
+            self.error(
+                "TGL-E2020",
+                format!(
+                    "cannot call abstract method '{}' through 'super'",
+                    name.name
+                ),
+                receiver.span,
+            );
+            let _ = self.check_call_arguments(
+                ctx,
+                arguments,
+                Some(&signature.parameters),
+                expression.span,
+            );
+            return HirExpr::error(expression.span);
+        }
+        let receiver_expr = if signature.is_static {
+            None
+        } else {
+            Some(Box::new(self.super_receiver_expr(parent, receiver.span)))
+        };
+        let lowered_arguments =
+            self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span);
+        HirExpr {
+            ty: signature.return_type,
+            kind: HirExprKind::Call {
+                target: CallTarget::Function(method_id),
+                receiver: receiver_expr,
+                arguments: lowered_arguments,
+            },
+            span: expression.span,
+        }
+    }
+
+    fn check_super_call(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        arguments: &[Expression],
+    ) -> HirExpr {
+        let allowed = ctx.super_call_allowed;
+        ctx.super_call_allowed = false;
+        if !allowed {
+            self.error(
+                "TGL-E2020",
+                "'super(...)' is only allowed as the first statement of a constructor".to_owned(),
+                expression.span,
+            );
+            let _ = self.check_call_arguments(ctx, arguments, None, expression.span);
+            return HirExpr::error(expression.span);
+        }
+        let owner = ctx.owner;
+        let Some(parent) = self.types[owner.raw() as usize].extends.first().copied() else {
+            let owner_name = self.types[owner.raw() as usize].name.clone();
+            self.error(
+                "TGL-E2020",
+                format!("class '{owner_name}' has no superclass"),
+                expression.span,
+            );
+            let _ = self.check_call_arguments(ctx, arguments, None, expression.span);
+            return HirExpr::error(expression.span);
+        };
+        let parent_name = self.types[parent.raw() as usize].name.clone();
+        let constructor = self.types[parent.raw() as usize].constructor;
+        let lowered_arguments = if let Some(constructor) = constructor {
+            let Some(signature) = self.function_signature(constructor) else {
+                return HirExpr::error(expression.span);
+            };
+            if !self.constructor_accessible(owner, signature.owner, signature.visibility) {
+                let owner_name = self.types[owner.raw() as usize].name.clone();
+                self.error_related(
+                    "TGL-E2019",
+                    format!(
+                        "constructor of superclass '{parent_name}' is not accessible from '{owner_name}'"
+                    ),
+                    expression.span,
+                    "constructor declared here",
+                    signature.span,
+                );
+            }
+            self.check_call_arguments(ctx, arguments, Some(&signature.parameters), expression.span)
+        } else {
+            let empty: &[Type] = &[];
+            self.check_call_arguments(ctx, arguments, Some(empty), expression.span)
+        };
+        HirExpr {
+            ty: Type::primitive(PrimitiveType::Void),
+            kind: HirExprKind::SuperCall {
+                type_def: parent,
+                constructor,
+                arguments: lowered_arguments,
+            },
+            span: expression.span,
+        }
+    }
+
     fn check_field_access(
         &mut self,
         ctx: &mut FnContext,
@@ -1730,6 +2988,9 @@ impl Checker {
         receiver: &Expression,
         name: &Ident,
     ) -> HirExpr {
+        if matches!(receiver.kind, ExpressionKind::Super) {
+            return self.check_super_field_access(ctx, expression, receiver, name);
+        }
         if let Some(type_id) = self.type_receiver(ctx, receiver) {
             let type_name = self.types[type_id.raw() as usize].name.clone();
             if self.types[type_id.raw() as usize].kind == TypeDeclKind::Enum {
@@ -1754,11 +3015,7 @@ impl Checker {
                     span: expression.span,
                 };
             }
-            let Some(field_id) = self.types[type_id.raw() as usize]
-                .fields
-                .get(&name.name)
-                .copied()
-            else {
+            let Some(field_id) = self.lookup_field(type_id, &name.name) else {
                 self.error(
                     "TGL-E2007",
                     format!("type '{type_name}' has no field '{}'", name.name),
@@ -1817,11 +3074,7 @@ impl Checker {
             );
             return HirExpr::error(expression.span);
         }
-        let Some(field_id) = self.types[type_id.raw() as usize]
-            .fields
-            .get(&name.name)
-            .copied()
-        else {
+        let Some(field_id) = self.lookup_field(type_id, &name.name) else {
             self.error(
                 "TGL-E2007",
                 format!("type '{type_name}' has no field '{}'", name.name),
@@ -1867,6 +3120,7 @@ impl Checker {
             ExpressionKind::Identifier(ident) => {
                 self.check_unqualified_call(ctx, expression, ident, arguments)
             }
+            ExpressionKind::Super => self.check_super_call(ctx, expression, arguments),
             ExpressionKind::FieldAccess { receiver, name } => {
                 self.check_member_call(ctx, expression, receiver, name, arguments)
             }
@@ -1890,11 +3144,7 @@ impl Checker {
         ident: &Ident,
         arguments: &[Expression],
     ) -> HirExpr {
-        let Some(method_id) = self.types[ctx.owner.raw() as usize]
-            .methods
-            .get(&ident.name)
-            .copied()
-        else {
+        let Some(method_id) = self.lookup_method(ctx.owner, &ident.name) else {
             self.error(
                 "TGL-E2007",
                 format!("unresolved method '{}'", ident.name),
@@ -1906,6 +3156,17 @@ impl Checker {
         let Some(signature) = self.function_signature(method_id) else {
             return HirExpr::error(expression.span);
         };
+        let _ = self.require_accessible_member(
+            ctx,
+            MemberAccess {
+                owner: signature.owner,
+                visibility: signature.visibility,
+                kind: "method",
+                name: &ident.name,
+                span: ident.span,
+                declaration_span: signature.span,
+            },
+        );
         let receiver = if signature.is_static {
             None
         } else {
@@ -1942,13 +3203,12 @@ impl Checker {
         name: &Ident,
         arguments: &[Expression],
     ) -> HirExpr {
+        if matches!(receiver.kind, ExpressionKind::Super) {
+            return self.check_super_member_call(ctx, expression, receiver, name, arguments);
+        }
         if let Some(type_id) = self.type_receiver(ctx, receiver) {
             let type_name = self.types[type_id.raw() as usize].name.clone();
-            let Some(method_id) = self.types[type_id.raw() as usize]
-                .methods
-                .get(&name.name)
-                .copied()
-            else {
+            let Some(method_id) = self.lookup_method(type_id, &name.name) else {
                 self.error(
                     "TGL-E2007",
                     format!("type '{type_name}' has no method '{}'", name.name),
@@ -2005,11 +3265,7 @@ impl Checker {
             return HirExpr::error(expression.span);
         };
         let type_name = self.types[type_id.raw() as usize].name.clone();
-        let Some(method_id) = self.types[type_id.raw() as usize]
-            .methods
-            .get(&name.name)
-            .copied()
-        else {
+        let Some(method_id) = self.lookup_method(type_id, &name.name) else {
             self.error(
                 "TGL-E2007",
                 format!("type '{type_name}' has no method '{}'", name.name),
@@ -2352,7 +3608,7 @@ impl Checker {
             BinaryOperator::Equal | BinaryOperator::NotEqual => {
                 if left.ty.is_error() || right.ty.is_error() {
                     Type::error()
-                } else if equality_compatible(&left.ty, &right.ty) {
+                } else if self.equality_allowed(&left.ty, &right.ty) {
                     Type::primitive(PrimitiveType::Boolean)
                 } else {
                     self.error(
@@ -2408,7 +3664,7 @@ impl Checker {
                 }
                 AssignmentOperator::Assign => Type::error(),
             };
-            if !result.is_error() && !is_assignable(&target.ty, &result) {
+            if !result.is_error() && !self.assignable(&target.ty, &result) {
                 self.error(
                     "TGL-E2006",
                     format!(
@@ -2454,6 +3710,17 @@ impl Checker {
                     let Some(info) = self.field_info(field_id) else {
                         return HirExpr::error(target.span);
                     };
+                    let _ = self.require_accessible_member(
+                        ctx,
+                        MemberAccess {
+                            owner: info.owner,
+                            visibility: info.visibility,
+                            kind: "field",
+                            name: &ident.name,
+                            span: ident.span,
+                            declaration_span: info.span,
+                        },
+                    );
                     if info.is_final {
                         self.error_related(
                             "TGL-E2008",
@@ -2526,13 +3793,12 @@ impl Checker {
         receiver: &Expression,
         name: &Ident,
     ) -> HirExpr {
+        if matches!(receiver.kind, ExpressionKind::Super) {
+            return self.check_super_field_lvalue(ctx, target, receiver, name);
+        }
         if let Some(type_id) = self.type_receiver(ctx, receiver) {
             let type_name = self.types[type_id.raw() as usize].name.clone();
-            let Some(field_id) = self.types[type_id.raw() as usize]
-                .fields
-                .get(&name.name)
-                .copied()
-            else {
+            let Some(field_id) = self.lookup_field(type_id, &name.name) else {
                 self.error(
                     "TGL-E2007",
                     format!("type '{type_name}' has no field '{}'", name.name),
@@ -2589,11 +3855,7 @@ impl Checker {
             return HirExpr::error(target.span);
         };
         let type_name = self.types[type_id.raw() as usize].name.clone();
-        let Some(field_id) = self.types[type_id.raw() as usize]
-            .fields
-            .get(&name.name)
-            .copied()
-        else {
+        let Some(field_id) = self.lookup_field(type_id, &name.name) else {
             self.error(
                 "TGL-E2007",
                 format!("type '{type_name}' has no field '{}'", name.name),
@@ -2670,7 +3932,7 @@ impl Checker {
         span: SourceSpan,
         context: &str,
     ) -> bool {
-        if is_assignable(expected, actual) {
+        if self.assignable(expected, actual) {
             return true;
         }
         if matches!(actual.kind, TypeKind::Null) && !expected.nullable {
@@ -2838,11 +4100,7 @@ impl Checker {
         if let Some(binding) = self.lookup_local(ctx, name) {
             return ResolvedName::Local(binding);
         }
-        if let Some(field_id) = self.types[ctx.owner.raw() as usize]
-            .fields
-            .get(name)
-            .copied()
-        {
+        if let Some(field_id) = self.lookup_field(ctx.owner, name) {
             return ResolvedName::Field(field_id);
         }
         if self
@@ -2870,10 +4128,7 @@ impl Checker {
         if self.lookup_local(ctx, &ident.name).is_some() {
             return None;
         }
-        if self.types[ctx.owner.raw() as usize]
-            .fields
-            .contains_key(&ident.name)
-        {
+        if self.lookup_field(ctx.owner, &ident.name).is_some() {
             return None;
         }
         let module = self.module_of(ctx.owner);
@@ -3011,6 +4266,24 @@ fn qualified_name(name: &QualifiedName) -> String {
         .join(".")
 }
 
+fn types_identical(left: &Type, right: &Type) -> bool {
+    if left.is_error() || right.is_error() {
+        return true;
+    }
+    left.nullable == right.nullable
+        && left.array_dimensions == right.array_dimensions
+        && same_non_nullable_kind(left, right)
+}
+
+fn visibility_rank(visibility: MemberVisibility) -> u8 {
+    match visibility {
+        MemberVisibility::Private => 0,
+        MemberVisibility::Module => 1,
+        MemberVisibility::Protected => 2,
+        MemberVisibility::Public => 3,
+    }
+}
+
 fn is_void_type(ty: &Type) -> bool {
     ty.array_dimensions == 0 && matches!(ty.kind, TypeKind::Primitive(PrimitiveType::Void))
 }
@@ -3122,36 +4395,6 @@ fn same_non_nullable_kind(left: &Type, right: &Type) -> bool {
                 )
         }
         (TypeKind::Null, TypeKind::Null) => true,
-        _ => false,
-    }
-}
-
-fn is_assignable(expected: &Type, actual: &Type) -> bool {
-    if expected.is_error() || actual.is_error() {
-        return true;
-    }
-    if matches!(actual.kind, TypeKind::Null) {
-        return expected.nullable || matches!(expected.kind, TypeKind::Null);
-    }
-    if matches!(expected.kind, TypeKind::Null) {
-        return false;
-    }
-    if !expected.nullable && actual.nullable {
-        return false;
-    }
-    if expected.array_dimensions != actual.array_dimensions {
-        return false;
-    }
-    if expected.array_dimensions > 0 {
-        return same_non_nullable_kind(expected, actual);
-    }
-    match (&expected.kind, &actual.kind) {
-        (TypeKind::Primitive(expected_primitive), TypeKind::Primitive(actual_primitive)) => {
-            can_widen_primitive(*expected_primitive, *actual_primitive)
-        }
-        (TypeKind::Named { .. }, TypeKind::Named { .. }) => {
-            same_non_nullable_kind(expected, actual)
-        }
         _ => false,
     }
 }

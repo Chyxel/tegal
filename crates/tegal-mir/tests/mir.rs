@@ -1,4 +1,4 @@
-﻿//! Integration tests for MIR lowering, dumps, and rejection diagnostics.
+//! Integration tests for MIR lowering, dumps, and rejection diagnostics.
 
 use tegal_diagnostics::Diagnostic;
 use tegal_mir::{
@@ -217,7 +217,11 @@ mir
       local#1 = const string(\"Hello, Tegal!\")
       println local#1
       return
-  function #1 main <entry wrapper>(): int exported
+  function #1 tegal_fn_1 Main.<default constructor>(local#0: ref): void
+    local#0 this: ref
+    block b0
+      return
+  function #2 main <entry wrapper>(): int exported
     local#0 args: ref
     local#1: int
     block b0
@@ -284,7 +288,7 @@ fn lowering_is_deterministic() {
 #[test]
 fn helpers_calls_and_entry_wrapper_reference_function_ids() {
     let unit = mir_ok(SUM_PROGRAM);
-    assert_eq!(unit.functions.len(), 3);
+    assert_eq!(unit.functions.len(), 4);
 
     let sum = function(&unit, "Main.sum");
     assert_eq!(sum.id, MirFunctionId::new(0));
@@ -316,8 +320,16 @@ fn helpers_calls_and_entry_wrapper_reference_function_ids() {
     let dest = call.0.expect("non-void call destination");
     assert_eq!(local_type(main, dest), MirType::Int);
 
+    let default_constructor = function(&unit, "Main.<default constructor>");
+    assert_eq!(default_constructor.id, MirFunctionId::new(2));
+    assert_eq!(default_constructor.parameters.len(), 1);
+    assert_eq!(
+        local_type(default_constructor, default_constructor.parameters[0]),
+        MirType::Reference
+    );
+
     let wrapper = entry_wrapper(&unit);
-    assert_eq!(wrapper.id, MirFunctionId::new(2));
+    assert_eq!(wrapper.id, MirFunctionId::new(3));
     assert_eq!(wrapper.symbol, "main");
     assert!(wrapper.exported);
     assert_eq!(wrapper.return_type, MirType::Int);
@@ -560,60 +572,289 @@ fn entry_point_problems_report_e3002() {
 }
 
 #[test]
-fn unsupported_object_and_field_constructs_report_e3001() {
-    let cases: [(&str, &str); 4] = [
-        (
-            r#"class Point {
-    int x;
-    Point() { this.x = 0; }
-    int get() { return this.x; }
+fn object_construction_fields_and_static_globals_lower() {
+    const PROGRAM: &str = r#"class Base {
+    int baseField;
+    Base(int value) { this.baseField = value; }
+    int compute() { return this.baseField; }
+}
+class Derived extends Base {
+    int extra;
+    static int counter = 5;
+    Derived(int baseValue, int extraValue) {
+        super(baseValue);
+        this.extra = extraValue;
+    }
+    int compute() { return this.extra; }
 }
 class Main {
     public static void main(String[] args) {
-        Point p = new Point();
-        System.out.println(p.get());
+        Base object = new Derived(1, 2);
+        System.out.println(object.compute());
+        System.out.println(Derived.counter);
     }
 }
-"#,
-            "type 'Point', which is not supported by code generation yet",
-        ),
-        (
-            r#"class A {
-    static int counter = 1;
+"#;
+    let unit = mir_ok(PROGRAM);
+    assert_eq!(unit.globals.len(), 1);
+    let global = &unit.globals[0];
+    assert_eq!(global.id.raw(), 0);
+    assert_eq!(global.symbol, "tegal_global_0");
+    assert_eq!(global.name, "Derived.counter");
+    assert_eq!(global.ty, MirType::Int);
+    assert_eq!(global.initializer, MirConst::Integer(5));
+
+    let base_constructor = function(&unit, "Base.Base");
+    assert_eq!(base_constructor.parameters.len(), 2);
+    let this_local = base_constructor.parameters[0];
+    assert_eq!(local_type(base_constructor, this_local), MirType::Reference);
+    assert_eq!(
+        base_constructor
+            .local(this_local)
+            .and_then(|local| local.name.as_deref()),
+        Some("this")
+    );
+    let base_store = base_constructor
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            MirInstruction::StoreField { object, offset, .. } => Some((*object, *offset)),
+            _ => None,
+        })
+        .expect("store of the base field in Base.Base");
+    assert_eq!(base_store, (this_local, 8));
+
+    let derived_constructor = function(&unit, "Derived.Derived");
+    let derived_instructions: Vec<&MirInstruction> = derived_constructor
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect();
+    assert!(
+        derived_instructions.iter().any(|instruction| matches!(
+            instruction,
+            MirInstruction::Call { callee: MirCallee::Function(id), arguments, .. }
+                if unit.function(*id).is_some_and(|function| function.name == "Base.Base")
+                    && arguments.first() == Some(&derived_constructor.parameters[0])
+                    && arguments.len() == 2
+        )),
+        "Derived.Derived must call its superclass constructor with this"
+    );
+    assert!(
+        derived_instructions.iter().any(|instruction| matches!(
+            instruction,
+            MirInstruction::StoreField { offset: 16, .. }
+        )),
+        "derived field must live at offset 16"
+    );
+
+    let main = function(&unit, "Main.main");
+    let main_instructions: Vec<&MirInstruction> = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect();
+    let (new_dest, type_id, size) = main_instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            MirInstruction::NewObject {
+                dest,
+                type_id,
+                size,
+                ..
+            } => Some((*dest, *type_id, *size)),
+            _ => None,
+        })
+        .expect("new Derived");
+    assert_eq!(type_id, 1, "Derived is type #1");
+    assert_eq!(size, 24, "8-byte header plus two instance fields");
+    assert_eq!(local_type(main, new_dest), MirType::Reference);
+    assert!(
+        main_instructions.iter().any(|instruction| matches!(
+            instruction,
+            MirInstruction::Call { callee: MirCallee::Function(id), arguments, .. }
+                if arguments.first() == Some(&new_dest)
+                    && unit.function(*id).is_some_and(|function| function.name == "Derived.Derived")
+        )),
+        "new Derived must call the Derived constructor with the new reference"
+    );
+    assert!(
+        main_instructions
+            .iter()
+            .any(|instruction| matches!(instruction, MirInstruction::CheckNonNull { .. }))
+    );
+    assert!(main_instructions.iter().any(|instruction| matches!(
+        instruction,
+        MirInstruction::LoadGlobal { global: id, .. } if *id == global.id
+    )));
+
+    let dispatcher = function(&unit, "Base.compute <dispatch>");
+    let type_load = dispatcher.blocks[0]
+        .instructions
+        .first()
+        .expect("dispatcher loads the type id");
+    assert!(matches!(
+        type_load,
+        MirInstruction::LoadField { object, offset: 0, .. } if *object == dispatcher.parameters[0]
+    ));
+    let dispatched: Vec<String> = dispatcher
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match instruction {
+            MirInstruction::Call {
+                callee: MirCallee::Function(id),
+                ..
+            } => unit.function(*id).map(|function| function.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        dispatched.iter().any(|name| name == "Base.compute"),
+        "{dispatched:?}"
+    );
+    assert!(
+        dispatched.iter().any(|name| name == "Derived.compute"),
+        "{dispatched:?}"
+    );
+    assert!(
+        dispatcher
+            .blocks
+            .iter()
+            .any(|block| matches!(block.terminator, MirTerminator::Trap { .. }))
+    );
 }
-class Main {
-    public static void main(String[] args) {
-        System.out.println(1);
-    }
-}
-"#,
-            "static field 'counter' initializers are not supported by code generation yet",
-        ),
-        (
-            r#"class A {
+
+#[test]
+fn static_fields_and_defaults_lower_to_globals() {
+    const PROGRAM: &str = r#"class Settings {
+    static boolean flag;
     static int counter;
-    static int get() { return counter; }
+    static char letter = 'z';
+    static double ratio = -1.5;
+    static long big = 9000000000;
+    static String? label;
 }
 class Main {
+    static int run() {
+        Settings.counter = Settings.counter + 1;
+        return Settings.counter;
+    }
     public static void main(String[] args) {
-        System.out.println(A.get());
+        System.out.println(run());
     }
 }
+"#;
+    let unit = mir_ok(PROGRAM);
+    let globals: Vec<(String, String, MirType, MirConst)> = unit
+        .globals
+        .iter()
+        .map(|global| {
+            (
+                global.name.clone(),
+                global.symbol.clone(),
+                global.ty,
+                global.initializer.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        globals,
+        vec![
+            (
+                "Settings.flag".to_owned(),
+                "tegal_global_0".to_owned(),
+                MirType::Boolean,
+                MirConst::Boolean(false),
+            ),
+            (
+                "Settings.counter".to_owned(),
+                "tegal_global_1".to_owned(),
+                MirType::Int,
+                MirConst::Integer(0),
+            ),
+            (
+                "Settings.letter".to_owned(),
+                "tegal_global_2".to_owned(),
+                MirType::Char,
+                MirConst::Char('z'),
+            ),
+            (
+                "Settings.ratio".to_owned(),
+                "tegal_global_3".to_owned(),
+                MirType::Double,
+                MirConst::Float(-1.5),
+            ),
+            (
+                "Settings.big".to_owned(),
+                "tegal_global_4".to_owned(),
+                MirType::Long,
+                MirConst::Integer(9_000_000_000),
+            ),
+            (
+                "Settings.label".to_owned(),
+                "tegal_global_5".to_owned(),
+                MirType::Reference,
+                MirConst::Null,
+            ),
+        ]
+    );
+    let run = function(&unit, "Main.run");
+    let instructions: Vec<&MirInstruction> = run
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .collect();
+    assert!(instructions.iter().any(|instruction| matches!(
+        instruction,
+        MirInstruction::LoadGlobal { global: id, .. } if id.raw() == 1
+    )));
+    assert!(instructions.iter().any(|instruction| matches!(
+        instruction,
+        MirInstruction::StoreGlobal { global: id, .. } if id.raw() == 1
+    )));
+}
+
+#[test]
+fn unsupported_static_initializers_and_struct_fields_report_e3001() {
+    let cases: [(&str, &str); 3] = [
+        (
+            r#"class A {
+    static int counter = 1 + 2;
+}
+class Main {
+    public static void main(String[] args) {}
+}
 "#,
-            "field access is not supported by code generation yet",
+            "static field 'counter' initializer is not a compile-time constant supported by code generation yet",
         ),
         (
-            r#"class Box {
-    int value;
+            r#"struct Pair {
+    int first;
+    int second;
+}
+class Box {
+    Pair pair;
 }
 class Main {
-    static int get(Box box) { return box.value; }
-    public static void main(String[] args) {
-        System.out.println(1);
-    }
+    public static void main(String[] args) {}
 }
 "#,
-            "parameter 'box' has type 'Box', which is not supported by code generation yet",
+            "field 'pair' of type 'Pair' is not supported by code generation yet",
+        ),
+        (
+            r#"struct Pair {
+    int first;
+}
+class Box {
+    static Pair pair;
+}
+class Main {
+    public static void main(String[] args) {}
+}
+"#,
+            "static field 'Box.pair' has type 'Pair', which is not supported by code generation yet",
         ),
     ];
     for (source, expected_message) in cases {

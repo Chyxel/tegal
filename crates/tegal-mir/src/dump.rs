@@ -12,6 +12,17 @@ use crate::{MirBlock, MirCallee, MirConst, MirFunction, MirInstruction, MirTermi
 #[must_use]
 pub fn unit(unit: &MirUnit) -> String {
     let mut out = String::from("mir\n");
+    for global in &unit.globals {
+        let _ = writeln!(
+            out,
+            "  global #{} {} {}: {} = {}",
+            global.id.raw(),
+            global.symbol,
+            global.name,
+            global.ty,
+            constant_text(&global.initializer)
+        );
+    }
     for function in &unit.functions {
         write_function(&mut out, unit, function);
     }
@@ -166,6 +177,69 @@ fn write_instruction(
                     let _ = writeln!(out, "      {name}");
                 }
             }
+        }
+        MirInstruction::NewObject {
+            dest,
+            type_id,
+            size,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = new type#{type_id} size {size}",
+                dest.raw()
+            );
+        }
+        MirInstruction::LoadField {
+            dest,
+            object,
+            offset,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      local#{} = loadfield local#{}, offset {offset}",
+                dest.raw(),
+                object.raw()
+            );
+        }
+        MirInstruction::StoreField {
+            object,
+            offset,
+            value,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "      storefield local#{}, offset {offset}, local#{}",
+                object.raw(),
+                value.raw()
+            );
+        }
+        MirInstruction::LoadGlobal { dest, global, .. } => {
+            let symbol = unit
+                .global(*global)
+                .map_or("<unknown>", |global| global.symbol.as_str());
+            let _ = writeln!(
+                out,
+                "      local#{} = loadglobal global#{} {symbol}",
+                dest.raw(),
+                global.raw()
+            );
+        }
+        MirInstruction::StoreGlobal { global, value, .. } => {
+            let symbol = unit
+                .global(*global)
+                .map_or("<unknown>", |global| global.symbol.as_str());
+            let _ = writeln!(
+                out,
+                "      storeglobal global#{} {symbol}, local#{}",
+                global.raw(),
+                value.raw()
+            );
+        }
+        MirInstruction::CheckNonNull { value, .. } => {
+            let _ = writeln!(out, "      checknonnull local#{}", value.raw());
         }
     }
 }

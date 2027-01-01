@@ -46,8 +46,9 @@ the MIR dump for files that check and lower cleanly. `tegalc build <FILE>... [-o
 compiles one or more source files, checked together as one program, through MIR and
 Cranelift and links a native executable against a minimal embedded C runtime. Files passed
 to one command are modules; cross-module type references and member visibility follow
-ADR 0006 and ADR 0008, and `struct`/`enum` declarations follow ADR 0009 (enums lower to
-integer ordinals; structs are type-checked only). `tegalc fmt
+ADR 0006 and ADR 0008, the initial OOP object model follows ADR 0011, and
+`struct`/`enum` declarations follow ADR 0009 (enums lower to integer ordinals; structs are
+type-checked only). `tegalc fmt
 [--check | --write] <FILE>...` prints, checks, or rewrites canonical formatting; it does not
 preserve comments. JSON output and the remaining commands below are planned. Proposed
 ecosystem primitives (`docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md` Phase 8) are not

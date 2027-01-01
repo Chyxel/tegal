@@ -1,6 +1,6 @@
 # 0008 — Member visibility enforcement (Phase 4 access-control slice)
 
-**Status:** Accepted  
+**Status:** Accepted (amended by [ADR 0011](0011-oop-object-model.md): `protected` also grants subclass access across modules, and object layout/code generation is implemented)  
 **Roadmap milestone:** Phase 4 — OOP (type-checking slice only)
 
 ## Context
@@ -26,7 +26,7 @@ Every field, method, and constructor has exactly one `MemberVisibility`:
 | Source modifier | `MemberVisibility` | Accessible from |
 | --------------- | ------------------ | --------------- |
 | `private`       | `Private`          | the declaring type only |
-| `protected`     | `Protected`        | the declaring module (and the declaring type) until inheritance exists |
+| `protected`     | `Protected`        | the declaring module and the declaring type; subclasses in any module per ADR 0011 |
 | none            | `Module` (default) | the declaring module |
 | `public`        | `Public`           | any module where the declaring type is accessible |
 
@@ -70,9 +70,10 @@ Every field, method, and constructor has exactly one `MemberVisibility`:
 
 ## Limitations and out of scope
 
-- Inheritance is not implemented, so `protected` grants no subclass access and
-  is treated as module-level visibility. Revisiting `protected` when single
-  inheritance lands is an open decision.
+- At the time of ADR 0008, inheritance was not implemented, so `protected`
+  granted no subclass access and was treated as module-level visibility. This
+  was amended by ADR 0011 when single inheritance landed: `protected` now
+  also grants subclass access in any module.
 - No package-level (cross-module same-package) visibility distinct from
   module-level visibility; the default and `protected` checks compare module
   IDs, not package names.

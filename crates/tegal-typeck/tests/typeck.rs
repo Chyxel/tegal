@@ -908,8 +908,8 @@ fn static_context_rules_are_enforced() {
 #[test]
 fn generic_inheritance_and_annotation_constructs_outside_subset_are_reported() {
     assert_has_code("class Box<T> {}\n", "TGL-E2002");
-    assert_has_code("class A extends B {}\n", "TGL-E2002");
-    assert_has_code("class A implements B {}\n", "TGL-E2002");
+    assert_has_code("class A extends B {}\n", "TGL-E2001");
+    assert_has_code("class A implements B {}\n", "TGL-E2001");
     assert_has_code(
         r#"class A {
     java.util.List<String> names;
@@ -2032,4 +2032,439 @@ class Main {
     ]);
     assert_eq!(unit.types.len(), 2);
     assert_eq!(unit.types[0].variants.len(), 2);
+}
+
+#[test]
+fn invalid_inheritance_and_override_rules_report_e2020() {
+    let cases: [&str; 22] = [
+        r#"class Base {}
+struct S extends Base {
+    int x;
+}
+"#,
+        r#"interface I {}
+interface J implements I {}
+"#,
+        r#"class A {}
+class B extends A, A {}
+"#,
+        r#"interface I {}
+class C extends I {}
+"#,
+        r#"class A {}
+class C implements A {}
+"#,
+        r#"class A {}
+interface I extends A {}
+"#,
+        r#"class A extends B {}
+class B extends A {}
+"#,
+        r#"interface A extends B {}
+interface B extends A {}
+"#,
+        r#"final class A {}
+class B extends A {}
+"#,
+        r#"class A {
+    final int f() {
+        return 1;
+    }
+}
+class B extends A {
+    int f() {
+        return 2;
+    }
+}
+"#,
+        r#"class A {
+    int f() {
+        return 1;
+    }
+}
+class B extends A {
+    int f(int x) {
+        return 2;
+    }
+}
+"#,
+        r#"class A {
+    int f() {
+        return 1;
+    }
+}
+class B extends A {
+    boolean f() {
+        return true;
+    }
+}
+"#,
+        r#"class A {
+    int f() {
+        return 1;
+    }
+}
+class B extends A {
+    static int f() {
+        return 2;
+    }
+}
+"#,
+        r#"class A {
+    static int f() {
+        return 1;
+    }
+}
+class B extends A {
+    int f() {
+        return 2;
+    }
+}
+"#,
+        r#"class A {
+    public int f() {
+        return 1;
+    }
+}
+class B extends A {
+    int f() {
+        return 2;
+    }
+}
+"#,
+        r#"interface I {
+    int f();
+}
+class C implements I {
+    int f() {
+        return 1;
+    }
+}
+"#,
+        r#"interface I {
+    boolean f();
+}
+class A {
+    public int f() {
+        return 1;
+    }
+}
+class B extends A implements I {}
+"#,
+        r#"interface I {
+    int f();
+}
+interface J extends I {
+    boolean f();
+}
+"#,
+        r#"interface I {
+    int f();
+}
+interface J {
+    boolean f();
+}
+interface K extends I, J {}
+"#,
+        r#"class A {
+    A() {}
+}
+class B extends A {
+    B() {
+        int x = 1;
+        super();
+    }
+}
+"#,
+        r#"class A {
+    A() {}
+}
+class B extends A {
+    B() {}
+    void f() {
+        super();
+    }
+}
+"#,
+        r#"class A {
+    A() {
+        super();
+    }
+}
+"#,
+    ];
+    for source in cases {
+        assert_has_code(source, "TGL-E2020");
+    }
+}
+
+#[test]
+fn invalid_super_and_constructor_rules_report_e2020_or_e2019() {
+    check_ok(
+        r#"class A {
+    int f() {
+        return 1;
+    }
+}
+class B extends A {
+    int g() {
+        return super.f();
+    }
+}
+"#,
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        return super.hash();
+    }
+}
+"#,
+        "TGL-E2020",
+    );
+    assert_has_code(
+        r#"class A {
+    static int f() {
+        return super.hash();
+    }
+}
+"#,
+        "TGL-E2020",
+    );
+    assert_has_code(
+        r#"class A {
+    A(int value) {}
+}
+class B extends A {}
+"#,
+        "TGL-E2020",
+    );
+    assert_has_code(
+        r#"class A {
+    private A() {}
+}
+class B extends A {
+    B() {
+        super();
+    }
+}
+"#,
+        "TGL-E2019",
+    );
+    assert_has_code(
+        r#"abstract class A {
+    abstract int f();
+}
+class B extends A {
+    int f() {
+        return 1;
+    }
+    int g() {
+        return super.f();
+    }
+}
+"#,
+        "TGL-E2020",
+    );
+    assert_eq!(
+        program_error_codes(&[
+            "package app;\n\npublic class A {\n    A() {}\n}\n",
+            "package other;\n\nimport app.A;\n\npublic class B extends A {}\n",
+        ]),
+        vec!["TGL-E2019".to_owned()]
+    );
+}
+
+#[test]
+fn abstract_and_interface_completeness_reports_e2021() {
+    check_ok(
+        r#"abstract class A {
+    abstract int f();
+}
+"#,
+    );
+    check_ok(
+        r#"abstract class A {
+    abstract int f();
+}
+abstract class B extends A {}
+class C extends B {
+    int f() {
+        return 1;
+    }
+}
+"#,
+    );
+    check_ok(
+        r#"interface I {
+    int f();
+}
+class A {
+    public int f() {
+        return 1;
+    }
+}
+class B extends A implements I {}
+"#,
+    );
+    assert_has_code(
+        r#"abstract class A {
+    abstract int f();
+}
+class B extends A {}
+"#,
+        "TGL-E2021",
+    );
+    assert_has_code(
+        r#"interface I {
+    int f();
+}
+class C implements I {}
+"#,
+        "TGL-E2021",
+    );
+    assert_has_code(
+        r#"interface I {
+    int f();
+}
+interface J extends I {
+    int g();
+}
+class C implements J {
+    public int g() {
+        return 1;
+    }
+}
+"#,
+        "TGL-E2021",
+    );
+    assert_has_code(
+        r#"abstract class A {
+    abstract int f();
+}
+class B extends A {
+    int f() {
+        return 1;
+    }
+}
+class C extends A {}
+"#,
+        "TGL-E2021",
+    );
+    assert_has_code(
+        r#"interface I {
+    int f();
+}
+class A {
+    int f() {
+        return 1;
+    }
+}
+class B extends A implements I {}
+"#,
+        "TGL-E2020",
+    );
+}
+
+#[test]
+fn interface_member_restrictions_report_e2004() {
+    let cases: [&str; 9] = [
+        r#"interface I {
+    int field;
+}
+"#,
+        r#"interface I {
+    private int f();
+}
+"#,
+        r#"interface I {
+    protected int f();
+}
+"#,
+        r#"interface I {
+    int f() {
+        return 1;
+    }
+}
+"#,
+        r#"interface I {
+    final int f();
+}
+"#,
+        r#"abstract class A {
+    abstract int f() {
+        return 1;
+    }
+}
+"#,
+        r#"abstract class A {
+    abstract static int f();
+}
+"#,
+        r#"abstract class A {
+    final abstract int f();
+}
+"#,
+        r#"class A {
+    abstract int f();
+}
+"#,
+    ];
+    for source in cases {
+        assert_has_code(source, "TGL-E2004");
+    }
+}
+
+#[test]
+fn protected_members_are_accessible_to_subclasses_across_modules() {
+    let unit = check_program_ok(&[
+        r#"package app;
+
+public class Base {
+    protected int value;
+
+    protected Base(int value) {
+        this.value = value;
+    }
+
+    protected int helper() {
+        return this.value;
+    }
+}
+"#,
+        r#"package other;
+
+import app.Base;
+
+public class Derived extends Base {
+    public Derived(int value) {
+        super(value);
+    }
+
+    public int read() {
+        return this.value + super.helper();
+    }
+}
+"#,
+    ]);
+    assert_eq!(unit.types.len(), 2);
+    assert_eq!(
+        program_error_codes(&[
+            "package app;\n\npublic class Base {\n    protected int value;\n    protected Base(int value) {}\n    protected int helper() { return 1; }\n}\n",
+            "package other;\n\nimport app.Base;\n\npublic class Other {\n    int read(Base base) {\n        return base.value;\n    }\n}\n",
+        ]),
+        vec!["TGL-E2019".to_owned()]
+    );
+    assert_has_code(
+        r#"class Base {
+    private int secret;
+}
+class Derived extends Base {
+    int read() {
+        return this.secret;
+    }
+}
+"#,
+        "TGL-E2019",
+    );
 }

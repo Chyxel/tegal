@@ -203,11 +203,12 @@ builds use explicit source lists and system C compiler driver linking.
 ### MVP-2: multi-file OOP
 Packages, imports, classes, methods, constructors, basic static dispatch.
 
-**Status:** partial — multi-file modules, imports, type visibility, member-level access
-control in type checking, type checking (ADR 0006, ADR 0008), and `struct`/`enum`
-declarations with integer-ordinal enum values (ADR 0009) exist; class/struct/object/
-constructor generation and static dispatch are not implemented by the backend yet
-(Phase 4).
+**Status:** met for the initial OOP subset (ADR 0006, ADR 0008, ADR 0009, ADR 0011):
+multi-file modules, imports, type and member visibility, classes/objects with fields,
+constructors, single inheritance, interfaces, abstract/final rules, static members, and
+static/dynamic dispatch work across native builds. Structs remain type-checked only
+(ADR 0009); generics, overloading, arrays, exceptions, and destructors/GC are not
+implemented yet.
 
 ### MVP-3: safe memory core
 Ownership, move, borrow, lifetime checking, deterministic destruction, and negative tests.

@@ -10,10 +10,13 @@
 
 **Status:** proposed user guide for the planned language. Examples may not compile until
 the corresponding roadmap features are implemented. For current implementation status and
-commands, see `README.md` and ADR 0001–0006, ADR 0008, and ADR 0009. The compiler today implements an initial subset
-through `tegalc` (`check`, `hir`, `mir`, `build`, and `fmt`); ownership/borrowing,
-instance objects, inheritance, generics, and the proposed ecosystem primitives below are
-not implemented yet, and Gresik is not available.
+commands, see `README.md` and ADR 0001–0006, ADR 0008, ADR 0009, ADR 0010, and ADR 0011. The
+compiler today implements an initial subset through `tegalc` (`check`, `hir`, `mir`,
+`build`, and `fmt`), including the initial Phase 4 OOP object model (classes, fields,
+constructors, single inheritance, interfaces, abstract classes, static members, and
+static/dynamic dispatch; ADR 0011); ownership/borrowing, generics, arrays, runtime structs,
+and the proposed ecosystem primitives below are not implemented yet, and Gresik is not
+available.
 
 ## 1. Hello World
 
@@ -133,13 +136,15 @@ Memory controls and ownership syntax are design targets only; the current gramma
 
 ## 7. Important note
 
-The snippets describe the intended design. Check `README.md`, ADRs 0001–0006, 0008, and
-0009, and current
+The snippets describe the intended design. Check `README.md`, ADRs 0001–0006 and
+0008–0011, and current
 release status before using any feature in a real program. The current `tegalc` subset
 accepts packages/imports, type declarations for checking (`class`, `interface`, `struct`,
-`enum`), static methods, primitive types
-and locals, control flow, and the `print`/`println` builtins; code generation covers only
-the initial static subset plus enum values (ADR 0005, ADR 0006, ADR 0009).
+`enum`), static and instance methods, primitive types
+and locals, control flow, and the `print`/`println` builtins; code generation covers the
+initial static subset, enum values (ADR 0005, ADR 0006, ADR 0009), and the initial OOP
+object model (ADR 0011). Structs, arrays, generics, overloading, and exceptions are still
+type-checking-only or unsupported.
 
 ## 8. Proposed ecosystem tracks (not implemented)
 

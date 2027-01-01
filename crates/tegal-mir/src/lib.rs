@@ -5,14 +5,16 @@
 //! conversion instructions, and keeps source spans for diagnostics and future
 //! debug information. It contains no Cranelift, LLVM, or other backend types.
 //!
-//! The initial Phase 3 lowering subset covers static functions, primitive
-//! values, `String` and other reference values as opaque pointers, locals,
-//! assignment, unary and binary operations, short-circuit logical operators,
-//! `if`/`else`, `while`, `break`, `continue`, `return`, calls between static
-//! functions, and the `print`/`println` builtins. Instance methods,
-//! constructors, fields, object construction, and arrays are not yet lowered.
+//! The lowering subset covers static and instance functions, constructors,
+//! primitive values, `String` and class values as opaque reference pointers,
+//! locals, assignment, unary and binary operations, short-circuit logical
+//! operators, `if`/`else`, `while`, `break`, `continue`, `return`, calls between
+//! functions, instance fields, static fields, object construction with `new`,
+//! `this`/`super`, the `print`/`println` builtins, and deterministic synthetic
+//! method dispatchers (ADR 0011). Arrays, structs, and enum payloads are not
+//! yet lowered.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use tegal_ast::{
@@ -20,8 +22,9 @@ use tegal_ast::{
 };
 use tegal_diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use tegal_hir::{
-    BuiltinFunction, CallTarget, FunctionId, HirExpr, HirExprKind, HirFunction, HirStatement,
-    HirUnit, LocalId, Type, TypeDefId, TypeKind,
+    BuiltinFunction, CallTarget, FieldId, FunctionId, HirBlock, HirExpr, HirExprKind, HirFunction,
+    HirParameter, HirStatement, HirType, HirUnit, LocalId, MemberVisibility, Type, TypeDefId,
+    TypeKind,
 };
 use tegal_source::SourceSpan;
 
@@ -80,6 +83,41 @@ impl MirBlockId {
     pub const fn raw(self) -> u32 {
         self.0
     }
+}
+
+/// Identifies a static-field global within one [`MirUnit`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct MirGlobalId(u32);
+
+impl MirGlobalId {
+    /// Creates an ID from its raw index.
+    #[must_use]
+    pub const fn new(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw index.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+/// A static-field global variable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MirGlobal {
+    /// The global ID.
+    pub id: MirGlobalId,
+    /// The object-file symbol name.
+    pub symbol: String,
+    /// A deterministic display name for dumps and diagnostics.
+    pub name: String,
+    /// The scalar type stored in the global slot.
+    pub ty: MirType,
+    /// The compile-time initial value; absent initializers are zero/null.
+    pub initializer: MirConst,
+    /// The declaration source span.
+    pub span: SourceSpan,
 }
 
 /// A backend-neutral Tegal value type.
@@ -360,6 +398,67 @@ pub enum MirInstruction {
         /// The originating source span.
         span: SourceSpan,
     },
+    /// Allocates a new object with the runtime `tegal_alloc` helper, stores
+    /// the runtime type id in the object header, and writes the reference to
+    /// `dest`.
+    NewObject {
+        /// The destination local of type [`MirType::Reference`].
+        dest: MirLocalId,
+        /// The runtime type id stored at byte offset 0.
+        type_id: u64,
+        /// The object size in bytes, including the header.
+        size: u64,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Loads a scalar field from an object at `offset` bytes.
+    LoadField {
+        /// The destination local; its type selects the load width.
+        dest: MirLocalId,
+        /// The object reference local.
+        object: MirLocalId,
+        /// The byte offset from the start of the object.
+        offset: u64,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Stores a scalar field into an object at `offset` bytes.
+    StoreField {
+        /// The object reference local.
+        object: MirLocalId,
+        /// The byte offset from the start of the object.
+        offset: u64,
+        /// The value local; its type selects the store width.
+        value: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Loads a static-field global into `dest`.
+    LoadGlobal {
+        /// The destination local; its type selects the load width.
+        dest: MirLocalId,
+        /// The global to load.
+        global: MirGlobalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Stores `value` into a static-field global.
+    StoreGlobal {
+        /// The global to store.
+        global: MirGlobalId,
+        /// The value local; its type selects the store width.
+        value: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
+    /// Traps with a runtime diagnostic through `tegal_null_check` when
+    /// `value` is the null reference.
+    CheckNonNull {
+        /// The reference local to check.
+        value: MirLocalId,
+        /// The originating source span.
+        span: SourceSpan,
+    },
 }
 
 impl MirInstruction {
@@ -373,7 +472,13 @@ impl MirInstruction {
             | Self::Unary { span, .. }
             | Self::Binary { span, .. }
             | Self::Call { span, .. }
-            | Self::Print { span, .. } => *span,
+            | Self::Print { span, .. }
+            | Self::NewObject { span, .. }
+            | Self::LoadField { span, .. }
+            | Self::StoreField { span, .. }
+            | Self::LoadGlobal { span, .. }
+            | Self::StoreGlobal { span, .. }
+            | Self::CheckNonNull { span, .. } => *span,
         }
     }
 }
@@ -489,6 +594,8 @@ impl MirFunction {
 /// A lowered MIR unit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirUnit {
+    /// Static-field globals in deterministic order.
+    pub globals: Vec<MirGlobal>,
     /// Functions in deterministic order.
     pub functions: Vec<MirFunction>,
 }
@@ -498,6 +605,12 @@ impl MirUnit {
     #[must_use]
     pub fn function(&self, id: MirFunctionId) -> Option<&MirFunction> {
         self.functions.get(id.raw() as usize)
+    }
+
+    /// Looks up a global by ID.
+    #[must_use]
+    pub fn global(&self, id: MirGlobalId) -> Option<&MirGlobal> {
+        self.globals.get(id.raw() as usize)
     }
 }
 
@@ -510,79 +623,232 @@ pub fn lower(unit: &HirUnit) -> Result<MirUnit, Vec<Diagnostic>> {
     Lowerer::new(unit).run()
 }
 
+/// Static-field globals, class layouts, and function IDs shared by MIR
+/// lowering.
+struct LoweringContext {
+    function_map: HashMap<FunctionId, MirFunctionId>,
+    default_constructors: HashMap<TypeDefId, MirFunctionId>,
+    dispatchers: HashMap<(TypeDefId, String), MirFunctionId>,
+    field_offsets: HashMap<FieldId, u64>,
+    static_fields: HashMap<FieldId, MirGlobalId>,
+    object_sizes: HashMap<TypeDefId, u64>,
+}
+
 struct Lowerer<'a> {
     unit: &'a HirUnit,
-    function_map: HashMap<FunctionId, MirFunctionId>,
+    context: LoweringContext,
+    dispatcher_keys: Vec<((TypeDefId, String), SourceSpan)>,
+    globals: Vec<MirGlobal>,
     diagnostics: Vec<Diagnostic>,
+    next_function_id: u32,
 }
 
 impl<'a> Lowerer<'a> {
     fn new(unit: &'a HirUnit) -> Self {
         Self {
             unit,
-            function_map: HashMap::new(),
+            context: LoweringContext {
+                function_map: HashMap::new(),
+                default_constructors: HashMap::new(),
+                dispatchers: HashMap::new(),
+                field_offsets: HashMap::new(),
+                static_fields: HashMap::new(),
+                object_sizes: HashMap::new(),
+            },
+            dispatcher_keys: Vec::new(),
+            globals: Vec::new(),
             diagnostics: Vec::new(),
+            next_function_id: 0,
         }
     }
 
     fn run(mut self) -> Result<MirUnit, Vec<Diagnostic>> {
-        self.check_unsupported_static_fields();
-
-        for function in &self.unit.functions {
-            if function.is_static
-                && !function.is_constructor
-                && !function.is_abstract
-                && function.body.is_some()
-            {
-                let id = MirFunctionId::new(self.function_map.len() as u32);
-                self.function_map.insert(function.id, id);
-            }
-        }
+        self.collect_fields();
+        self.compute_layouts();
+        self.assign_function_ids();
+        self.assign_dispatcher_ids();
 
         let mut functions = Vec::new();
         for function in &self.unit.functions {
-            let Some(id) = self.function_map.get(&function.id).copied() else {
+            let Some(id) = self.context.function_map.get(&function.id).copied() else {
                 continue;
             };
             match self.lower_function(function, id) {
                 Ok(lowered) => functions.push(lowered),
-                Err(error) => {
-                    if let Some(diagnostic) = error.into_diagnostic() {
-                        self.diagnostics.push(diagnostic);
-                    }
-                }
+                Err(error) => self.push_error(error),
+            }
+        }
+
+        for declaration in &self.unit.types {
+            let Some(id) = self
+                .context
+                .default_constructors
+                .get(&declaration.id)
+                .copied()
+            else {
+                continue;
+            };
+            match self.lower_default_constructor(declaration, id) {
+                Ok(lowered) => functions.push(lowered),
+                Err(error) => self.push_error(error),
+            }
+        }
+
+        let dispatcher_keys = std::mem::take(&mut self.dispatcher_keys);
+        for (key, span) in dispatcher_keys {
+            let Some(id) = self.context.dispatchers.get(&key).copied() else {
+                continue;
+            };
+            match self.lower_dispatcher(&key, span, id) {
+                Ok(lowered) => functions.push(lowered),
+                Err(error) => self.push_error(error),
             }
         }
 
         if let Some(entry_id) = self.validate_entry_point() {
-            if let Some(wrapper) = self.lower_entry_wrapper(entry_id) {
+            let wrapper_id = MirFunctionId::new(self.next_function_id);
+            self.next_function_id += 1;
+            if let Some(wrapper) = self.lower_entry_wrapper(entry_id, wrapper_id) {
                 functions.push(wrapper);
             }
         }
 
         if self.diagnostics.is_empty() {
-            Ok(MirUnit { functions })
+            Ok(MirUnit {
+                globals: self.globals,
+                functions,
+            })
         } else {
             Err(self.diagnostics)
         }
     }
 
-    fn check_unsupported_static_fields(&mut self) {
-        for type_decl in &self.unit.types {
-            for field in &type_decl.fields {
-                if field.is_static && field.initializer.is_some() {
-                    if let Some(diagnostic) = make_diagnostic(
+    fn push_error(&mut self, error: LowerError) {
+        if let Some(diagnostic) = error.into_diagnostic() {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn push_diagnostic(&mut self, code: &str, message: String, span: SourceSpan) {
+        if let Some(diagnostic) = make_diagnostic(code, message, Some(span)) {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    /// Collects static fields as globals and validates instance field types.
+    fn collect_fields(&mut self) {
+        let unit = self.unit;
+        for declaration in &unit.types {
+            for field in &declaration.fields {
+                if field.is_static {
+                    let Some(ty) = map_type(unit, &field.ty) else {
+                        self.push_diagnostic(
+                            "TGL-E3001",
+                            format!(
+                                "static field '{}.{}' has type '{}', which is not supported by code generation yet",
+                                declaration.name, field.name, field.ty
+                            ),
+                            field.span,
+                        );
+                        continue;
+                    };
+                    let initializer = match &field.initializer {
+                        Some(expression) => {
+                            match evaluate_static_initializer(expression, ty, &field.name) {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    self.push_error(error);
+                                    zero_const(ty)
+                                }
+                            }
+                        }
+                        None => zero_const(ty),
+                    };
+                    let id = MirGlobalId::new(self.globals.len() as u32);
+                    self.globals.push(MirGlobal {
+                        id,
+                        symbol: format!("tegal_global_{}", id.raw()),
+                        name: format!("{}.{}", declaration.name, field.name),
+                        ty,
+                        initializer,
+                        span: field.span,
+                    });
+                    self.context.static_fields.insert(field.id, id);
+                } else if declaration.kind == TypeDeclKind::Class
+                    && map_type(unit, &field.ty).is_none()
+                {
+                    self.push_diagnostic(
                         "TGL-E3001",
                         format!(
-                            "static field '{}' initializers are not supported by code generation yet",
-                            field.name
+                            "field '{}' of type '{}' is not supported by code generation yet",
+                            field.name, field.ty
                         ),
-                        Some(field.span),
-                    ) {
-                        self.diagnostics.push(diagnostic);
-                    }
+                        field.span,
+                    );
                 }
             }
+        }
+    }
+
+    /// Lays out every class's instance fields: base-class fields first, then
+    /// derived fields, each in declaration order inside 8-byte slots after the
+    /// 8-byte type-id header.
+    fn compute_layouts(&mut self) {
+        let unit = self.unit;
+        for declaration in &unit.types {
+            if declaration.kind != TypeDeclKind::Class {
+                continue;
+            }
+            let chain = class_chain(unit, declaration.id);
+            let mut index: u64 = 0;
+            for id in chain.iter().rev() {
+                let Some(ancestor) = unit.type_decl(*id) else {
+                    continue;
+                };
+                for field in &ancestor.fields {
+                    if field.is_static {
+                        continue;
+                    }
+                    self.context.field_offsets.insert(field.id, 8 + 8 * index);
+                    index += 1;
+                }
+            }
+            self.context
+                .object_sizes
+                .insert(declaration.id, 8 + 8 * index);
+        }
+    }
+
+    fn assign_function_ids(&mut self) {
+        let unit = self.unit;
+        for function in &unit.functions {
+            if is_lowerable_function(unit, function) {
+                let id = MirFunctionId::new(self.next_function_id);
+                self.next_function_id += 1;
+                self.context.function_map.insert(function.id, id);
+            }
+        }
+        for declaration in &unit.types {
+            if declaration.kind != TypeDeclKind::Class
+                || explicit_constructor(unit, declaration).is_some()
+            {
+                continue;
+            }
+            let id = MirFunctionId::new(self.next_function_id);
+            self.next_function_id += 1;
+            self.context.default_constructors.insert(declaration.id, id);
+        }
+    }
+
+    fn assign_dispatcher_ids(&mut self) {
+        let mut requests: BTreeMap<(u32, String), SourceSpan> = BTreeMap::new();
+        collect_dispatch_requests(self.unit, &self.context.function_map, &mut requests);
+        for ((raw, name), span) in requests {
+            let type_id = TypeDefId::new(raw);
+            let id = MirFunctionId::new(self.next_function_id);
+            self.next_function_id += 1;
+            self.context.dispatchers.insert((type_id, name.clone()), id);
+            self.dispatcher_keys.push(((type_id, name), span));
         }
     }
 
@@ -591,7 +857,8 @@ impl<'a> Lowerer<'a> {
         function: &HirFunction,
         id: MirFunctionId,
     ) -> Result<MirFunction, LowerError> {
-        let return_type = map_type(self.unit, &function.return_type).ok_or_else(|| {
+        let unit = self.unit;
+        let return_type = map_type(unit, &function.return_type).ok_or_else(|| {
             LowerError::new(
                 "TGL-E3001",
                 format!(
@@ -601,19 +868,20 @@ impl<'a> Lowerer<'a> {
                 function.span,
             )
         })?;
-        if return_type != MirType::Void && return_type == MirType::Reference {
-            // Reference returns are allowed once reference values are supported;
-            // keep them as opaque pointer values.
-        }
-
-        let owner_name = self
-            .unit
+        let owner_name = unit
             .type_decl(function.owner)
             .map_or("<unknown>", |type_decl| type_decl.name.as_str());
-
-        let mut lower = FnLower::new(self.unit, function, &self.function_map, return_type)?;
+        let is_instance = !function.is_static;
+        let mut lower = FnLower::new(
+            unit,
+            &self.context,
+            function.owner,
+            &function.parameters,
+            is_instance,
+            return_type,
+        )?;
         lower.lower_body(function)?;
-        let (parameters, locals, blocks) = lower.finish(function)?;
+        let (parameters, locals, blocks) = lower.finish(&function.name, function.span)?;
         Ok(MirFunction {
             id,
             symbol: format!("tegal_fn_{}", id.raw()),
@@ -624,6 +892,254 @@ impl<'a> Lowerer<'a> {
             return_type,
             blocks,
             span: function.span,
+        })
+    }
+
+    fn lower_default_constructor(
+        &mut self,
+        declaration: &HirType,
+        id: MirFunctionId,
+    ) -> Result<MirFunction, LowerError> {
+        let unit = self.unit;
+        let mut lower = FnLower::new(
+            unit,
+            &self.context,
+            declaration.id,
+            &[],
+            true,
+            MirType::Void,
+        )?;
+        lower.emit_default_constructor_prologue(declaration)?;
+        lower.terminate(MirTerminator::Return {
+            value: None,
+            span: declaration.span,
+        });
+        let name = format!("{}.<default constructor>", declaration.name);
+        let (parameters, locals, blocks) = lower.finish(&name, declaration.span)?;
+        Ok(MirFunction {
+            id,
+            symbol: format!("tegal_fn_{}", id.raw()),
+            name,
+            exported: false,
+            parameters,
+            locals,
+            return_type: MirType::Void,
+            blocks,
+            span: declaration.span,
+        })
+    }
+
+    fn lower_dispatcher(
+        &mut self,
+        key: &(TypeDefId, String),
+        span: SourceSpan,
+        id: MirFunctionId,
+    ) -> Result<MirFunction, LowerError> {
+        let unit = self.unit;
+        let (declared, name) = key;
+        let method_id = lookup_method(unit, *declared, name).ok_or_else(|| {
+            LowerError::new(
+                "TGL-E3003",
+                format!("internal MIR lowering error: cannot resolve dispatch method '{name}'"),
+                span,
+            )
+        })?;
+        let method = unit.function(method_id).ok_or_else(|| {
+            LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: unknown dispatch method".to_owned(),
+                span,
+            )
+        })?;
+        let return_type = map_type(unit, &method.return_type).ok_or_else(|| {
+            LowerError::new(
+                "TGL-E3001",
+                format!(
+                    "return type '{}' of method '{}' is not supported by code generation yet",
+                    method.return_type, method.name
+                ),
+                method.span,
+            )
+        })?;
+        let declared_name = unit
+            .type_decl(*declared)
+            .map_or("<unknown>", |declaration| declaration.name.as_str());
+
+        let mut locals = Vec::new();
+        let this_local = MirLocalId::new(0);
+        locals.push(MirLocal {
+            id: this_local,
+            name: Some("this".to_owned()),
+            ty: MirType::Reference,
+        });
+        let mut parameters = vec![this_local];
+        for parameter in &method.parameters {
+            let ty = map_type(unit, &parameter.ty).ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "parameter '{}' of method '{}' has type '{}', which is not supported by code generation yet",
+                        parameter.name, method.name, parameter.ty
+                    ),
+                    parameter.span,
+                )
+            })?;
+            let local = MirLocalId::new(locals.len() as u32);
+            locals.push(MirLocal {
+                id: local,
+                name: Some(parameter.name.clone()),
+                ty,
+            });
+            parameters.push(local);
+        }
+
+        let mut cases: Vec<(u32, MirFunctionId)> = Vec::new();
+        for declaration in &unit.types {
+            if declaration.kind != TypeDeclKind::Class || declaration.is_abstract {
+                continue;
+            }
+            if !is_named_subtype(unit, declaration.id, *declared) {
+                continue;
+            }
+            let Some(implementation) = effective_method(unit, declaration.id, name) else {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    format!(
+                        "internal MIR lowering error: type '{}' has no implementation of '{name}'",
+                        declaration.name
+                    ),
+                    span,
+                ));
+            };
+            let Some(callee) = self.context.function_map.get(&implementation).copied() else {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    format!("internal MIR lowering error: implementation of '{name}' has no code"),
+                    span,
+                ));
+            };
+            cases.push((declaration.id.raw(), callee));
+        }
+
+        let tid = MirLocalId::new(locals.len() as u32);
+        locals.push(MirLocal {
+            id: tid,
+            name: None,
+            ty: MirType::U64,
+        });
+        let mut blocks = Vec::new();
+        if cases.is_empty() {
+            blocks.push(MirBlock {
+                id: MirBlockId::new(0),
+                instructions: vec![MirInstruction::LoadField {
+                    dest: tid,
+                    object: this_local,
+                    offset: 0,
+                    span,
+                }],
+                terminator: MirTerminator::Trap { span },
+            });
+        } else {
+            let count = cases.len() as u32;
+            let fail_block = MirBlockId::new(count * 2);
+            let mut check_blocks = Vec::with_capacity(cases.len());
+            let mut call_blocks = Vec::with_capacity(cases.len());
+            for (index, (type_id, callee)) in cases.iter().enumerate() {
+                let index = index as u32;
+                let check_block = MirBlockId::new(index);
+                let call_block = MirBlockId::new(count + index);
+                let type_local = MirLocalId::new(locals.len() as u32);
+                locals.push(MirLocal {
+                    id: type_local,
+                    name: None,
+                    ty: MirType::U64,
+                });
+                let condition_local = MirLocalId::new(locals.len() as u32);
+                locals.push(MirLocal {
+                    id: condition_local,
+                    name: None,
+                    ty: MirType::Boolean,
+                });
+                let mut instructions = Vec::new();
+                if index == 0 {
+                    instructions.push(MirInstruction::LoadField {
+                        dest: tid,
+                        object: this_local,
+                        offset: 0,
+                        span,
+                    });
+                }
+                instructions.push(MirInstruction::Const {
+                    dest: type_local,
+                    value: MirConst::Integer(i64::from(*type_id)),
+                    span,
+                });
+                instructions.push(MirInstruction::Binary {
+                    dest: condition_local,
+                    operator: MirBinaryOp::Equal,
+                    left: tid,
+                    right: type_local,
+                    span,
+                });
+                let else_block = if index + 1 < count {
+                    MirBlockId::new(index + 1)
+                } else {
+                    fail_block
+                };
+                check_blocks.push(MirBlock {
+                    id: check_block,
+                    instructions,
+                    terminator: MirTerminator::Branch {
+                        condition: condition_local,
+                        then_block: call_block,
+                        else_block,
+                        span,
+                    },
+                });
+                let result = if return_type == MirType::Void {
+                    None
+                } else {
+                    let result = MirLocalId::new(locals.len() as u32);
+                    locals.push(MirLocal {
+                        id: result,
+                        name: None,
+                        ty: return_type,
+                    });
+                    Some(result)
+                };
+                call_blocks.push(MirBlock {
+                    id: call_block,
+                    instructions: vec![MirInstruction::Call {
+                        dest: result,
+                        callee: MirCallee::Function(*callee),
+                        arguments: parameters.clone(),
+                        span,
+                    }],
+                    terminator: MirTerminator::Return {
+                        value: result,
+                        span,
+                    },
+                });
+            }
+            blocks.extend(check_blocks);
+            blocks.extend(call_blocks);
+            blocks.push(MirBlock {
+                id: fail_block,
+                instructions: Vec::new(),
+                terminator: MirTerminator::Trap { span },
+            });
+        }
+
+        Ok(MirFunction {
+            id,
+            symbol: format!("tegal_fn_{}", id.raw()),
+            name: format!("{declared_name}.{name} <dispatch>"),
+            exported: false,
+            parameters,
+            locals,
+            return_type,
+            blocks,
+            span,
         })
     }
 
@@ -662,7 +1178,7 @@ impl<'a> Lowerer<'a> {
         let valid_parameters = candidate.parameters.is_empty()
             || (candidate.parameters.len() == 1 && is_string_array(&candidate.parameters[0].ty));
         let has_body = candidate.body.is_some();
-        let generated = self.function_map.contains_key(&first_id);
+        let generated = self.context.function_map.contains_key(&first_id);
         if !is_static || is_constructor {
             self.push_entry_error(
                 "entry point 'main' must be a static method".to_owned(),
@@ -697,10 +1213,13 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn lower_entry_wrapper(&self, entry_function_id: FunctionId) -> Option<MirFunction> {
+    fn lower_entry_wrapper(
+        &self,
+        entry_function_id: FunctionId,
+        id: MirFunctionId,
+    ) -> Option<MirFunction> {
         let entry = self.unit.function(entry_function_id)?;
-        let entry_id = *self.function_map.get(&entry_function_id)?;
-        let id = MirFunctionId::new(self.function_map.len() as u32);
+        let entry_id = *self.context.function_map.get(&entry_function_id)?;
         let mut locals = Vec::new();
         let mut instructions = Vec::new();
         let mut arguments = Vec::new();
@@ -811,11 +1330,14 @@ fn map_type(unit: &HirUnit, ty: &Type) -> Option<MirType> {
             arguments,
             ..
         } if arguments.is_empty() => {
-            // Enum values are represented by their declaration-order ordinal.
-            let is_enum = unit
-                .type_decl(*definition)
-                .is_some_and(|declaration| declaration.kind == TypeDeclKind::Enum);
-            is_enum.then_some(MirType::Int)
+            let declaration = unit.type_decl(*definition)?;
+            match declaration.kind {
+                // Enum values are represented by their declaration-order ordinal.
+                TypeDeclKind::Enum => Some(MirType::Int),
+                // Class and interface values are opaque object references.
+                TypeDeclKind::Class | TypeDeclKind::Interface => Some(MirType::Reference),
+                TypeDeclKind::Struct => None,
+            }
         }
         TypeKind::Named {
             definition: None,
@@ -824,6 +1346,441 @@ fn map_type(unit: &HirUnit, ty: &Type) -> Option<MirType> {
         } if name == "String" && arguments.is_empty() => Some(MirType::Reference),
         TypeKind::Null => Some(MirType::Reference),
         _ => None,
+    }
+}
+
+fn is_lowerable_function(unit: &HirUnit, function: &HirFunction) -> bool {
+    if function.is_abstract || function.body.is_none() {
+        return false;
+    }
+    if function.is_static || function.is_constructor {
+        return true;
+    }
+    unit.type_decl(function.owner)
+        .is_some_and(|declaration| declaration.kind == TypeDeclKind::Class)
+}
+
+fn explicit_constructor(unit: &HirUnit, declaration: &HirType) -> Option<FunctionId> {
+    declaration.functions.iter().copied().find(|id| {
+        unit.function(*id)
+            .is_some_and(|function| function.is_constructor)
+    })
+}
+
+fn declared_type_id(ty: &Type) -> Option<TypeDefId> {
+    if ty.array_dimensions > 0 {
+        return None;
+    }
+    match &ty.kind {
+        TypeKind::Named {
+            definition: Some(id),
+            arguments,
+            ..
+        } if arguments.is_empty() => Some(*id),
+        _ => None,
+    }
+}
+
+fn class_chain(unit: &HirUnit, start: TypeDefId) -> Vec<TypeDefId> {
+    let mut chain = Vec::new();
+    let mut current = Some(start);
+    while let Some(id) = current {
+        if chain.contains(&id) {
+            break;
+        }
+        chain.push(id);
+        let Some(declaration) = unit.type_decl(id) else {
+            break;
+        };
+        current = if declaration.kind == TypeDeclKind::Class {
+            declaration.extends.first().and_then(declared_type_id)
+        } else {
+            None
+        };
+    }
+    chain
+}
+
+fn interface_ancestors(unit: &HirUnit, start: TypeDefId) -> Vec<TypeDefId> {
+    let mut result = Vec::new();
+    let mut stack = vec![start];
+    while let Some(id) = stack.pop() {
+        if result.contains(&id) {
+            continue;
+        }
+        result.push(id);
+        let Some(declaration) = unit.type_decl(id) else {
+            continue;
+        };
+        if declaration.kind == TypeDeclKind::Interface {
+            for parent in declaration.extends.iter().rev() {
+                if let Some(parent) = declared_type_id(parent) {
+                    stack.push(parent);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn implemented_interfaces(unit: &HirUnit, class: TypeDefId) -> Vec<TypeDefId> {
+    let mut result = Vec::new();
+    for class_id in class_chain(unit, class) {
+        let Some(declaration) = unit.type_decl(class_id) else {
+            continue;
+        };
+        if declaration.kind != TypeDeclKind::Class {
+            continue;
+        }
+        for interface in &declaration.implements {
+            let Some(interface) = declared_type_id(interface) else {
+                continue;
+            };
+            for ancestor in interface_ancestors(unit, interface) {
+                if !result.contains(&ancestor) {
+                    result.push(ancestor);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn is_named_subtype(unit: &HirUnit, sub: TypeDefId, sup: TypeDefId) -> bool {
+    if sub == sup {
+        return true;
+    }
+    let Some(declaration) = unit.type_decl(sub) else {
+        return false;
+    };
+    match declaration.kind {
+        TypeDeclKind::Class => {
+            class_chain(unit, sub).contains(&sup)
+                || implemented_interfaces(unit, sub).contains(&sup)
+        }
+        TypeDeclKind::Interface => interface_ancestors(unit, sub).contains(&sup),
+        TypeDeclKind::Struct | TypeDeclKind::Enum => false,
+    }
+}
+
+fn find_own_method(unit: &HirUnit, type_id: TypeDefId, name: &str) -> Option<FunctionId> {
+    let declaration = unit.type_decl(type_id)?;
+    declaration.functions.iter().copied().find(|function_id| {
+        unit.function(*function_id)
+            .is_some_and(|function| !function.is_constructor && function.name == name)
+    })
+}
+
+fn lookup_method_in_chain(unit: &HirUnit, start: TypeDefId, name: &str) -> Option<FunctionId> {
+    for id in class_chain(unit, start) {
+        if let Some(method) = find_own_method(unit, id, name) {
+            return Some(method);
+        }
+    }
+    None
+}
+
+fn lookup_method(unit: &HirUnit, start: TypeDefId, name: &str) -> Option<FunctionId> {
+    let declaration = unit.type_decl(start)?;
+    if declaration.kind == TypeDeclKind::Interface {
+        for id in interface_ancestors(unit, start) {
+            if let Some(method) = find_own_method(unit, id, name) {
+                return Some(method);
+            }
+        }
+        return None;
+    }
+    if let Some(method) = lookup_method_in_chain(unit, start, name) {
+        return Some(method);
+    }
+    for interface in implemented_interfaces(unit, start) {
+        if let Some(method) = find_own_method(unit, interface, name) {
+            return Some(method);
+        }
+    }
+    None
+}
+
+fn effective_method(unit: &HirUnit, class: TypeDefId, name: &str) -> Option<FunctionId> {
+    for current in class_chain(unit, class) {
+        let Some(method) = find_own_method(unit, current, name) else {
+            continue;
+        };
+        if current != class {
+            let Some(function) = unit.function(method) else {
+                continue;
+            };
+            if function.visibility == MemberVisibility::Private {
+                continue;
+            }
+        }
+        return Some(method);
+    }
+    None
+}
+
+/// Returns whether an instance call to `method_id` with a receiver declared as
+/// `declared` must go through a synthetic dispatcher. Direct calls are used
+/// whenever every concrete subtype resolves to the same implementation.
+fn method_requires_dispatch(unit: &HirUnit, declared: TypeDefId, method_id: FunctionId) -> bool {
+    let Some(function) = unit.function(method_id) else {
+        return false;
+    };
+    if function.is_static || function.visibility == MemberVisibility::Private {
+        return false;
+    }
+    if function.is_abstract || function.body.is_none() {
+        return true;
+    }
+    for declaration in &unit.types {
+        if declaration.kind != TypeDeclKind::Class || declaration.is_abstract {
+            continue;
+        }
+        if !is_named_subtype(unit, declaration.id, declared) {
+            continue;
+        }
+        match effective_method(unit, declaration.id, &function.name) {
+            Some(implementation) if implementation == method_id => {}
+            _ => return true,
+        }
+    }
+    false
+}
+
+fn collect_dispatch_requests(
+    unit: &HirUnit,
+    function_map: &HashMap<FunctionId, MirFunctionId>,
+    requests: &mut BTreeMap<(u32, String), SourceSpan>,
+) {
+    for function in &unit.functions {
+        if !function_map.contains_key(&function.id) {
+            continue;
+        }
+        let Some(body) = &function.body else {
+            continue;
+        };
+        collect_block_requests(unit, body, requests);
+    }
+    for declaration in &unit.types {
+        if declaration.kind != TypeDeclKind::Class {
+            continue;
+        }
+        for field in &declaration.fields {
+            if field.is_static {
+                continue;
+            }
+            if let Some(initializer) = &field.initializer {
+                collect_expr_requests(unit, initializer, requests);
+            }
+        }
+    }
+}
+
+fn collect_block_requests(
+    unit: &HirUnit,
+    body: &HirBlock,
+    requests: &mut BTreeMap<(u32, String), SourceSpan>,
+) {
+    for statement in &body.statements {
+        collect_statement_requests(unit, statement, requests);
+    }
+}
+
+fn collect_statement_requests(
+    unit: &HirUnit,
+    statement: &HirStatement,
+    requests: &mut BTreeMap<(u32, String), SourceSpan>,
+) {
+    match statement {
+        HirStatement::Block(block) => collect_block_requests(unit, block, requests),
+        HirStatement::Local { initializer, .. } => {
+            if let Some(initializer) = initializer {
+                collect_expr_requests(unit, initializer, requests);
+            }
+        }
+        HirStatement::Expression { expression, .. } => {
+            collect_expr_requests(unit, expression, requests);
+        }
+        HirStatement::Return { value, .. } => {
+            if let Some(value) = value {
+                collect_expr_requests(unit, value, requests);
+            }
+        }
+        HirStatement::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_expr_requests(unit, condition, requests);
+            collect_statement_requests(unit, then_branch, requests);
+            if let Some(else_branch) = else_branch {
+                collect_statement_requests(unit, else_branch, requests);
+            }
+        }
+        HirStatement::While {
+            condition, body, ..
+        } => {
+            collect_expr_requests(unit, condition, requests);
+            collect_statement_requests(unit, body, requests);
+        }
+        HirStatement::Break { .. } | HirStatement::Continue { .. } | HirStatement::Empty { .. } => {
+        }
+    }
+}
+
+fn collect_expr_requests(
+    unit: &HirUnit,
+    expression: &HirExpr,
+    requests: &mut BTreeMap<(u32, String), SourceSpan>,
+) {
+    match &expression.kind {
+        HirExprKind::Literal(_)
+        | HirExprKind::Local(_)
+        | HirExprKind::This
+        | HirExprKind::Super
+        | HirExprKind::EnumConstant { .. }
+        | HirExprKind::Error => {}
+        HirExprKind::Field { receiver, .. } => {
+            if let Some(receiver) = receiver {
+                collect_expr_requests(unit, receiver, requests);
+            }
+        }
+        HirExprKind::Call {
+            target,
+            receiver,
+            arguments,
+        } => {
+            if let Some(receiver) = receiver {
+                collect_expr_requests(unit, receiver, requests);
+                if let CallTarget::Function(function_id) = target {
+                    if !matches!(receiver.kind, HirExprKind::Super) {
+                        if let Some(function) = unit.function(*function_id) {
+                            if !function.is_static {
+                                if let Some(declared) = declared_type_id(&receiver.ty) {
+                                    if method_requires_dispatch(unit, declared, *function_id) {
+                                        requests
+                                            .entry((declared.raw(), function.name.clone()))
+                                            .or_insert(expression.span);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for argument in arguments {
+                collect_expr_requests(unit, argument, requests);
+            }
+        }
+        HirExprKind::New { arguments, .. } | HirExprKind::SuperCall { arguments, .. } => {
+            for argument in arguments {
+                collect_expr_requests(unit, argument, requests);
+            }
+        }
+        HirExprKind::Unary { operand, .. } => collect_expr_requests(unit, operand, requests),
+        HirExprKind::Binary { left, right, .. } => {
+            collect_expr_requests(unit, left, requests);
+            collect_expr_requests(unit, right, requests);
+        }
+        HirExprKind::Assignment { target, value, .. } => {
+            collect_expr_requests(unit, target, requests);
+            collect_expr_requests(unit, value, requests);
+        }
+        HirExprKind::Move(inner) => collect_expr_requests(unit, inner, requests),
+    }
+}
+
+fn zero_const(ty: MirType) -> MirConst {
+    match ty {
+        MirType::Float | MirType::Double => MirConst::Float(0.0),
+        MirType::Boolean => MirConst::Boolean(false),
+        MirType::Char => MirConst::Char('\0'),
+        MirType::Reference => MirConst::Null,
+        _ => MirConst::Integer(0),
+    }
+}
+
+fn unsupported_static_initializer(field_name: &str, span: SourceSpan) -> LowerError {
+    LowerError::new(
+        "TGL-E3001",
+        format!(
+            "static field '{field_name}' initializer is not a compile-time constant supported by code generation yet"
+        ),
+        span,
+    )
+}
+
+fn evaluate_static_initializer(
+    expression: &HirExpr,
+    target: MirType,
+    field_name: &str,
+) -> Result<MirConst, LowerError> {
+    match &expression.kind {
+        HirExprKind::Literal(literal) => {
+            literal_static_const(literal, target, expression, field_name)
+        }
+        HirExprKind::Unary { operator, operand } => {
+            let value = evaluate_static_initializer(operand, target, field_name)?;
+            match operator {
+                UnaryOperator::Plus => Ok(value),
+                UnaryOperator::Negate => match value {
+                    MirConst::Integer(value) => {
+                        value.checked_neg().map(MirConst::Integer).ok_or_else(|| {
+                            LowerError::new(
+                                "TGL-E3001",
+                                format!("static field '{field_name}' initializer overflows"),
+                                expression.span,
+                            )
+                        })
+                    }
+                    MirConst::Float(value) => Ok(MirConst::Float(-value)),
+                    _ => Err(unsupported_static_initializer(field_name, expression.span)),
+                },
+                UnaryOperator::Not | UnaryOperator::BitNot => {
+                    Err(unsupported_static_initializer(field_name, expression.span))
+                }
+            }
+        }
+        _ => Err(unsupported_static_initializer(field_name, expression.span)),
+    }
+}
+
+fn literal_static_const(
+    literal: &Literal,
+    target: MirType,
+    expression: &HirExpr,
+    field_name: &str,
+) -> Result<MirConst, LowerError> {
+    match literal {
+        Literal::Integer(text) => {
+            let value = parse_integer_literal(text, expression)?;
+            if target.is_float() {
+                Ok(MirConst::Float(value as f64))
+            } else if target.is_integer() {
+                Ok(MirConst::Integer(value))
+            } else {
+                Err(unsupported_static_initializer(field_name, expression.span))
+            }
+        }
+        Literal::Float(text) => {
+            let value = text.parse::<f64>().map_err(|_| {
+                LowerError::new(
+                    "TGL-E3003",
+                    format!("internal MIR lowering error: invalid float literal '{text}'"),
+                    expression.span,
+                )
+            })?;
+            if target.is_float() {
+                Ok(MirConst::Float(value))
+            } else {
+                Err(unsupported_static_initializer(field_name, expression.span))
+            }
+        }
+        Literal::Boolean(value) if target == MirType::Boolean => Ok(MirConst::Boolean(*value)),
+        Literal::Char(value) if target == MirType::Char => Ok(MirConst::Char(*value)),
+        Literal::Null if target == MirType::Reference => Ok(MirConst::Null),
+        _ => Err(unsupported_static_initializer(field_name, expression.span)),
     }
 }
 
@@ -908,7 +1865,10 @@ struct BlockBuilder {
 
 struct FnLower<'a> {
     unit: &'a HirUnit,
-    function_map: &'a HashMap<FunctionId, MirFunctionId>,
+    context: &'a LoweringContext,
+    owner: TypeDefId,
+    this_local: Option<MirLocalId>,
+    parameter_locals: Vec<MirLocalId>,
     return_type: MirType,
     locals: Vec<MirLocal>,
     local_map: HashMap<LocalId, MirLocalId>,
@@ -920,13 +1880,18 @@ struct FnLower<'a> {
 impl<'a> FnLower<'a> {
     fn new(
         unit: &'a HirUnit,
-        function: &'a HirFunction,
-        function_map: &'a HashMap<FunctionId, MirFunctionId>,
+        context: &'a LoweringContext,
+        owner: TypeDefId,
+        parameters: &[HirParameter],
+        is_instance: bool,
         return_type: MirType,
     ) -> Result<Self, LowerError> {
         let mut lower = Self {
             unit,
-            function_map,
+            context,
+            owner,
+            this_local: None,
+            parameter_locals: Vec::new(),
             return_type,
             locals: Vec::new(),
             local_map: HashMap::new(),
@@ -935,7 +1900,12 @@ impl<'a> FnLower<'a> {
             loop_stack: Vec::new(),
         };
         lower.push_block();
-        for parameter in &function.parameters {
+        if is_instance {
+            let this = lower.declare_local(Some("this".to_owned()), MirType::Reference);
+            lower.this_local = Some(this);
+            lower.parameter_locals.push(this);
+        }
+        for parameter in parameters {
             let ty = map_type(unit, &parameter.ty).ok_or_else(|| {
                 LowerError::new(
                     "TGL-E3001",
@@ -955,6 +1925,7 @@ impl<'a> FnLower<'a> {
             }
             let local = lower.declare_local(Some(parameter.name.clone()), ty);
             lower.local_map.insert(parameter.local, local);
+            lower.parameter_locals.push(local);
         }
         Ok(lower)
     }
@@ -997,7 +1968,30 @@ impl<'a> FnLower<'a> {
                 function.span,
             ));
         };
-        for statement in &body.statements {
+        let mut first_statement = 0;
+        if function.is_constructor {
+            let starts_with_super_call = matches!(
+                body.statements.first(),
+                Some(HirStatement::Expression { expression, .. })
+                    if matches!(expression.kind, HirExprKind::SuperCall { .. })
+            );
+            if starts_with_super_call {
+                let Some(HirStatement::Expression { expression, .. }) = body.statements.first()
+                else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: malformed constructor prologue".to_owned(),
+                        function.span,
+                    ));
+                };
+                self.lower_super_call_expression(expression)?;
+                first_statement = 1;
+            } else {
+                self.emit_implicit_super_call(self.owner, function.span)?;
+            }
+            self.emit_field_initializers(self.owner)?;
+        }
+        for statement in &body.statements[first_statement..] {
             if self.current.is_none() {
                 break;
             }
@@ -1015,18 +2009,17 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
-    fn finish(mut self, function: &HirFunction) -> Result<LoweredBody, LowerError> {
+    fn finish(mut self, function_name: &str, span: SourceSpan) -> Result<LoweredBody, LowerError> {
         let mut blocks = Vec::with_capacity(self.blocks.len());
         for block in self.blocks.drain(..) {
             let Some(terminator) = block.terminator else {
                 return Err(LowerError::new(
                     "TGL-E3003",
                     format!(
-                        "internal MIR lowering error: block {} in '{}' has no terminator",
-                        block.id.raw(),
-                        function.name
+                        "internal MIR lowering error: block {} in '{function_name}' has no terminator",
+                        block.id.raw()
                     ),
-                    function.span,
+                    span,
                 ));
             };
             blocks.push(MirBlock {
@@ -1035,12 +2028,429 @@ impl<'a> FnLower<'a> {
                 terminator,
             });
         }
-        let parameters = function
-            .parameters
-            .iter()
-            .filter_map(|parameter| self.local_map.get(&parameter.local).copied())
-            .collect();
-        Ok((parameters, self.locals, blocks))
+        Ok((self.parameter_locals, self.locals, blocks))
+    }
+
+    fn emit_implicit_super_call(
+        &mut self,
+        class: TypeDefId,
+        span: SourceSpan,
+    ) -> Result<(), LowerError> {
+        let unit = self.unit;
+        let parent = unit
+            .type_decl(class)
+            .and_then(|declaration| declaration.extends.first())
+            .and_then(declared_type_id);
+        let Some(parent) = parent else {
+            return Ok(());
+        };
+        let Some(this) = self.this_local else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: superclass constructor call outside an instance context"
+                    .to_owned(),
+                span,
+            ));
+        };
+        let callee = if let Some(declaration) = unit.type_decl(parent) {
+            if let Some(constructor_id) = explicit_constructor(unit, declaration) {
+                let has_parameters = unit
+                    .function(constructor_id)
+                    .is_some_and(|constructor| !constructor.parameters.is_empty());
+                if has_parameters {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: superclass has no no-argument constructor"
+                            .to_owned(),
+                        span,
+                    ));
+                }
+                self.context.function_map.get(&constructor_id).copied()
+            } else {
+                self.context.default_constructors.get(&parent).copied()
+            }
+        } else {
+            None
+        };
+        let Some(callee) = callee else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: superclass constructor has no code generated"
+                    .to_owned(),
+                span,
+            ));
+        };
+        self.emit(MirInstruction::Call {
+            dest: None,
+            callee: MirCallee::Function(callee),
+            arguments: vec![this],
+            span,
+        });
+        Ok(())
+    }
+
+    fn emit_field_initializers(&mut self, class: TypeDefId) -> Result<(), LowerError> {
+        let unit = self.unit;
+        let Some(declaration) = unit.type_decl(class) else {
+            return Ok(());
+        };
+        let Some(this) = self.this_local else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: field initializers outside an instance context"
+                    .to_owned(),
+                declaration.span,
+            ));
+        };
+        for field in &declaration.fields {
+            if field.is_static {
+                continue;
+            }
+            let Some(initializer) = &field.initializer else {
+                continue;
+            };
+            let field_ty = map_type(unit, &field.ty).ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "field '{}' has type '{}', which is not supported by code generation yet",
+                        field.name, field.ty
+                    ),
+                    field.span,
+                )
+            })?;
+            let offset = self
+                .context
+                .field_offsets
+                .get(&field.id)
+                .copied()
+                .ok_or_else(|| {
+                    LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: field has no layout offset".to_owned(),
+                        field.span,
+                    )
+                })?;
+            let value = self.lower_value(initializer)?;
+            let value_ty = self.value_type(initializer)?;
+            let converted = self.convert(value, value_ty, field_ty, initializer.span)?;
+            self.emit(MirInstruction::StoreField {
+                object: this,
+                offset,
+                value: converted,
+                span: initializer.span,
+            });
+        }
+        Ok(())
+    }
+
+    fn emit_default_constructor_prologue(
+        &mut self,
+        declaration: &HirType,
+    ) -> Result<(), LowerError> {
+        self.emit_implicit_super_call(declaration.id, declaration.span)?;
+        self.emit_field_initializers(declaration.id)
+    }
+
+    fn lower_super_call_expression(&mut self, expression: &HirExpr) -> Result<(), LowerError> {
+        let HirExprKind::SuperCall {
+            type_def,
+            constructor,
+            arguments,
+        } = &expression.kind
+        else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: expected a 'super(...)' call".to_owned(),
+                expression.span,
+            ));
+        };
+        let unit = self.unit;
+        let Some(this) = self.this_local else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: 'super(...)' outside a constructor".to_owned(),
+                expression.span,
+            ));
+        };
+        let (callee, parameters): (MirFunctionId, &[HirParameter]) = if let Some(constructor_id) =
+            constructor
+        {
+            let Some(function) = unit.function(*constructor_id) else {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: unknown superclass constructor".to_owned(),
+                    expression.span,
+                ));
+            };
+            let Some(callee) = self.context.function_map.get(constructor_id).copied() else {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: superclass constructor has no code generated"
+                        .to_owned(),
+                    expression.span,
+                ));
+            };
+            (callee, function.parameters.as_slice())
+        } else {
+            let Some(callee) = self.context.default_constructors.get(type_def).copied() else {
+                return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: superclass default constructor has no code generated"
+                            .to_owned(),
+                        expression.span,
+                    ));
+            };
+            (callee, &[])
+        };
+        if arguments.len() != parameters.len() {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: constructor argument count mismatch".to_owned(),
+                expression.span,
+            ));
+        }
+        let mut lowered_arguments = Vec::with_capacity(arguments.len() + 1);
+        lowered_arguments.push(this);
+        for (argument, parameter) in arguments.iter().zip(parameters) {
+            let value = self.lower_value(argument)?;
+            let value_ty = self.value_type(argument)?;
+            let parameter_ty = map_type(unit, &parameter.ty).ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "parameter type '{}' of the superclass constructor is not supported by code generation yet",
+                        parameter.ty
+                    ),
+                    argument.span,
+                )
+            })?;
+            let converted = self.convert(value, value_ty, parameter_ty, argument.span)?;
+            lowered_arguments.push(converted);
+        }
+        self.emit(MirInstruction::Call {
+            dest: None,
+            callee: MirCallee::Function(callee),
+            arguments: lowered_arguments,
+            span: expression.span,
+        });
+        Ok(())
+    }
+
+    fn lower_receiver_object(&mut self, receiver: &HirExpr) -> Result<MirLocalId, LowerError> {
+        if matches!(receiver.kind, HirExprKind::Super) {
+            return self.this_local.ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: 'super' receiver outside an instance context"
+                        .to_owned(),
+                    receiver.span,
+                )
+            });
+        }
+        self.lower_value(receiver)
+    }
+
+    fn lower_field_access(
+        &mut self,
+        expression: &HirExpr,
+        receiver: Option<&HirExpr>,
+        field_id: FieldId,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let unit = self.unit;
+        let Some(field) = unit.field(field_id) else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: unknown field".to_owned(),
+                expression.span,
+            ));
+        };
+        let field_ty = map_type(unit, &field.ty).ok_or_else(|| {
+            LowerError::new(
+                "TGL-E3001",
+                format!(
+                    "field '{}' has type '{}', which is not supported by code generation yet",
+                    field.name, field.ty
+                ),
+                field.span,
+            )
+        })?;
+        let dest = self.declare_local(None, field_ty);
+        if field.is_static {
+            if let Some(receiver) = receiver {
+                if !matches!(receiver.kind, HirExprKind::Super) {
+                    let _ = self.lower_value(receiver)?;
+                }
+            }
+            let Some(global) = self.context.static_fields.get(&field_id).copied() else {
+                return Err(LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: static field has no global".to_owned(),
+                    field.span,
+                ));
+            };
+            self.emit(MirInstruction::LoadGlobal {
+                dest,
+                global,
+                span: expression.span,
+            });
+            return Ok(Some(dest));
+        }
+        let Some(receiver) = receiver else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: instance field access without a receiver".to_owned(),
+                expression.span,
+            ));
+        };
+        let object = self.lower_receiver_object(receiver)?;
+        self.emit(MirInstruction::CheckNonNull {
+            value: object,
+            span: expression.span,
+        });
+        let offset = self
+            .context
+            .field_offsets
+            .get(&field_id)
+            .copied()
+            .ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: field has no layout offset".to_owned(),
+                    field.span,
+                )
+            })?;
+        self.emit(MirInstruction::LoadField {
+            dest,
+            object,
+            offset,
+            span: expression.span,
+        });
+        Ok(Some(dest))
+    }
+
+    fn lower_new(
+        &mut self,
+        expression: &HirExpr,
+        type_def: TypeDefId,
+        arguments: &[HirExpr],
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let unit = self.unit;
+        let Some(declaration) = unit.type_decl(type_def) else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: unknown constructed type".to_owned(),
+                expression.span,
+            ));
+        };
+        let size = self
+            .context
+            .object_sizes
+            .get(&type_def)
+            .copied()
+            .ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3003",
+                    "internal MIR lowering error: constructed type has no layout".to_owned(),
+                    declaration.span,
+                )
+            })?;
+        let (callee, parameters): (MirFunctionId, &[HirParameter]) =
+            if let Some(constructor_id) = explicit_constructor(unit, declaration) {
+                let Some(function) = unit.function(constructor_id) else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: unknown constructor".to_owned(),
+                        expression.span,
+                    ));
+                };
+                let Some(callee) = self.context.function_map.get(&constructor_id).copied() else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: constructor has no code generated".to_owned(),
+                        expression.span,
+                    ));
+                };
+                (callee, function.parameters.as_slice())
+            } else {
+                let Some(callee) = self.context.default_constructors.get(&type_def).copied() else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: default constructor has no code generated"
+                            .to_owned(),
+                        expression.span,
+                    ));
+                };
+                (callee, &[])
+            };
+        if arguments.len() != parameters.len() {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: constructor argument count mismatch".to_owned(),
+                expression.span,
+            ));
+        }
+        let mut lowered_arguments = Vec::with_capacity(arguments.len());
+        for (argument, parameter) in arguments.iter().zip(parameters) {
+            let value = self.lower_value(argument)?;
+            let value_ty = self.value_type(argument)?;
+            let parameter_ty = map_type(unit, &parameter.ty).ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "parameter type '{}' of the constructor is not supported by code generation yet",
+                        parameter.ty
+                    ),
+                    argument.span,
+                )
+            })?;
+            let converted = self.convert(value, value_ty, parameter_ty, argument.span)?;
+            lowered_arguments.push(converted);
+        }
+        let dest = self.declare_local(None, MirType::Reference);
+        self.emit(MirInstruction::NewObject {
+            dest,
+            type_id: u64::from(type_def.raw()),
+            size,
+            span: expression.span,
+        });
+        let mut call_arguments = Vec::with_capacity(lowered_arguments.len() + 1);
+        call_arguments.push(dest);
+        call_arguments.extend(lowered_arguments);
+        self.emit(MirInstruction::Call {
+            dest: None,
+            callee: MirCallee::Function(callee),
+            arguments: call_arguments,
+            span: expression.span,
+        });
+        Ok(Some(dest))
+    }
+
+    fn emit_function_call(
+        &mut self,
+        expression: &HirExpr,
+        callee: MirFunctionId,
+        return_type: MirType,
+        arguments: Vec<MirLocalId>,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        if return_type == MirType::Void {
+            self.emit(MirInstruction::Call {
+                dest: None,
+                callee: MirCallee::Function(callee),
+                arguments,
+                span: expression.span,
+            });
+            Ok(None)
+        } else {
+            let dest = self.declare_local(None, return_type);
+            self.emit(MirInstruction::Call {
+                dest: Some(dest),
+                callee: MirCallee::Function(callee),
+                arguments,
+                span: expression.span,
+            });
+            Ok(Some(dest))
+        }
     }
 
     fn lower_statement(&mut self, statement: &HirStatement) -> Result<(), LowerError> {
@@ -1333,24 +2743,37 @@ impl<'a> FnLower<'a> {
                 });
                 Ok(Some(dest))
             }
-            HirExprKind::This => Err(LowerError::new(
-                "TGL-E3001",
-                "the 'this' value is not supported by code generation yet".to_owned(),
+            HirExprKind::This => {
+                let Some(source) = self.this_local else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: 'this' outside an instance method".to_owned(),
+                        expression.span,
+                    ));
+                };
+                Ok(Some(source))
+            }
+            HirExprKind::Super => Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: 'super' is not a value".to_owned(),
                 expression.span,
             )),
-            HirExprKind::Field { .. } => Err(LowerError::new(
-                "TGL-E3001",
-                "field access is not supported by code generation yet".to_owned(),
-                expression.span,
-            )),
+            HirExprKind::Field { receiver, field } => {
+                self.lower_field_access(expression, receiver.as_deref(), *field)
+            }
             HirExprKind::Call {
                 target,
                 receiver,
                 arguments,
             } => self.lower_call(expression, *target, receiver.as_deref(), arguments),
-            HirExprKind::New { .. } => Err(LowerError::new(
-                "TGL-E3001",
-                "object construction with 'new' is not supported by code generation yet".to_owned(),
+            HirExprKind::New {
+                type_def,
+                arguments,
+            } => self.lower_new(expression, *type_def, arguments),
+            HirExprKind::SuperCall { .. } => Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: 'super(...)' outside a constructor prologue"
+                    .to_owned(),
                 expression.span,
             )),
             HirExprKind::EnumConstant { type_def, variant } => {
@@ -1466,21 +2889,129 @@ impl<'a> FnLower<'a> {
         receiver: Option<&HirExpr>,
         arguments: &[HirExpr],
     ) -> Result<Option<MirLocalId>, LowerError> {
-        if let Some(receiver) = receiver {
-            let _ = receiver;
+        let function_id = match target {
+            CallTarget::Builtin(builtin) => {
+                if receiver.is_some() {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: builtin call with a receiver".to_owned(),
+                        expression.span,
+                    ));
+                }
+                return self.lower_builtin_call(expression, builtin, arguments);
+            }
+            CallTarget::Function(function_id) => function_id,
+        };
+        let unit = self.unit;
+        let Some(function) = unit.function(function_id) else {
             return Err(LowerError::new(
-                "TGL-E3001",
-                "method calls with an explicit receiver are not supported by code generation yet"
-                    .to_owned(),
+                "TGL-E3003",
+                "internal MIR lowering error: call to unknown function".to_owned(),
+                expression.span,
+            ));
+        };
+        if function.is_constructor {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: direct constructor call".to_owned(),
                 expression.span,
             ));
         }
-        match target {
-            CallTarget::Builtin(builtin) => self.lower_builtin_call(expression, builtin, arguments),
-            CallTarget::Function(function_id) => {
-                self.lower_function_call(expression, function_id, arguments)
+        let return_type = map_type(unit, &function.return_type).ok_or_else(|| {
+            LowerError::new(
+                "TGL-E3001",
+                format!(
+                    "return type '{}' of function '{}' is not supported by code generation yet",
+                    function.return_type, function.name
+                ),
+                expression.span,
+            )
+        })?;
+        if function.is_static {
+            let Some(callee) = self.context.function_map.get(&function_id).copied() else {
+                return Err(LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "function '{}' has no code generated (it has no body or an unsupported signature)",
+                        function.name
+                    ),
+                    expression.span,
+                ));
+            };
+            let lowered_arguments = self.lower_call_arguments(function, arguments)?;
+            return self.emit_function_call(expression, callee, return_type, lowered_arguments);
+        }
+        let Some(receiver) = receiver else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: instance call without a receiver".to_owned(),
+                expression.span,
+            ));
+        };
+        let object = self.lower_receiver_object(receiver)?;
+        self.emit(MirInstruction::CheckNonNull {
+            value: object,
+            span: expression.span,
+        });
+        let mut callee = self.context.function_map.get(&function_id).copied();
+        if !matches!(receiver.kind, HirExprKind::Super) {
+            if let Some(declared) = declared_type_id(&receiver.ty) {
+                if method_requires_dispatch(unit, declared, function_id) {
+                    callee = self
+                        .context
+                        .dispatchers
+                        .get(&(declared, function.name.clone()))
+                        .copied();
+                }
             }
         }
+        let Some(callee) = callee else {
+            return Err(LowerError::new(
+                "TGL-E3001",
+                format!(
+                    "method '{}' has no code generated (it has no body or an unsupported signature)",
+                    function.name
+                ),
+                expression.span,
+            ));
+        };
+        let mut lowered_arguments = Vec::with_capacity(arguments.len() + 1);
+        lowered_arguments.push(object);
+        lowered_arguments.extend(self.lower_call_arguments(function, arguments)?);
+        self.emit_function_call(expression, callee, return_type, lowered_arguments)
+    }
+
+    fn lower_call_arguments(
+        &mut self,
+        function: &HirFunction,
+        arguments: &[HirExpr],
+    ) -> Result<Vec<MirLocalId>, LowerError> {
+        if arguments.len() != function.parameters.len() {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: argument count mismatch".to_owned(),
+                function.span,
+            ));
+        }
+        let unit = self.unit;
+        let mut lowered_arguments = Vec::with_capacity(arguments.len());
+        for (argument, parameter) in arguments.iter().zip(&function.parameters) {
+            let value = self.lower_value(argument)?;
+            let value_ty = self.value_type(argument)?;
+            let parameter_ty = map_type(unit, &parameter.ty).ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "parameter type '{}' of function '{}' is not supported by code generation yet",
+                        parameter.ty, function.name
+                    ),
+                    argument.span,
+                )
+            })?;
+            let converted = self.convert(value, value_ty, parameter_ty, argument.span)?;
+            lowered_arguments.push(converted);
+        }
+        Ok(lowered_arguments)
     }
 
     fn lower_builtin_call(
@@ -1520,86 +3051,6 @@ impl<'a> FnLower<'a> {
             span: expression.span,
         });
         Ok(None)
-    }
-
-    fn lower_function_call(
-        &mut self,
-        expression: &HirExpr,
-        function_id: FunctionId,
-        arguments: &[HirExpr],
-    ) -> Result<Option<MirLocalId>, LowerError> {
-        let Some(function) = self.unit.function(function_id) else {
-            return Err(LowerError::new(
-                "TGL-E3003",
-                "internal MIR lowering error: call to unknown function".to_owned(),
-                expression.span,
-            ));
-        };
-        let Some(callee) = self.function_map.get(&function_id).copied() else {
-            let message = if !function.is_static {
-                "calls to instance methods are not supported by code generation yet".to_owned()
-            } else if function.is_constructor {
-                "calls to constructors are not supported by code generation yet".to_owned()
-            } else {
-                format!(
-                    "function '{}' has no code generated (it has no body or an unsupported signature)",
-                    function.name
-                )
-            };
-            return Err(LowerError::new("TGL-E3001", message, expression.span));
-        };
-        if arguments.len() != function.parameters.len() {
-            return Err(LowerError::new(
-                "TGL-E3003",
-                "internal MIR lowering error: argument count mismatch".to_owned(),
-                expression.span,
-            ));
-        }
-        let mut lowered_arguments = Vec::with_capacity(arguments.len());
-        for (argument, parameter) in arguments.iter().zip(&function.parameters) {
-            let value = self.lower_value(argument)?;
-            let value_ty = self.value_type(argument)?;
-            let parameter_ty = map_type(self.unit, &parameter.ty).ok_or_else(|| {
-                LowerError::new(
-                    "TGL-E3001",
-                    format!(
-                        "parameter type '{}' of function '{}' is not supported by code generation yet",
-                        parameter.ty, function.name
-                    ),
-                    argument.span,
-                )
-            })?;
-            let converted = self.convert(value, value_ty, parameter_ty, argument.span)?;
-            lowered_arguments.push(converted);
-        }
-        let return_type = map_type(self.unit, &function.return_type).ok_or_else(|| {
-            LowerError::new(
-                "TGL-E3001",
-                format!(
-                    "return type '{}' of function '{}' is not supported by code generation yet",
-                    function.return_type, function.name
-                ),
-                expression.span,
-            )
-        })?;
-        if return_type == MirType::Void {
-            self.emit(MirInstruction::Call {
-                dest: None,
-                callee: MirCallee::Function(callee),
-                arguments: lowered_arguments,
-                span: expression.span,
-            });
-            Ok(None)
-        } else {
-            let dest = self.declare_local(None, return_type);
-            self.emit(MirInstruction::Call {
-                dest: Some(dest),
-                callee: MirCallee::Function(callee),
-                arguments: lowered_arguments,
-                span: expression.span,
-            });
-            Ok(Some(dest))
-        }
     }
 
     fn lower_unary(
@@ -1767,6 +3218,145 @@ impl<'a> FnLower<'a> {
         Ok(Some(result))
     }
 
+    fn resolve_assignment_place(
+        &mut self,
+        target: &HirExpr,
+    ) -> Result<AssignmentPlace, LowerError> {
+        match &target.kind {
+            HirExprKind::Local(local_id) => {
+                let local = self.local_map.get(local_id).copied().ok_or_else(|| {
+                    LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: assignment to undeclared local".to_owned(),
+                        target.span,
+                    )
+                })?;
+                let ty = self.locals[local.raw() as usize].ty;
+                Ok(AssignmentPlace::Local { local, ty })
+            }
+            HirExprKind::Field { receiver, field } => {
+                let unit = self.unit;
+                let Some(field_decl) = unit.field(*field) else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: assignment to unknown field".to_owned(),
+                        target.span,
+                    ));
+                };
+                let ty = map_type(unit, &field_decl.ty).ok_or_else(|| {
+                    LowerError::new(
+                        "TGL-E3001",
+                        format!(
+                            "field '{}' has type '{}', which is not supported by code generation yet",
+                            field_decl.name, field_decl.ty
+                        ),
+                        field_decl.span,
+                    )
+                })?;
+                if field_decl.is_static {
+                    if let Some(receiver) = receiver {
+                        if !matches!(receiver.kind, HirExprKind::Super) {
+                            let _ = self.lower_value(receiver)?;
+                        }
+                    }
+                    let Some(global) = self.context.static_fields.get(field).copied() else {
+                        return Err(LowerError::new(
+                            "TGL-E3003",
+                            "internal MIR lowering error: static field has no global".to_owned(),
+                            field_decl.span,
+                        ));
+                    };
+                    return Ok(AssignmentPlace::Global { global, ty });
+                }
+                let Some(receiver) = receiver else {
+                    return Err(LowerError::new(
+                        "TGL-E3003",
+                        "internal MIR lowering error: instance field assignment without a receiver"
+                            .to_owned(),
+                        target.span,
+                    ));
+                };
+                let object = self.lower_receiver_object(receiver)?;
+                self.emit(MirInstruction::CheckNonNull {
+                    value: object,
+                    span: target.span,
+                });
+                let offset = self
+                    .context
+                    .field_offsets
+                    .get(field)
+                    .copied()
+                    .ok_or_else(|| {
+                        LowerError::new(
+                            "TGL-E3003",
+                            "internal MIR lowering error: field has no layout offset".to_owned(),
+                            field_decl.span,
+                        )
+                    })?;
+                Ok(AssignmentPlace::Field { object, offset, ty })
+            }
+            _ => Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: invalid assignment target".to_owned(),
+                target.span,
+            )),
+        }
+    }
+
+    fn load_place(&mut self, place: &AssignmentPlace, dest: MirLocalId, span: SourceSpan) {
+        match place {
+            AssignmentPlace::Local { local, .. } => {
+                self.emit(MirInstruction::Copy {
+                    dest,
+                    source: *local,
+                    span,
+                });
+            }
+            AssignmentPlace::Global { global, .. } => {
+                self.emit(MirInstruction::LoadGlobal {
+                    dest,
+                    global: *global,
+                    span,
+                });
+            }
+            AssignmentPlace::Field { object, offset, .. } => {
+                self.emit(MirInstruction::LoadField {
+                    dest,
+                    object: *object,
+                    offset: *offset,
+                    span,
+                });
+            }
+        }
+    }
+
+    fn store_place(&mut self, place: &AssignmentPlace, source: MirLocalId, span: SourceSpan) {
+        match place {
+            AssignmentPlace::Local { local, .. } => {
+                self.emit(MirInstruction::Copy {
+                    dest: *local,
+                    source,
+                    span,
+                });
+            }
+            AssignmentPlace::Global { global, .. } => {
+                self.emit(MirInstruction::StoreGlobal {
+                    global: *global,
+                    value: source,
+                    span,
+                });
+            }
+            AssignmentPlace::Field { object, offset, .. } => {
+                self.emit(MirInstruction::StoreField {
+                    object: *object,
+                    offset: *offset,
+                    value: source,
+                    span,
+                });
+            }
+        }
+    }
+
     fn lower_assignment(
         &mut self,
         expression: &HirExpr,
@@ -1774,32 +3364,8 @@ impl<'a> FnLower<'a> {
         operator: AssignmentOperator,
         value: &HirExpr,
     ) -> Result<Option<MirLocalId>, LowerError> {
-        let target_local = match &target.kind {
-            HirExprKind::Local(local_id) => {
-                self.local_map.get(local_id).copied().ok_or_else(|| {
-                    LowerError::new(
-                        "TGL-E3003",
-                        "internal MIR lowering error: assignment to undeclared local".to_owned(),
-                        target.span,
-                    )
-                })?
-            }
-            HirExprKind::Field { .. } => {
-                return Err(LowerError::new(
-                    "TGL-E3001",
-                    "assignments to fields are not supported by code generation yet".to_owned(),
-                    expression.span,
-                ));
-            }
-            _ => {
-                return Err(LowerError::new(
-                    "TGL-E3003",
-                    "internal MIR lowering error: invalid assignment target".to_owned(),
-                    target.span,
-                ));
-            }
-        };
-        let target_ty = self.locals[target_local.raw() as usize].ty;
+        let place = self.resolve_assignment_place(target)?;
+        let target_ty = place.ty();
         match operator {
             AssignmentOperator::Assign => {
                 let value_local = self.lower_value(value)?;
@@ -1811,11 +3377,7 @@ impl<'a> FnLower<'a> {
                     source: converted,
                     span: expression.span,
                 });
-                self.emit(MirInstruction::Copy {
-                    dest: target_local,
-                    source: result,
-                    span: expression.span,
-                });
+                self.store_place(&place, result, expression.span);
                 Ok(Some(result))
             }
             _ => {
@@ -1846,11 +3408,7 @@ impl<'a> FnLower<'a> {
                     ));
                 }
                 let old = self.declare_local(None, target_ty);
-                self.emit(MirInstruction::Copy {
-                    dest: old,
-                    source: target_local,
-                    span: expression.span,
-                });
+                self.load_place(&place, old, expression.span);
                 let value_local = self.lower_value(value)?;
                 let value_ty = self.value_type(value)?;
                 let converted = self.convert(value_local, value_ty, target_ty, value.span)?;
@@ -1862,13 +3420,33 @@ impl<'a> FnLower<'a> {
                     right: converted,
                     span: expression.span,
                 });
-                self.emit(MirInstruction::Copy {
-                    dest: target_local,
-                    source: result,
-                    span: expression.span,
-                });
+                self.store_place(&place, result, expression.span);
                 Ok(Some(result))
             }
+        }
+    }
+}
+
+enum AssignmentPlace {
+    Local {
+        local: MirLocalId,
+        ty: MirType,
+    },
+    Global {
+        global: MirGlobalId,
+        ty: MirType,
+    },
+    Field {
+        object: MirLocalId,
+        offset: u64,
+        ty: MirType,
+    },
+}
+
+impl AssignmentPlace {
+    fn ty(&self) -> MirType {
+        match self {
+            Self::Local { ty, .. } | Self::Global { ty, .. } | Self::Field { ty, .. } => *ty,
         }
     }
 }

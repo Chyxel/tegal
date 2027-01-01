@@ -15,6 +15,7 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -25,6 +26,33 @@ void tegal_runtime_init(void) {
 #ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+}
+
+/*
+ * Phase 4 heap allocation boundary for `new`. The block is zero-initialized
+ * and never implicitly freed or reference-counted; Phase 5 owns ownership,
+ * borrowing, and deterministic destruction (ADR 0011). Allocation failure is
+ * reported on stderr and terminates the process instead of returning null.
+ */
+void *tegal_alloc(int64_t size) {
+    if (size <= 0) {
+        fputs("tegal runtime error: invalid object size\n", stderr);
+        exit(1);
+    }
+    void *memory = calloc(1, (size_t)size);
+    if (memory == NULL) {
+        fputs("tegal runtime error: out of memory\n", stderr);
+        exit(1);
+    }
+    return memory;
+}
+
+/* Receiver null check emitted before field accesses and instance calls. */
+void tegal_null_check(const void *reference) {
+    if (reference == NULL) {
+        fputs("tegal runtime error: null reference\n", stderr);
+        exit(1);
+    }
 }
 
 void tegal_print_newline(void) {

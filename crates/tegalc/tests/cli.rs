@@ -365,7 +365,7 @@ fn mir_prints_mir_for_valid_source() {
     assert!(stdout.starts_with("mir\n"), "stdout: {stdout}");
     assert!(stdout.contains("function #0 tegal_fn_0 Main.main(local#0: ref): void"));
     assert!(stdout.contains("println local#"));
-    assert!(stdout.contains("function #1 main <entry wrapper>(): int exported"));
+    assert!(stdout.contains("function #2 main <entry wrapper>(): int exported"));
     assert!(output.stderr.is_empty());
 }
 
@@ -882,4 +882,251 @@ fn build_compiles_and_runs_a_program_with_enums() {
     assert!(run.status.success());
     assert_eq!(run.stdout, b"2\ntrue\n");
     assert!(run.stderr.is_empty());
+}
+
+const OOP_PROGRAM: &str = "\
+interface Named {
+    int tag();
+}
+
+abstract class Shape implements Named {
+    protected int sides;
+    static int created;
+
+    Shape(int sides) {
+        this.sides = sides;
+        Shape.created = Shape.created + 1;
+    }
+
+    abstract int area();
+
+    int sideCount() {
+        return this.sides;
+    }
+
+    public int tag() {
+        return 1;
+    }
+}
+
+class Square extends Shape {
+    private int side;
+
+    Square(int side) {
+        super(4);
+        this.side = side;
+    }
+
+    int area() {
+        return this.side * this.side;
+    }
+
+    public int tag() {
+        return 2;
+    }
+
+    int parentTag() {
+        return super.tag();
+    }
+}
+
+class Rect extends Shape {
+    private int width;
+    private int height;
+
+    Rect(int width, int height) {
+        super(4);
+        this.width = width;
+        this.height = height;
+    }
+
+    int area() {
+        return this.width * this.height;
+    }
+}
+
+class Main {
+    static int measure(Shape shape) {
+        return shape.area();
+    }
+
+    public static void main(String[] args) {
+        Square square = new Square(5);
+        Shape rect = new Rect(3, 4);
+        System.out.println(measure(square));
+        System.out.println(measure(rect));
+        System.out.println(square.sideCount());
+        System.out.println(square.tag());
+        System.out.println(square.parentTag());
+        System.out.println(Shape.created);
+    }
+}
+";
+
+#[test]
+fn build_compiles_and_runs_an_oop_program() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-oop");
+    let source = dir.join("Oop.tgl");
+    let executable = dir.join(exe_name("oop"));
+    std::fs::write(&source, OOP_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"25\n12\n4\n2\n1\n2\n");
+    assert!(run.stderr.is_empty());
+}
+
+const OOP_SHAPE_SOURCE: &str = "package app;
+
+public abstract class Shape {
+    protected int sides;
+
+    public Shape(int sides) {
+        this.sides = sides;
+    }
+
+    public abstract int area();
+
+    public int sideCount() {
+        return this.sides;
+    }
+}
+";
+
+const OOP_SQUARE_SOURCE: &str = "package app;
+
+public class Square extends Shape {
+    private int side;
+
+    public Square(int side) {
+        super(4);
+        this.side = side;
+    }
+
+    public int area() {
+        return this.side * this.side;
+    }
+}
+";
+
+const OOP_MAIN_SOURCE: &str = "package app;
+
+public class Main {
+    public static void main(String[] args) {
+        Square square = new Square(6);
+        System.out.println(square.area());
+        System.out.println(square.sideCount());
+    }
+}
+";
+
+#[test]
+fn build_compiles_and_runs_a_multi_file_oop_program() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-oop-multi");
+    let shape = dir.join("Shape.tgl");
+    let square = dir.join("Square.tgl");
+    let main = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("oop-multi"));
+    std::fs::write(&shape, OOP_SHAPE_SOURCE).unwrap();
+    std::fs::write(&square, OOP_SQUARE_SOURCE).unwrap();
+    std::fs::write(&main, OOP_MAIN_SOURCE).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&main)
+        .arg(&square)
+        .arg(&shape)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"36\n4\n");
+    assert!(run.stderr.is_empty());
+}
+
+const NULL_REFERENCE_PROGRAM: &str = "\
+class Shape {
+    int sides = 4;
+
+    int area() {
+        return this.sides;
+    }
+}
+
+class Box {
+    Shape shape;
+}
+
+class Main {
+    public static void main(String[] args) {
+        Box box = new Box();
+        if (box.shape == null) {
+            System.out.println(\"null field\");
+        }
+        System.out.println(box.shape.area());
+    }
+}
+";
+
+#[test]
+fn build_reports_runtime_null_reference_and_exits_unsuccessfully() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let dir = temp_dir("build-null-ref");
+    let source = dir.join("Null.tgl");
+    let executable = dir.join(exe_name("null-ref"));
+    std::fs::write(&source, NULL_REFERENCE_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!run.status.success());
+    assert_eq!(run.stdout, b"null field\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("tegal runtime error: null reference"),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

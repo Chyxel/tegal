@@ -115,8 +115,8 @@ pub enum MemberVisibility {
     Module,
     /// `private`: accessible only within the declaring type.
     Private,
-    /// `protected`: accessible within the declaring module; subclass access is
-    /// not implemented until inheritance exists.
+    /// `protected`: accessible within the declaring module and within subclasses
+    /// in any module.
     Protected,
     /// `public`: accessible wherever the declaring type is accessible.
     Public,
@@ -384,6 +384,8 @@ pub struct HirType {
     pub kind: TypeDeclKind,
     /// Whether `abstract` was written on the declaration.
     pub is_abstract: bool,
+    /// Whether `final` was written on the declaration.
+    pub is_final: bool,
     /// Whether `public` was written on the declaration.
     pub is_public: bool,
     /// Declared type parameter names.
@@ -633,6 +635,12 @@ pub enum HirExprKind {
     Local(LocalId),
     /// The `this` value.
     This,
+    /// Marker for the `super` receiver of a member access or method call.
+    ///
+    /// `super` is not a standalone value: it only appears as the receiver of
+    /// [`HirExprKind::Field`] or [`HirExprKind::Call`] nodes produced by type
+    /// checking.
+    Super,
     /// A field access.
     Field {
         /// The receiver expression, or `None` for static access through a type name.
@@ -653,6 +661,19 @@ pub enum HirExprKind {
     New {
         /// The constructed type.
         type_def: TypeDefId,
+        /// Argument expressions in source order.
+        arguments: Vec<HirExpr>,
+    },
+    /// A `super(...)` constructor invocation.
+    ///
+    /// Only appears as the first expression statement of a constructor body.
+    /// `constructor` is `None` when the superclass relies on its synthesized
+    /// no-argument constructor.
+    SuperCall {
+        /// The superclass whose constructor is invoked.
+        type_def: TypeDefId,
+        /// The explicit superclass constructor, when declared.
+        constructor: Option<FunctionId>,
         /// Argument expressions in source order.
         arguments: Vec<HirExpr>,
     },

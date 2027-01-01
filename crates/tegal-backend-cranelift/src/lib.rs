@@ -33,7 +33,8 @@ use std::fmt;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::{Ieee32, Ieee64};
 use cranelift_codegen::ir::{
-    AbiParam, InstBuilder, Signature, SourceLoc, TrapCode, Type as ClType, Value, types,
+    AbiParam, InstBuilder, MemFlagsData, Signature, SourceLoc, TrapCode, Type as ClType, Value,
+    types,
 };
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_codegen::settings;
@@ -41,8 +42,8 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use tegal_mir::{
-    MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirInstruction, MirLocalId,
-    MirTerminator, MirType, MirUnaryOp, MirUnit,
+    MirBinaryOp, MirBlockId, MirCallee, MirConst, MirFunction, MirGlobal, MirGlobalId,
+    MirInstruction, MirLocalId, MirTerminator, MirType, MirUnaryOp, MirUnit,
 };
 use tegal_source::{SourceMap, SourceSpan};
 
@@ -143,6 +144,7 @@ fn emit_object_internal(
     }
 
     let string_data = declare_string_data(&mut module, unit)?;
+    let global_data = declare_global_data(&mut module, unit, pointer_type)?;
 
     let runtime = declare_runtime(&mut module, pointer_type)?;
     let target_config = module.target_config();
@@ -161,6 +163,7 @@ fn emit_object_internal(
                 function,
                 function_ids: &function_ids,
                 string_data: &string_data,
+                global_data: &global_data,
                 runtime,
                 pointer_type,
                 variables: Vec::with_capacity(function.locals.len()),
@@ -264,6 +267,8 @@ struct RuntimeFunctions {
     print_f64: FuncId,
     print_str: FuncId,
     print_newline: FuncId,
+    alloc: FuncId,
+    null_check: FuncId,
 }
 
 fn declare_external(
@@ -302,6 +307,8 @@ fn declare_runtime(
         print_f64: declare_external(module, "tegal_print_f64", &[types::F64], &[])?,
         print_str: declare_external(module, "tegal_print_str", &[pointer_type], &[])?,
         print_newline: declare_external(module, "tegal_print_newline", &[], &[])?,
+        alloc: declare_external(module, "tegal_alloc", &[types::I64], &[pointer_type])?,
+        null_check: declare_external(module, "tegal_null_check", &[pointer_type], &[])?,
     })
 }
 
@@ -347,6 +354,142 @@ fn declare_string_data(
         data_ids.insert(value, data_id);
     }
     Ok(data_ids)
+}
+
+fn declare_global_data(
+    module: &mut ObjectModule,
+    unit: &MirUnit,
+    pointer_type: ClType,
+) -> Result<Vec<DataId>, BackendError> {
+    let mut data_ids = Vec::with_capacity(unit.globals.len());
+    for (index, global) in unit.globals.iter().enumerate() {
+        if global.id.raw() as usize != index {
+            return Err(BackendError::new(format!(
+                "global '{}' has non-sequential global ID #{}",
+                global.name,
+                global.id.raw()
+            )));
+        }
+        let data_id = module
+            .declare_data(&global.symbol, Linkage::Local, true, false)
+            .map_err(|error| {
+                BackendError::new(format!(
+                    "failed to declare global data '{}': {error}",
+                    global.symbol
+                ))
+            })?;
+        let bytes = global_initializer_bytes(global, pointer_type)?;
+        let mut description = DataDescription::new();
+        description.define(bytes.to_vec().into_boxed_slice());
+        description.set_align(8);
+        module.define_data(data_id, &description).map_err(|error| {
+            BackendError::new(format!(
+                "failed to define global data '{}': {error}",
+                global.symbol
+            ))
+        })?;
+        data_ids.push(data_id);
+    }
+    Ok(data_ids)
+}
+
+/// Encodes a static-field initializer into the 8-byte global slot described
+/// by ADR 0011. Values are stored in the low bytes of the slot using the host
+/// byte order, matching the scalar loads emitted by `LoadGlobal`.
+fn global_initializer_bytes(
+    global: &MirGlobal,
+    pointer_type: ClType,
+) -> Result<[u8; 8], BackendError> {
+    let ty = global.ty;
+    let mut bytes = [0u8; 8];
+    match &global.initializer {
+        MirConst::Null => {
+            if ty != MirType::Reference {
+                return Err(BackendError::new(format!(
+                    "null initializer cannot initialize global '{}' of type '{ty}'",
+                    global.name
+                )));
+            }
+        }
+        MirConst::Boolean(value) => {
+            if ty != MirType::Boolean {
+                return Err(BackendError::new(format!(
+                    "boolean initializer cannot initialize global '{}' of type '{ty}'",
+                    global.name
+                )));
+            }
+            bytes[0] = u8::from(*value);
+        }
+        MirConst::Integer(value) => {
+            if !ty.is_integer() {
+                return Err(BackendError::new(format!(
+                    "integer initializer cannot initialize global '{}' of type '{ty}'",
+                    global.name
+                )));
+            }
+            encode_global_slot(
+                &mut bytes,
+                *value as u64,
+                integer_slot_width(ty, pointer_type)?,
+            )?;
+        }
+        MirConst::Char(value) => {
+            if ty != MirType::Char {
+                return Err(BackendError::new(format!(
+                    "character initializer cannot initialize global '{}' of type '{ty}'",
+                    global.name
+                )));
+            }
+            encode_global_slot(&mut bytes, u64::from(u32::from(*value)), 4)?;
+        }
+        MirConst::Float(value) => match ty {
+            MirType::Float => {
+                encode_global_slot(&mut bytes, u64::from((*value as f32).to_bits()), 4)?;
+            }
+            MirType::Double => {
+                encode_global_slot(&mut bytes, value.to_bits(), 8)?;
+            }
+            _ => {
+                return Err(BackendError::new(format!(
+                    "floating-point initializer cannot initialize global '{}' of type '{ty}'",
+                    global.name
+                )));
+            }
+        },
+        MirConst::String(_) => {
+            return Err(BackendError::new(format!(
+                "string initializer is not supported for global '{}' in code generation yet",
+                global.name
+            )));
+        }
+    }
+    Ok(bytes)
+}
+
+fn integer_slot_width(ty: MirType, pointer_type: ClType) -> Result<usize, BackendError> {
+    let cl_type = mir_cl_type(ty, pointer_type)?;
+    let width = usize::try_from(cl_type.bytes())
+        .map_err(|_| BackendError::new("integer slot width is not representable"))?;
+    if width > 8 {
+        return Err(BackendError::new("integer slot width exceeds 8 bytes"));
+    }
+    Ok(width)
+}
+
+fn encode_global_slot(bytes: &mut [u8; 8], value: u64, width: usize) -> Result<(), BackendError> {
+    if width == 0 || width > 8 {
+        return Err(BackendError::new("invalid global slot width"));
+    }
+    #[cfg(target_endian = "little")]
+    {
+        bytes[..width].copy_from_slice(&value.to_le_bytes()[..width]);
+    }
+    #[cfg(target_endian = "big")]
+    {
+        let encoded = value.to_be_bytes();
+        bytes[8 - width..].copy_from_slice(&encoded[..width]);
+    }
+    Ok(())
 }
 
 fn function_signature(
@@ -482,6 +625,7 @@ struct FunctionEmitter<'a> {
     function: &'a MirFunction,
     function_ids: &'a [FuncId],
     string_data: &'a HashMap<String, DataId>,
+    global_data: &'a [DataId],
     runtime: RuntimeFunctions,
     pointer_type: ClType,
     variables: Vec<Variable>,
@@ -768,7 +912,164 @@ impl FunctionEmitter<'_> {
                 }
                 Ok(())
             }
+            MirInstruction::NewObject {
+                dest,
+                type_id,
+                size,
+                ..
+            } => self.emit_new_object(builder, *dest, *type_id, *size),
+            MirInstruction::LoadField {
+                dest,
+                object,
+                offset,
+                ..
+            } => self.emit_load_field(builder, *dest, *object, *offset),
+            MirInstruction::StoreField {
+                object,
+                offset,
+                value,
+                ..
+            } => self.emit_store_field(builder, *object, *offset, *value),
+            MirInstruction::LoadGlobal { dest, global, .. } => {
+                self.emit_load_global(builder, *dest, *global)
+            }
+            MirInstruction::StoreGlobal { global, value, .. } => {
+                self.emit_store_global(builder, *global, *value)
+            }
+            MirInstruction::CheckNonNull { value, .. } => {
+                let (reference, reference_type) = self.use_local(builder, *value)?;
+                if reference_type != MirType::Reference {
+                    return Err(BackendError::new(format!(
+                        "null check in function '{}' requires a reference, found '{reference_type}'",
+                        self.function.name
+                    )));
+                }
+                let null_check = self.runtime.null_check;
+                self.call_runtime(builder, null_check, &[reference]);
+                Ok(())
+            }
         }
+    }
+
+    fn emit_new_object(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: MirLocalId,
+        type_id: u64,
+        size: u64,
+    ) -> Result<(), BackendError> {
+        let dest_type = self.local_type(dest)?;
+        if dest_type != MirType::Reference {
+            return Err(BackendError::new(format!(
+                "object allocation in function '{}' requires a reference destination, found '{dest_type}'",
+                self.function.name
+            )));
+        }
+        let size_value = builder.ins().iconst(types::I64, size as i64);
+        let alloc = self.runtime.alloc;
+        let alloc_ref = self.module.declare_func_in_func(alloc, builder.func);
+        let call = builder.ins().call(alloc_ref, &[size_value]);
+        let reference = builder
+            .inst_results(call)
+            .first()
+            .copied()
+            .ok_or_else(|| BackendError::new("tegal_alloc did not produce a reference"))?;
+        let type_id_value = builder.ins().iconst(types::I64, type_id as i64);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), type_id_value, reference, 0);
+        self.define_local(builder, dest, reference)
+    }
+
+    fn emit_load_field(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: MirLocalId,
+        object: MirLocalId,
+        offset: u64,
+    ) -> Result<(), BackendError> {
+        let (reference, reference_type) = self.use_local(builder, object)?;
+        if reference_type != MirType::Reference {
+            return Err(BackendError::new(format!(
+                "field load in function '{}' requires a reference receiver, found '{reference_type}'",
+                self.function.name
+            )));
+        }
+        let dest_type = self.local_type(dest)?;
+        let cl_type = mir_cl_type(dest_type, self.pointer_type)?;
+        let offset = field_offset(offset)?;
+        let value = builder
+            .ins()
+            .load(cl_type, MemFlagsData::trusted(), reference, offset);
+        self.define_local(builder, dest, value)
+    }
+
+    fn emit_store_field(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        object: MirLocalId,
+        offset: u64,
+        value: MirLocalId,
+    ) -> Result<(), BackendError> {
+        let (reference, reference_type) = self.use_local(builder, object)?;
+        if reference_type != MirType::Reference {
+            return Err(BackendError::new(format!(
+                "field store in function '{}' requires a reference receiver, found '{reference_type}'",
+                self.function.name
+            )));
+        }
+        let (stored, _) = self.use_local(builder, value)?;
+        let offset = field_offset(offset)?;
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), stored, reference, offset);
+        Ok(())
+    }
+
+    fn emit_load_global(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        dest: MirLocalId,
+        global: MirGlobalId,
+    ) -> Result<(), BackendError> {
+        let data_id = self.global_data_id(global)?;
+        let data_ref = self.module.declare_data_in_func(data_id, builder.func);
+        let address = builder.ins().symbol_value(self.pointer_type, data_ref);
+        let dest_type = self.local_type(dest)?;
+        let cl_type = mir_cl_type(dest_type, self.pointer_type)?;
+        let value = builder
+            .ins()
+            .load(cl_type, MemFlagsData::trusted(), address, 0);
+        self.define_local(builder, dest, value)
+    }
+
+    fn emit_store_global(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        global: MirGlobalId,
+        value: MirLocalId,
+    ) -> Result<(), BackendError> {
+        let data_id = self.global_data_id(global)?;
+        let data_ref = self.module.declare_data_in_func(data_id, builder.func);
+        let address = builder.ins().symbol_value(self.pointer_type, data_ref);
+        let (stored, _) = self.use_local(builder, value)?;
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), stored, address, 0);
+        Ok(())
+    }
+
+    fn global_data_id(&self, global: MirGlobalId) -> Result<DataId, BackendError> {
+        self.global_data
+            .get(global.raw() as usize)
+            .copied()
+            .ok_or_else(|| {
+                BackendError::new(format!(
+                    "unknown global #{} in function '{}'",
+                    global.raw(),
+                    self.function.name
+                ))
+            })
     }
 
     fn constant_value(
@@ -1234,6 +1535,14 @@ impl FunctionEmitter<'_> {
         }
         Ok(())
     }
+}
+
+fn field_offset(offset: u64) -> Result<i32, BackendError> {
+    i32::try_from(offset).map_err(|_| {
+        BackendError::new(format!(
+            "field offset {offset} cannot be represented as a memory displacement"
+        ))
+    })
 }
 
 fn integer_constant_bits(cl_type: ClType, value: u64) -> u64 {

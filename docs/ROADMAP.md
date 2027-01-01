@@ -17,8 +17,8 @@
 **Status:** Proposed sequence; milestones are gates, not calendar promises. Phase 0 is
 complete, Phase 1 is implemented for the initial grammar subset, Phase 2 is implemented
 for the initial typed subset (ADR 0004, ADR 0009), and Phase 3 is implemented for the
-initial native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phase 4 has a
-type-checking-only access-control slice (ADR 0008); the rest of Phase 4, Phases 5–7, and
+initial native code-generation subset with multi-file builds (ADR 0005, ADR 0006). Phase 4
+implements an initial OOP subset (ADR 0008, ADR 0011); Phases 5–7 and
 Phase 9 have no implementation yet. Phase 8's ecosystem primitives are
 **proposed / planned** coverage-first scope: not implemented, not mature, and not audited.
 This file is the canonical roadmap; there is no separate root `ROADMAP.md`.
@@ -86,19 +86,24 @@ the initial subset; ADR 0010; no local-variable, type, or PDB information yet).
 
 ## Phase 4 — OOP
 
-Partial: member-level visibility is enforced in type checking and recorded in HIR
-(ADR 0008); object layout, runtime constructors/fields, inheritance, interfaces
-implementation checks, dispatch, and ABI tests are not implemented, and MIR/backend still
-reject object constructs (`TGL-E3002`). The exit gate is not met.
+Implemented for the initial OOP subset in ADR 0008 and ADR 0011 (exit gate met for that
+subset; generics, nested types, method/constructor overloading, arrays, runtime structs,
+enum payloads, exceptions, and destructors/GC/reference counting remain unimplemented):
 
-- [ ] Classes and object layout.
-- [ ] Fields and constructors.
-- [ ] Methods and access control (member-level visibility is type-checked only; ADR 0008).
-- [ ] Static members.
-- [ ] Single inheritance.
-- [ ] Interfaces and abstract classes.
-- [ ] Static and dynamic dispatch.
-- [ ] Object layout and ABI tests.
+- [x] Classes and object layout (8-byte type-id header plus 8-byte field slots; no arrays
+  or structs in objects yet; ADR 0011).
+- [x] Fields and constructors (synthetic default constructors, `super(...)`, field
+  initializers; overloading is unsupported).
+- [x] Methods and access control (member-level visibility enforced; `protected` also
+  covers subclasses in any module; ADR 0008 amended by ADR 0011).
+- [x] Static members (constant-only static initializers; no runtime `<clinit>`).
+- [x] Single inheritance (`extends`, `super.member`, `abstract`/`final` rules).
+- [x] Interfaces and abstract classes (implementation completeness checks; no interface
+  default/static methods).
+- [x] Static and dynamic dispatch (direct calls plus generated compare/branch dispatchers;
+  no virtual tables yet).
+- [x] Object layout and ABI tests (type-checking, MIR, backend symbol, and native
+  execution tests, including cross-module programs and null-reference termination).
 
 **Exit gate:** documented OOP subset works across modules and native linking.
 

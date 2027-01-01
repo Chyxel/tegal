@@ -105,11 +105,37 @@ public class User {
 }
 ```
 
-Member access modifiers follow `docs/adr/0008-member-visibility.md`: `private` is limited
-to the declaring type, no modifier and `protected` are limited to the declaring source
-module, and `public` is accessible across modules. Object layout, runtime field
-initialization, constructors at runtime, inheritance, interface implementation checks, and
-dispatch are not implemented yet; class declarations are currently type-checked only.
+Member access modifiers follow `docs/adr/0008-member-visibility.md` as amended by ADR 0011:
+`private` is limited to the declaring type, no modifier is limited to the declaring source
+module, `protected` covers the declaring module and subclasses in any module, and `public`
+is accessible across modules.
+
+The initial Phase 4 object model (`docs/adr/0011-oop-object-model.md`) implements:
+
+- single class inheritance (`extends`) and multiple interface implementation
+  (`implements`, with `interface extends interface`); structs and enums cannot inherit;
+- `abstract` classes/methods and `final` classes/methods; concrete classes must implement
+  every inherited abstract and interface method (`TGL-E2021`), and invalid
+  inheritance/override/`super` rules report `TGL-E2020`;
+- instance fields and methods, constructors with `this`, `super.member`, `super(...)`
+  (first statement only), field initializers, and synthetic implicit constructors;
+- static fields (compile-time constant initializers only, no runtime `<clinit>`) and static
+  methods;
+- `new` allocating a zero-initialized heap object through `tegal_alloc` (never freed in
+  Phase 4; no GC or reference counting);
+- 8-byte type-id header at offset 0 and 8-byte field slots laid out base-class first;
+  receiver accesses run a runtime null check (`tegal_null_check`) that terminates with exit
+  status 1 on null;
+- dynamic dispatch through generated compare/branch dispatchers keyed by declared receiver
+  type and method (direct calls for static/`super`/`private` methods; no virtual tables
+  emitted yet).
+
+Not implemented yet: generics, nested types, method/constructor overloading, varargs,
+interface default/static methods, `@Override` and other annotations (`TGL-E2002`),
+`instanceof`, casts, arrays, runtime structs/enum payloads, exceptions, destructors, GC,
+and reference counting. Non-nullable reference fields without initializers are
+zero-initialized to null and caught by the runtime null check rather than statically;
+Phase 4 is not a memory-safety claim (Phase 5 owns that).
 
 ### 6.1 Struct and enum declarations (Phase 2 grammar slice, ADR 0009)
 
@@ -158,7 +184,9 @@ class Dog extends Animal {
 ```
 
 Multiple interface implementation is allowed. Composition is encouraged. Multiple class
-inheritance is not supported in the initial design.
+inheritance is not supported in the initial design. The `@Override` annotation above
+shows design intent only: annotations are not implemented yet (`TGL-E2002`) and overrides
+are checked structurally without them.
 
 ## 7. Generics
 
@@ -198,7 +226,10 @@ String? name = maybeUser?.getName();
 ```
 
 The language must define flow-sensitive null narrowing and whether nullable references have
-the same representation as non-null references.
+the same representation as non-null references. Flow-sensitive narrowing and optional
+chaining are not implemented yet; in the Phase 4 subset nullable references share the
+pointer representation of non-null references and receiver accesses emit a runtime null
+check that terminates the process with exit status 1 (`tegal_null_check`, ADR 0011).
 
 ## 9. Allocation and storage
 
@@ -222,7 +253,10 @@ Semantics:
 - `inline`: value is stored directly in its containing storage, with no separate object allocation.
 - `static`: program-lifetime storage, subject to initialization and thread-safety rules.
 
-The exact grammar for `static` object initialization is not finalized.
+The exact grammar for `static` object initialization is not finalized. In the current
+Phase 4 subset, `new` always allocates zero-initialized heap storage through
+`tegal_alloc` with no deallocation, GC, or reference counting (ADR 0011), and the
+`stack`/`heap`/`inline` storage modifiers are not implemented.
 
 No-heap contract (proposed):
 

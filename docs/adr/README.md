@@ -26,6 +26,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0008 — Member visibility enforcement (Phase 4 access-control slice)](0008-member-visibility.md)
 - [0009 — Struct and enum value-type grammar slice (Phase 2)](0009-struct-and-enum-value-types.md)
 - [0010 — DWARF debug information and source mapping (Phase 3)](0010-dwarf-debug-information.md)
+- [0011 — OOP object model, layout, dispatch, and runtime allocation (Phase 4)](0011-oop-object-model.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -33,4 +34,8 @@ adds no runtime object support. ADR 0009 is accepted and covers the `struct`/`en
 type-checking, and integer-ordinal enum lowering only; struct layout and runtime construction
 remain unimplemented. ADR 0010 is accepted and covers DWARF 4 line-table and subprogram
 DIEs for the Phase 3 code-generation subset only; variable/type debug information, unwind
-tables, and PDB output remain unimplemented.
+tables, and PDB output remain unimplemented. ADR 0011 is accepted and covers the initial
+Phase 4 OOP subset: classes, fields, constructors, single inheritance, interfaces, abstract
+classes, static members, runtime allocation/null checks, and static/dynamic dispatch.
+Generics, method overloading, arrays, structs at runtime, destruction/GC, and memory-safety
+verification remain unimplemented.

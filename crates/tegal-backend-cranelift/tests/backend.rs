@@ -21,6 +21,7 @@ fn handcrafted_unit() -> MirUnit {
 fn handcrafted_unit_with_span(span: SourceSpan) -> MirUnit {
     let local = MirLocalId::new(0);
     MirUnit {
+        globals: Vec::new(),
         functions: vec![MirFunction {
             id: MirFunctionId::new(0),
             symbol: "main".to_owned(),
@@ -131,6 +132,56 @@ fn hello_world_object_references_runtime_print_helpers() {
                 .any(|window| window == b"Hello, Tegal!")
         });
     assert!(contains_string, "string literal missing from object data");
+}
+
+#[test]
+fn oop_object_references_alloc_null_check_and_global_symbol() {
+    let unit = mir_from_source(
+        r#"class Counter {
+    static int total;
+    int value;
+
+    Counter(int value) {
+        this.value = value;
+    }
+
+    int get() {
+        return this.value;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        Counter counter = new Counter(3);
+        Counter.total = counter.get();
+        System.out.println(counter.value);
+    }
+}
+"#,
+    );
+    let bytes = emit_object(&unit).expect("object emission");
+
+    let defined = symbol_names(&bytes, true);
+    assert!(defined.contains(&"main".to_owned()), "{defined:?}");
+    assert!(
+        defined.contains(&"tegal_global_0".to_owned()),
+        "defined symbols: {defined:?}"
+    );
+
+    let file = object::File::parse(bytes.as_slice()).expect("emitted object parses");
+    let undefined: Vec<String> = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok().map(str::to_owned))
+        .collect();
+    assert!(
+        undefined.contains(&"tegal_alloc".to_owned()),
+        "undefined symbols: {undefined:?}"
+    );
+    assert!(
+        undefined.contains(&"tegal_null_check".to_owned()),
+        "undefined symbols: {undefined:?}"
+    );
 }
 
 #[test]

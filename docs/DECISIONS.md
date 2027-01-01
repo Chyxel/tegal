@@ -55,17 +55,21 @@ validated by implementation and tests.
 6. **Native runtime is allowed.** No VM means no bytecode interpreter; small runtime support for
    allocation, ARC, platform calls, or concurrency may still exist.
 7. **Performance parity is a goal, not a guarantee.** Benchmark evidence is required.
-8. **The Phase 3 runtime boundary is not memory safety.** The initial code-generation subset
-   links a minimal C runtime and supports no heap allocation; it is not verified no-heap and
-   does not justify memory-safety claims until Phase 5.
+8. **The runtime boundary is not memory safety.** The code-generation subset links a minimal
+   C runtime. Phase 3 used no heap allocation; Phase 4 adds explicit `new` allocation through
+   `tegal_alloc` (zero-initialized, never freed, no GC or reference counting) and receiver
+   null checks through `tegal_null_check` (terminates with exit status 1 on a null reference;
+   ADR 0011). The runtime is not verified no-heap and does not justify memory-safety claims
+   until Phase 5.
 9. **Multi-file builds use explicit source lists, not source paths.** Each source file passed
    to a `tegalc` command is a module; type identity is `<package>.<Name>`, imports are
    single-type, and non-public top-level types cannot be referenced across modules
    (`docs/adr/0006-multi-file-modules.md`). Member-level visibility is enforced in the
-   type checker: `private` is limited to the declaring type, the default level and
-   `protected` to the declaring source module, and `public` to any module where the type
-   is accessible (`TGL-E2019`, `docs/adr/0008-member-visibility.md`). Source-set and
-   dependency discovery from project layout belongs to Gresik.
+   type checker: `private` is limited to the declaring type, the default level
+   to the declaring source module, `protected` to the declaring module and subclasses in
+   any module (ADR 0011), and `public` to any module where the type is accessible
+   (`TGL-E2019`, `docs/adr/0008-member-visibility.md`). Source-set and dependency
+   discovery from project layout belongs to Gresik.
 10. **Proposed ecosystem primitives are coverage-first and unimplemented.** The Phase 8
    primitives recorded in `docs/LANGUAGE_SPEC.md` §15, `docs/ROADMAP.md`, and proposed ADR
    0007 (layout/allocators, packet/networking, window/graphics, numeric and formal-proof
@@ -91,12 +95,29 @@ validated by implementation and tests.
    and parameter locations, type DIEs, inline scopes, unwind tables, and CodeView/PDB
    output are not implemented; on Windows the default MSVC-style linker may drop the DWARF
    sections from the final PE although they are present in the object.
+14. **Phase 4 implements an initial OOP object model (ADR 0011).** Classes support single
+   inheritance (`extends`), interfaces (`implements`/`interface extends`), `abstract`
+   classes/methods, `final` classes/methods, `protected` subclass access, constructors
+   with `super(...)`/field initializers and synthetic default constructors, instance
+   fields/methods, static fields/methods with constant-only initializers, `this`, `super`,
+   and `new`. Objects have an 8-byte type-id header at offset 0 and 8-byte field slots
+   laid out base-first (`8 + 8 * index`). Static/dynamic dispatch uses deterministic
+   generated compare/branch dispatchers keyed by declared receiver type and method; no
+   virtual tables are emitted yet. Concrete classes must implement inherited abstract and
+   interface methods (`TGL-E2021`); invalid inheritance/override/`super`/dispatch rules
+   report `TGL-E2020`. Generics, nested types, overloading, varargs, interface default or
+   static methods, `@Override` annotations, `instanceof`, casts, arrays, structs at
+   runtime, enum payloads, exceptions, and destructors/GC/reference counting remain
+   unimplemented. Non-nullable reference fields without initializers are zero-initialized
+   to null and caught by the runtime null check, not statically; Phase 4 is not a
+   memory-safety claim.
 
 ## Open decisions
 
 - Final grammar and exact keywords.
 - Whether `stack`, `heap`, and `inline` are declaration modifiers or allocation expressions.
-- Exact object representation and ABI.
+- Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
+  virtual tables, calling convention, and symbol mangling).
 - Destructor protocol and panic behavior.
 - Nullability representation and flow narrowing.
 - Generic constraints, variance, and specialization.
@@ -116,16 +137,17 @@ validated by implementation and tests.
 - How the initial standard library exposes `String` and the `print`/`println` builtins
   (they are currently resolved as external names and checker builtins respectively).
 - Final object layout, symbol mangling, and calling convention beyond the Phase 3 subset ABI
-  documented in `docs/adr/0005-mir-cranelift-codegen-and-linker.md`.
+  documented in `docs/adr/0005-mir-cranelift-codegen-and-linker.md` and the Phase 4 object
+  subset in `docs/adr/0011-oop-object-model.md`.
 - Platform newline policy and standard library print formatting (the Phase 3 runtime
   currently writes `\n` deterministically on every platform and uses C `%g` for floats).
 - Import path resolution from project layout and package roots (Gresik source sets; the
   compiler currently resolves imports against the source files listed on the command line).
-- Re-exports and inheritance-aware member access: member-level visibility is enforced
-  (ADR 0008), while `protected` is treated as module-visible only until single inheritance
-  exists.
-- Runtime allocation/ownership interface and how the C runtime boundary evolves once
-  ownership and ARC exist.
+- Re-exports, package-level visibility, and remaining inheritance-aware member access beyond
+  ADR 0011's `protected` subclass rule.
+- Runtime allocation/ownership interface beyond the provisional Phase 4 `tegal_alloc` /
+  `tegal_null_check` boundary (ADR 0011) and how the C runtime evolves once ownership and
+  ARC exist.
 - Explicit ARC/weak runtime design and hot-path refcount budget (see clarification 11).
 - Struct value construction syntax (positional `new Point(x, y)`, field-wise literal, or
   both), struct layout/ABI, and whether structs gain methods later (ADR 0009 currently

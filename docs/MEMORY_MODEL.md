@@ -21,6 +21,13 @@ to a valid longer-lived storage location through an explicit, safe operation.
 Dynamically allocated storage. Allocation is reclaimed when ownership ends, using deterministic
 destruction. The compiler must not silently introduce heap allocation into a verified no-heap path.
 
+Phase 4 status (ADR 0011): `new` explicitly allocates zero-initialized heap storage through
+the runtime helper `tegal_alloc`; the block is never freed, and there is no GC, reference
+counting, or deterministic destruction yet. Ownership, borrowing, and destruction below are
+Phase 5 targets and are not implemented. Receiver accesses run a runtime null check
+(`tegal_null_check`) that terminates the process with exit status 1, so the current subset
+is a runtime-checked boundary rather than a memory-safety guarantee.
+
 ### Inline
 
 A value stored directly inside another value or aggregate, with no separate allocation for
@@ -42,7 +49,9 @@ The compiler should distinguish:
 - May allocate.
 - Unknown/unverified.
 
-Unknown is not equivalent to no-heap.
+Unknown is not equivalent to no-heap. `@NoHeap` and no-heap verification are not
+implemented yet; in the Phase 4 subset `new` is an explicit allocation that a future
+verified no-heap function must not perform.
 
 ## 4. Ownership
 

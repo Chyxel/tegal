@@ -1,7 +1,7 @@
 //! The `tegalc` compiler executable.
 //!
 //! The current executable provides `check`, which lexes, parses, and type
-//! checks `.tgl` source files as one program using the initial language
+//! checks `.tgl` source files as one program using the implemented language
 //! subset and renders diagnostics; `hir` and `mir`, which print the typed HIR
 //! and MIR dumps for files that check cleanly; `build`, which emits a native
 //! object with Cranelift and links a native executable; and `fmt`, which
@@ -55,14 +55,18 @@ OPTIONS:
     -V, --version      Print compiler version
 
 STATUS:
-    The compiler lexes, parses, type checks, and lowers an initial language
-    subset through typed HIR and backend-neutral MIR to a native object file,
-    then links it with the minimal C runtime using a system C compiler driver
-    (clang, cc, or gcc). No VM and no garbage collector are involved.
-    Source files passed to one command are checked together as one program;
-    each file is a module with its own package and imports (ADR 0006).
-    Instance methods, fields, objects, arrays, and exceptions are not yet
-    supported by code generation; see docs/COMPILER_ARCHITECTURE.md.
+    The compiler lexes, parses, type checks, and lowers the implemented
+    language subset through typed HIR and backend-neutral MIR to a native
+    object file, then links it with the minimal C runtime using a system C
+    compiler driver (clang, cc, or gcc). No VM and no garbage collector are
+    involved. Source files passed to one command are checked together as one
+    program; each file is a module with its own package and imports (ADR 0006).
+    The subset includes an initial OOP object model (classes, fields,
+    constructors, single inheritance, interfaces, abstract classes, static
+    members, and static/dynamic dispatch; ADR 0011). Structs, arrays, enum
+    payloads, exceptions, generics, method overloading, and non-constant
+    static initializers are not yet supported by code generation; see
+    docs/COMPILER_ARCHITECTURE.md.
     The formatter drops comments; comment-preserving formatting is not implemented.
 ";
 

@@ -33,8 +33,9 @@ compilation for single- and multi-file programs (see
 `docs/adr/0005-mir-cranelift-codegen-and-linker.md`,
 `docs/adr/0006-multi-file-modules.md`,
 `docs/adr/0008-member-visibility.md`,
-`docs/adr/0009-struct-and-enum-value-types.md`, and
-`docs/adr/0010-dwarf-debug-information.md`). `tegalc` lexes, parses, and type checks the subset,
+`docs/adr/0009-struct-and-enum-value-types.md`,
+`docs/adr/0010-dwarf-debug-information.md`, and
+`docs/adr/0011-oop-object-model.md`). `tegalc` lexes, parses, and type checks the subset,
 reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
@@ -44,13 +45,17 @@ debug information to the object), and canonically formats source through `tegalc
 (comments are not preserved yet). Source files passed to one command form one program:
 each file is a module with its own package and imports, cross-module type references
 require a `public` declaration, and member-level visibility is enforced in the type checker
-(`private` within the declaring type, default and `protected` within the module, `public`
-across modules; `TGL-E2019`). A benchmark harness (`tegal-bench`) and golden parser
-tests are in place. Code generation covers an initial subset only (static methods,
-primitives, enums, control flow, calls, printing); instance members, objects, structs, and
-arrays are rejected with diagnostics. DWARF debug information is emitted for the code-generation
-subset when `-g`/`--debug` is passed (source-line tables and function DIEs only; no local
-variables, types, or PDB). Ownership checking, memory-safety claims, and
+(`private` within the declaring type, default within the module, `protected` within the
+module and subclasses in any module, `public` across modules; `TGL-E2019`). A benchmark harness (`tegal-bench`) and golden parser
+tests are in place. Code generation covers the Phase 3 subset (static methods, primitives,
+enums, control flow, calls, printing) plus the initial Phase 4 OOP object model (classes,
+instance fields/methods, constructors with `this`/`super`, single inheritance,
+interfaces, abstract/final rules, static fields with constant initializers, `new` through
+`tegal_alloc`, runtime null checks through `tegal_null_check`, and generated static/dynamic
+dispatch; ADR 0011); structs, arrays, enum payloads, generics, method overloading, and
+exceptions are still rejected with diagnostics. DWARF debug information is emitted for the
+code-generation subset when `-g`/`--debug` is passed (source-line tables and function DIEs
+only; no local variables, types, or PDB). Ownership checking, memory-safety claims, and
 Gresik are not implemented yet; all Gresik commands and configuration schemas are planned
 interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
 and must not be claimed until the Tegal compiler can build a reproducible compiler release
@@ -59,9 +64,9 @@ from Tegal source.
 Roadmap status: Phase 0 is complete, Phases 1–2 are implemented for the initial grammar and
 typed subsets (including `struct`/`enum` declarations and integer-ordinal enum values;
 ADR 0009), Phase 3 is implemented for the initial native code-generation subset
-(including DWARF line-table debug information for that subset; ADR 0010), Phase 4 has only a
-type-checking access-control slice
-(ADR 0008), Phases 5–7 are not started, Phase 8's ecosystem primitives are
+(including DWARF line-table debug information for that subset; ADR 0010), Phase 4
+implements the initial OOP subset with member-level access control (ADR 0008, ADR 0011),
+Phases 5–7 are not started, Phase 8's ecosystem primitives are
 **proposed / planned** coverage-first scope, and Phase 9 self-hosting is not started (see
 `docs/ROADMAP.md`). The proposed ecosystem scope covers memory/layout/allocator foundations,
 packet and networking primitives, windowing and graphics foundations, numeric and
@@ -105,7 +110,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `crates/tegal-mir/` — backend-neutral MIR and deterministic MIR lowering/dump.
 - `crates/tegal-backend-cranelift/` — Cranelift native object-file backend for MIR.
 - `crates/tegal-linker/` — native linker driver for emitted objects and the embedded runtime.
-- `runtime/tegal_runtime.c` — minimal C runtime for print builtins and runtime initialization.
+- `runtime/tegal_runtime.c` — minimal C runtime for print builtins, runtime initialization, `tegal_alloc`, and `tegal_null_check`.
 - `resources/assets/icons/` — official Tegal and Gresik icons and logos (SVG and PNG); see `docs/BRANDING.md`.
 - `crates/tegal-fmt/` — canonical formatter baseline (AST-based, drops comments).
 - `crates/tegal-bench/` — deterministic frontend benchmark harness.
@@ -128,7 +133,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 
 ## Development commands (available now)
 
-These commands run the implemented Phase 0–3 workspace (paths below assume a project with
+These commands run the implemented Phase 0–4 workspace (paths below assume a project with
 the standard layout from `docs/PROJECT_STRUCTURE.md`; no example project is committed):
 
 ```bash
