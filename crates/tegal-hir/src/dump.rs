@@ -361,6 +361,9 @@ fn expression_text(unit: &HirUnit, expression: &HirExpr) -> String {
             expression_text(unit, target),
             expression_text(unit, value)
         ),
+        HirExprKind::Cast { expression, ty } => {
+            format!("cast({}, {})", expression_text(unit, expression), ty)
+        }
         HirExprKind::Move(inner) => format!("move({})", expression_text(unit, inner)),
         HirExprKind::WeakUpgrade { weak } => {
             format!("weak-upgrade({})", expression_text(unit, weak))

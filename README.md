@@ -74,14 +74,18 @@ methods (`TGL-E2028`, `TGL-E2034`), plus bodyless static class methods annotated
 `@Extern("symbol")` with C ABI-compatible signatures, linked from native object files
 passed to `tegalc build --object <PATH>` (`TGL-E2034`); raw pointers are unchecked and
 not lifetime-tracked, and address-of a reference-typed local conservatively disables
-release/drop so explicit `heap` objects in that function can leak.
+release/drop so explicit `heap` objects in that function can leak. ADR 0024 adds
+explicit `as` casts (integer narrowing/widening in safe code, plus `unsafe`-gated
+pointer casts between C ABI-compatible pointees or `isize`/`usize`), scaled raw-pointer arithmetic
+and compound pointer assignment, `ptr<T> - ptr<T>` element distance, and unsigned
+pointer ordering comparisons (`TGL-E2028`, `TGL-E2034`, `TGL-E2006`).
 Escape analysis in MIR then places `new` objects that provably cannot outlive their frame
 in a zero-initialized stack slot instead of calling `tegal_alloc` (ADR 0013); escaping,
 returned, and loop-allocated objects stay on the heap.
 Full lifetime/region inference, complete ARC/weak coverage, remaining raw-pointer/FFI
-rules (pointer arithmetic, pointer/integer casts, function pointers, variadics, extern
-data, inline assembly, C layout rules), and full memory-safety claims are not implemented
-yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
+rules (function pointers, variadics, extern data, inline assembly, C layout rules,
+floating/reference casts, and pointer lifetime tracking), and full memory-safety claims
+are not implemented yet. Gresik is deferred to the end of the roadmap (Phase 9, after self-hosting)
 and will be implemented in Tegal itself (ADR 0014); all Gresik commands and configuration
 schemas are planned interfaces (`docs/GRESIK.md`), not executable tools. Tegal self-hosting is a later milestone
 and must not be claimed until the Tegal compiler can build a reproducible compiler release
@@ -95,7 +99,8 @@ implements the initial OOP subset with member-level access control (ADR 0008, AD
 Phase 5 implements partial memory-safety slices: static analysis and the `@Unsafe`/`unsafe`
 boundary gate (ADR 0012), escape analysis and stack placement (ADR 0013), explicit
 storage/destruction slices (ADR 0015–0017, ADR 0020), local `shared`/`weak` bindings
-(ADR 0021), the initial raw-pointer/C ABI FFI subset (ADR 0022), and whole-program
+(ADR 0021), the initial raw-pointer/C ABI FFI subset with casts and pointer arithmetic
+(ADR 0022, ADR 0024), and whole-program
 no-heap inference for concrete helpers and abstract/interface declarations (ADR 0019,
 ADR 0023); the Phase 5 exit
 gate is not met and the rest of Phase 5 remains open. Phase 6

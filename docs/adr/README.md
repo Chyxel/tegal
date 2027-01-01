@@ -39,6 +39,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0021 — Explicit `shared`/`weak` local bindings (opt-in ARC subset)](0021-explicit-shared-weak-ownership.md)
 - [0022 — Raw pointers and C ABI FFI (`ptr<T>`, `@Extern("symbol")`)](0022-raw-pointers-and-c-abi-ffi.md)
 - [0023 — Abstract/interface no-heap inference](0023-abstract-interface-no-heap-inference.md)
+- [0024 — Explicit `as` casts and raw-pointer arithmetic](0024-casts-and-pointer-arithmetic.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
@@ -97,4 +98,11 @@ accepted and extends whole-program `@NoHeap` inference to unannotated bodyless
 abstract/interface declarations when at least one concrete implementation exists in the
 unit and every effective concrete implementation is proven; zero-implementation
 declarations remain unproven, inference stays proof-only (`HirFunction::is_no_heap`
-unchanged), and separate-compilation summaries remain unimplemented.
+unchanged), and separate-compilation summaries remain unimplemented. ADR 0024 is
+accepted and extends the raw-pointer/FFI subset with `as` scalar casts (integer
+narrowing/widening, and C ABI-compatible pointer casts between C ABI-compatible
+pointees or to `isize`/`usize`), scaled raw-pointer arithmetic and compound assignment,
+and pointer ordering comparisons (pointer forms gated by `unsafe`/`@Unsafe`);
+float/reference casts,
+function pointers, variadic declarations, extern data, inline assembly, C
+layout/struct rules, and pointer lifetime tracking remain unimplemented.

@@ -788,6 +788,13 @@ pub enum HirExprKind {
         /// The assigned value.
         value: Box<HirExpr>,
     },
+    /// An explicit cast expression such as `address as usize`.
+    Cast {
+        /// The value being cast.
+        expression: Box<HirExpr>,
+        /// The target type after `as`.
+        ty: Type,
+    },
     /// An explicit `move` expression.
     Move(Box<HirExpr>),
     /// A `weak` reference upgrade producing a nullable strong reference.

@@ -1263,7 +1263,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_multiplicative(&mut self) -> Option<Expression> {
-        let mut left = self.parse_unary()?;
+        let mut left = self.parse_cast()?;
         loop {
             let operator = match self.peek().kind() {
                 TokenKind::Star => BinaryOperator::Multiply,
@@ -1272,10 +1272,26 @@ impl<'a> Parser<'a> {
                 _ => break,
             };
             self.advance();
-            let right = self.parse_unary()?;
+            let right = self.parse_cast()?;
             left = binary_expression(left, operator, right);
         }
         Some(left)
+    }
+
+    fn parse_cast(&mut self) -> Option<Expression> {
+        let mut expression = self.parse_unary()?;
+        while self.eat(TokenKind::As).is_some() {
+            let ty = self.parse_type_ref()?;
+            let span = self.join(expression.span(), ty.span);
+            expression = Expression {
+                kind: ExpressionKind::Cast {
+                    expression: Box::new(expression),
+                    ty,
+                },
+                span,
+            };
+        }
+        Some(expression)
     }
 
     fn parse_unary(&mut self) -> Option<Expression> {

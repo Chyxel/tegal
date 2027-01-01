@@ -300,14 +300,20 @@ whose address is taken are pre-scanned from `AddressOfLocal` and stored in expli
 stack slots (8 bytes on the supported 64-bit hosts) accessed with `stack_load`/
 `stack_store` and addressed with `stack_addr`; other locals remain Cranelift SSA
 variables. `LoadIndirect`/`StoreIndirect` emit Cranelift `load`/`store`, and pointer
-comparisons use integer comparisons. `@Extern("symbol")` methods are declared as imported
+comparisons use integer comparisons (pointer ordering uses unsigned integer
+comparisons; ADR 0024). `@Extern("symbol")` methods are declared as imported
 symbols (`Linkage::Import`) with a signature from `ObjectModule::make_signature()` (the
 target's default C ABI calling convention); identical repeated declarations share one
 imported symbol and conflicting signatures are rejected as a backend error.
 `tegalc build --object <PATH>` passes extra precompiled native object files to the
-system C compiler driver alongside the generated object and runtime. Pointer arithmetic,
-casts, function pointers, variadic declarations, extern data, inline assembly, C
-layout/struct ABI rules, and pointer lifetime tracking remain unimplemented; escape
+system C compiler driver alongside the generated object and runtime. ADR 0024 adds
+explicit `as` casts through `MirInstruction::Cast` (extended scalar conversions in the
+backend), pointer arithmetic through scaled offset multiplication and pointer-typed
+`Binary` add/subtract, pointer difference through pointer subtraction into `isize` with
+signed division by the element size, and unsigned pointer comparisons. Function
+pointers, variadic declarations, extern data, inline assembly, C layout/struct ABI
+rules, floating/reference casts, arrays, and pointer lifetime tracking remain
+unimplemented; escape
 handling is conservative, so reference-typed address-of or indirect operations keep
 reference allocations on the heap and suppress `FreeObject`/`DropObject`, which can leak
 explicit `heap` objects in that function. Final

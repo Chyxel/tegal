@@ -274,6 +274,9 @@ fn expression_text(expression: &Expression) -> String {
             expression_text(target),
             expression_text(value)
         ),
+        ExpressionKind::Cast { expression, ty } => {
+            format!("cast({}, {})", expression_text(expression), type_text(ty))
+        }
         ExpressionKind::Move(inner) => format!("move({})", expression_text(inner)),
     }
 }

@@ -30,9 +30,10 @@ const PREC_EQUALITY: u8 = 7;
 const PREC_RELATIONAL: u8 = 8;
 const PREC_ADDITIVE: u8 = 9;
 const PREC_MULTIPLICATIVE: u8 = 10;
-const PREC_UNARY: u8 = 11;
-const PREC_POSTFIX: u8 = 12;
-const PREC_PRIMARY: u8 = 13;
+const PREC_CAST: u8 = 11;
+const PREC_UNARY: u8 = 12;
+const PREC_POSTFIX: u8 = 13;
+const PREC_PRIMARY: u8 = 14;
 
 /// Formats a parsed compilation unit into canonical Tegal source text.
 ///
@@ -511,6 +512,11 @@ impl Printer {
                 let _ = write!(self.out, " {} ", operator.symbol());
                 self.write_expr(value, PREC_ASSIGNMENT);
             }
+            ExpressionKind::Cast { expression, ty } => {
+                self.write_expr(expression, PREC_CAST);
+                self.out.push_str(" as ");
+                self.out.push_str(&type_text(ty));
+            }
             ExpressionKind::Move(inner) => {
                 self.out.push_str("move ");
                 self.write_expr(inner, PREC_UNARY);
@@ -584,6 +590,7 @@ fn expression_precedence(expression: &Expression) -> u8 {
     match &expression.kind {
         ExpressionKind::Assignment { .. } => PREC_ASSIGNMENT,
         ExpressionKind::Binary { operator, .. } => binary_precedence(*operator),
+        ExpressionKind::Cast { .. } => PREC_CAST,
         ExpressionKind::Unary { .. } | ExpressionKind::Move(_) => PREC_UNARY,
         ExpressionKind::FieldAccess { .. } | ExpressionKind::Call { .. } => PREC_POSTFIX,
         ExpressionKind::Literal(_)

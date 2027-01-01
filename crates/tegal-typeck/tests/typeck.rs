@@ -5271,3 +5271,487 @@ class A {
 "#,
     );
 }
+
+#[test]
+fn integer_and_pointer_casts_lower_to_hir_and_validate_operand_types() {
+    let unit = check_ok(
+        r#"class A {
+    long widen(int value) {
+        return value as long;
+    }
+
+    int narrow(long value) {
+        return value as int;
+    }
+
+    int chain(int value) {
+        return (value as u8) as int;
+    }
+
+    ptr<u8> bytes(ptr<int> pointer) {
+        unsafe {
+            return pointer as ptr<u8>;
+        }
+    }
+
+    ptr<int> restore(ptr<const int> pointer) {
+        unsafe {
+            return pointer as ptr<int>;
+        }
+    }
+
+    usize address(ptr<int> pointer) {
+        unsafe {
+            return pointer as usize;
+        }
+    }
+
+    ptr<int> from_address(usize address) {
+        unsafe {
+            return address as ptr<int>;
+        }
+    }
+}
+"#,
+    );
+    let widen = method(&unit, 0, "widen");
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &widen.body.as_ref().unwrap().statements[0]
+    else {
+        panic!("expected return");
+    };
+    let HirExprKind::Cast { expression, ty } = &value.kind else {
+        panic!("expected cast expression");
+    };
+    assert_eq!(ty.to_string(), "long");
+    assert_eq!(expression.ty.to_string(), "int");
+    assert_eq!(value.ty.to_string(), "long");
+
+    let narrow = method(&unit, 0, "narrow");
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &narrow.body.as_ref().unwrap().statements[0]
+    else {
+        panic!("expected return");
+    };
+    assert!(matches!(
+        &value.kind,
+        HirExprKind::Cast { ty, .. } if ty.to_string() == "int"
+    ));
+
+    assert_has_code(
+        r#"class A {
+    int f() {
+        String text = "x";
+        return text as int;
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class Box {
+}
+
+class A {
+    int f() {
+        Box box = new Box();
+        return box as int;
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    int f(boolean flag) {
+        return flag as int;
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    int f() {
+        return 1.5 as int;
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    ptr<int> f(ptr<int> pointer) {
+        unsafe {
+            return null as ptr<int>;
+        }
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    float f(ptr<int> pointer) {
+        unsafe {
+            return pointer as float;
+        }
+    }
+}
+"#,
+        "TGL-E2034",
+    );
+    assert_has_code(
+        r#"class A {
+    ptr<int> f(ptr<const int> pointer) {
+        return pointer as ptr<int>;
+    }
+}
+"#,
+        "TGL-E2028",
+    );
+}
+
+#[test]
+fn pointer_casts_and_pointer_arithmetic_lower_with_isize_and_pointee_rules() {
+    let unit = check_ok(
+        r#"class A {
+    ptr<int> advance(ptr<int> pointer, int index) {
+        unsafe {
+            ptr<int> next = pointer + index;
+            next += 2;
+            next -= 1;
+            return index + pointer;
+        }
+    }
+
+    isize distance(ptr<int> left, ptr<const int> right) {
+        unsafe {
+            return left - right;
+        }
+    }
+}
+"#,
+    );
+    let advance = method(&unit, 0, "advance");
+    let HirStatement::Unsafe { block, .. } = &advance.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Local { initializer, .. } = &block.statements[0] else {
+        panic!("expected pointer arithmetic local");
+    };
+    let initializer = initializer.as_ref().expect("initializer");
+    assert_eq!(initializer.ty.to_string(), "ptr<int>");
+    let HirExprKind::Binary {
+        operator,
+        left,
+        right,
+    } = &initializer.kind
+    else {
+        panic!("expected pointer addition");
+    };
+    assert!(matches!(operator, tegal_ast::BinaryOperator::Add));
+    assert_eq!(left.ty.to_string(), "ptr<int>");
+    assert_eq!(right.ty.to_string(), "int");
+
+    let distance = method(&unit, 0, "distance");
+    let HirStatement::Unsafe { block, .. } = &distance.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &block.statements[0]
+    else {
+        panic!("expected return");
+    };
+    assert_eq!(value.ty.to_string(), "isize");
+    assert!(matches!(
+        &value.kind,
+        HirExprKind::Binary {
+            operator: tegal_ast::BinaryOperator::Subtract,
+            ..
+        }
+    ));
+
+    for (source, code) in [
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> pointer) {
+        return pointer + 1;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    void f(ptr<int> pointer) {
+        pointer += 1;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    isize f(ptr<int> left, ptr<u8> right) {
+        unsafe {
+            return left - right;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> left, ptr<int> right) {
+        unsafe {
+            return left + right;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> pointer) {
+        unsafe {
+            return pointer + true;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> pointer) {
+        unsafe {
+            return pointer * 2;
+        }
+    }
+}
+"#,
+            "TGL-E2006",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> pointer) {
+        unsafe {
+            pointer += pointer;
+            return pointer;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+    ] {
+        assert_has_code(source, code);
+    }
+    check_ok(
+        r#"class A {
+    ptr<int> f(ptr<int> pointer, int index) {
+        unsafe {
+            pointer += index;
+            pointer -= 1;
+            return pointer;
+        }
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn pointer_ordering_and_pointer_width_cast_rules() {
+    let unit = check_ok(
+        r#"class A {
+    boolean before(ptr<int> left, ptr<const int> right) {
+        unsafe {
+            return left < right;
+        }
+    }
+
+    boolean same(ptr<int> left, ptr<int> right) {
+        return left == right;
+    }
+
+    ptr<int> round_trip(ptr<int> pointer) {
+        unsafe {
+            usize address = pointer as usize;
+            isize signed = pointer as isize;
+            return address as ptr<int>;
+        }
+    }
+}
+"#,
+    );
+    let before = method(&unit, 0, "before");
+    let HirStatement::Unsafe { block, .. } = &before.body.as_ref().unwrap().statements[0] else {
+        panic!("expected unsafe block");
+    };
+    let HirStatement::Return {
+        value: Some(value), ..
+    } = &block.statements[0]
+    else {
+        panic!("expected return");
+    };
+    assert_eq!(value.ty.to_string(), "boolean");
+    assert!(matches!(
+        &value.kind,
+        HirExprKind::Binary {
+            operator: tegal_ast::BinaryOperator::Less,
+            ..
+        }
+    ));
+
+    let round_trip = method(&unit, 0, "round_trip");
+    let HirStatement::Unsafe { block, .. } = &round_trip.body.as_ref().unwrap().statements[0]
+    else {
+        panic!("expected unsafe block");
+    };
+    assert_eq!(block.statements.len(), 3);
+
+    for (source, code) in [
+        (
+            r#"class A {
+    boolean f(ptr<int> left, ptr<int> right) {
+        return left < right;
+    }
+}
+"#,
+            "TGL-E2028",
+        ),
+        (
+            r#"class A {
+    boolean f(ptr<int> left, ptr<u8> right) {
+        unsafe {
+            return left < right;
+        }
+    }
+}
+"#,
+            "TGL-E2006",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(ptr<int> pointer) {
+        unsafe {
+            return pointer as u8;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(u64 address) {
+        unsafe {
+            return address as ptr<int>;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class A {
+    ptr<int> f(int address) {
+        unsafe {
+            return address as ptr<int>;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    ptr<Box> f(ptr<int> pointer) {
+        unsafe {
+            return pointer as ptr<Box>;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    usize f(ptr<Box> pointer) {
+        unsafe {
+            return pointer as usize;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    ptr<Box> f(usize address) {
+        unsafe {
+            return address as ptr<Box>;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    ptr<Box> f(ptr<Box> pointer) {
+        unsafe {
+            return pointer + 1;
+        }
+    }
+}
+"#,
+            "TGL-E2034",
+        ),
+        (
+            r#"class Box {
+}
+
+class A {
+    boolean f(ptr<Box> left, ptr<Box> right) {
+        unsafe {
+            return left < right;
+        }
+    }
+}
+"#,
+            "TGL-E2006",
+        ),
+    ] {
+        assert_has_code(source, code);
+    }
+    check_ok(
+        r#"class A {
+    ptr<int> f(usize address) {
+        unsafe {
+            return address as ptr<int>;
+        }
+    }
+}
+"#,
+    );
+}

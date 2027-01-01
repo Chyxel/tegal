@@ -1469,17 +1469,24 @@ impl FunctionEmitter<'_> {
             return Ok(value);
         }
         let to_cl = mir_cl_type(to, self.pointer_type)?;
-        if from.is_signed_integer()
-            && to.is_signed_integer()
-            && integer_width(to, self.pointer_type) > integer_width(from, self.pointer_type)
-        {
-            return Ok(builder.ins().sextend(to_cl, value));
-        }
-        if from.is_unsigned_integer()
-            && to.is_unsigned_integer()
-            && integer_width(to, self.pointer_type) > integer_width(from, self.pointer_type)
-        {
-            return Ok(builder.ins().uextend(to_cl, value));
+        // Integer and raw-pointer conversions (ADR 0024): explicit casts may
+        // widen with sign or zero extension, narrow, or reinterpret pointers
+        // and pointer-width integers as each other.
+        let from_scalar = from.is_integer() || from == MirType::Pointer;
+        let to_scalar = to.is_integer() || to == MirType::Pointer;
+        if from_scalar && to_scalar {
+            let from_width = integer_width(from, self.pointer_type);
+            let to_width = integer_width(to, self.pointer_type);
+            if from_width == to_width {
+                return Ok(value);
+            }
+            if to_width > from_width {
+                if from.is_signed_integer() {
+                    return Ok(builder.ins().sextend(to_cl, value));
+                }
+                return Ok(builder.ins().uextend(to_cl, value));
+            }
+            return Ok(builder.ins().ireduce(to_cl, value));
         }
         if from.is_signed_integer() && to.is_float() {
             return Ok(builder.ins().fcvt_from_sint(to_cl, value));
@@ -1622,7 +1629,7 @@ impl FunctionEmitter<'_> {
                         _ => unreachable!("comparison match"),
                     };
                     Ok(builder.ins().fcmp(condition, left, right))
-                } else if operand_type.is_integer() {
+                } else if operand_type.is_integer() || operand_type == MirType::Pointer {
                     let signed = operand_type.is_signed_integer();
                     let condition = match (operator, signed) {
                         (MirBinaryOp::Less, true) => IntCC::SignedLessThan,
@@ -2015,6 +2022,11 @@ fn arithmetic(
 ) -> Result<ArithmeticKind, BackendError> {
     if is_float {
         return Ok(ArithmeticKind::Float);
+    }
+    // Raw pointers are pointer-width scalars; only the pointer arithmetic
+    // emitted by MIR lowering reaches here (ADR 0024).
+    if operand_type == MirType::Pointer {
+        return Ok(ArithmeticKind::IntegerUnsigned);
     }
     if !operand_type.is_integer() {
         return Err(BackendError::new(format!(

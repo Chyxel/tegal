@@ -151,10 +151,16 @@ validated by implementation and tests.
    signatures, linked from native objects passed with `tegalc build --object`. Every
    raw-pointer operation and `@Extern` call requires an `unsafe` block or `@Unsafe`
    method (`TGL-E2028`); `@Extern` is implicitly `@Unsafe` and cannot be combined with
-   `@NoHeap`. Pointer arithmetic, pointer/integer casts, unchecked non-pointer casts,
-   function pointers, variadic declarations, extern data, inline assembly, C
-   layout/struct rules, and pointer lifetime tracking remain unimplemented; raw pointers
-   are unchecked boundary values that can dangle, so this subset is not a full
+   `@NoHeap`. ADR 0024 extends that subset with explicit `as` casts (integer
+   narrowing/widening in safe code, and C ABI-compatible pointer casts between C
+   ABI-compatible pointees or to `isize`/`usize` in `unsafe`), scaled pointer
+   arithmetic and compound pointer assignment,
+   `ptr<T> - ptr<T>` element distance, and unsigned pointer ordering comparisons, all
+   pointer-related forms gated by `unsafe` (`TGL-E2028`, `TGL-E2034`). Floating-point,
+   boolean, and reference casts, function pointers, variadic declarations, extern data,
+   inline assembly, C layout/struct rules, arrays/`p[n]` indexing, and pointer
+   lifetime/validity tracking remain unimplemented; raw pointers are unchecked boundary
+   values that can dangle or go out of bounds, so this subset is not a full
    memory-safety claim. Full lifetime/region inference beyond last-use borrow regions,
    reclamation of escaping heap objects, inline aggregate
    embedding and static object storage, and complete ARC/weak coverage remain
@@ -198,9 +204,9 @@ validated by implementation and tests.
   declarations (ADR 0015 fixes the current declaration-modifier subset).
 - Final object representation and ABI beyond the Phase 4 subset in ADR 0011 (including
   virtual tables, calling convention, and symbol mangling).
-- Raw-pointer and C ABI FFI rules beyond the ADR 0022 subset: pointer arithmetic,
-  pointer/integer casts, function pointers, variadic extern declarations, extern
-  data/globals, C struct/layout ABI across FFI, and inline assembly.
+- Raw-pointer and C ABI FFI rules beyond the ADR 0022/ADR 0024 subsets: function
+  pointers, variadic extern declarations, extern data/globals, C struct/layout ABI
+  across FFI, pointer lifetime/validity tracking, and inline assembly.
 - Destructor details beyond the ADR 0020 subset: field drop order, panic/unwind
   behavior, and partially initialized objects.
 - Nullability representation and flow narrowing.

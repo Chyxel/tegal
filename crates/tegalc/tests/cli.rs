@@ -1685,3 +1685,113 @@ fn build_links_and_runs_extern_c_functions_from_an_object_file() {
     assert_eq!(run.stdout, b"42\n42\n");
     assert!(run.stderr.is_empty());
 }
+
+const CASTS_AND_ARITHMETIC_C_SOURCE: &str = r#"static int tegal_values[3] = {10, 20, 30};
+
+int *tegal_values_ptr(void) {
+    return tegal_values;
+}
+
+int tegal_third(void) {
+    return tegal_values[2];
+}
+"#;
+
+const CASTS_AND_ARITHMETIC_PROGRAM: &str = r#"class Native {
+    @Extern("tegal_values_ptr")
+    static ptr<int> values();
+
+    @Extern("tegal_third")
+    static int third();
+}
+
+class Main {
+    public static void main(String[] args) {
+        u8 truncated = 300 as u8;
+        System.out.println(truncated as int);
+        int negative = -1;
+        long widened = negative as long;
+        System.out.println(widened);
+        long big = 4294967297;
+        System.out.println(big as int);
+        unsafe {
+            ptr<int> base = Native.values();
+            System.out.println(*base);
+            ptr<int> second = base + 2;
+            System.out.println(*second);
+            *second = 31;
+            System.out.println(Native.third());
+            isize distance = (base + 2) - base;
+            System.out.println(distance as long);
+            base += 1;
+            System.out.println(*base);
+            base -= 1;
+            System.out.println(*base);
+            usize address = base as usize;
+            ptr<int> restored = address as ptr<int>;
+            System.out.println(*restored);
+            ptr<u8> bytes = base as ptr<u8>;
+            ptr<int> back = bytes as ptr<int>;
+            System.out.println(*back);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_runs_pointer_arithmetic_and_casts_with_extern_c_object() {
+    if !tegal_linker::linker_available() {
+        return;
+    }
+    let Some(compiler) = native_c_compiler() else {
+        return;
+    };
+    let dir = temp_dir("build-pointer-arithmetic");
+    let c_source = dir.join("values.c");
+    let object = dir.join(if cfg!(windows) {
+        "values.obj"
+    } else {
+        "values.o"
+    });
+    let source = dir.join("Main.tgl");
+    let executable = dir.join(exe_name("pointer-arithmetic"));
+    std::fs::write(&c_source, CASTS_AND_ARITHMETIC_C_SOURCE).unwrap();
+    let compile = Command::new(&compiler)
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "C compiler '{compiler}' failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::write(&source, CASTS_AND_ARITHMETIC_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--object")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"44\n-1\n1\n10\n30\n31\n2\n20\n10\n10\n10\n");
+    assert!(run.stderr.is_empty());
+}

@@ -2031,6 +2031,7 @@ fn collect_expr_requests(
             collect_expr_requests(unit, target, requests);
             collect_expr_requests(unit, value, requests);
         }
+        HirExprKind::Cast { expression, .. } => collect_expr_requests(unit, expression, requests),
         HirExprKind::Move(inner) => collect_expr_requests(unit, inner, requests),
         HirExprKind::WeakUpgrade { weak } => collect_expr_requests(unit, weak, requests),
     }
@@ -2043,6 +2044,19 @@ fn zero_const(ty: MirType) -> MirConst {
         MirType::Char => MirConst::Char('\0'),
         MirType::Reference | MirType::Pointer => MirConst::Null,
         _ => MirConst::Integer(0),
+    }
+}
+
+/// Size in bytes of the MIR representation of a value type (ADR 0024). Returns
+/// `None` for `void`, which has no storage representation.
+fn mir_type_size(ty: MirType) -> Option<i64> {
+    match ty {
+        MirType::Void => None,
+        MirType::Boolean | MirType::Byte | MirType::U8 => Some(1),
+        MirType::Short | MirType::U16 => Some(2),
+        MirType::Int | MirType::U32 | MirType::Char | MirType::Float => Some(4),
+        MirType::Long | MirType::U64 | MirType::Double => Some(8),
+        MirType::Isize | MirType::Usize | MirType::Reference | MirType::Pointer => Some(8),
     }
 }
 
@@ -2235,6 +2249,14 @@ struct PendingDrop {
     free: bool,
     /// Explicit shared or weak reference release emitted at scope exit.
     release: Option<MirReleaseKind>,
+}
+
+/// A lowered operand of raw-pointer arithmetic: the HIR expression for pointee
+/// inspection plus its MIR local and type (ADR 0024).
+struct PointerOperand<'a> {
+    expression: &'a HirExpr,
+    value: MirLocalId,
+    ty: MirType,
 }
 
 struct FnLower<'a> {
@@ -3534,6 +3556,213 @@ impl<'a> FnLower<'a> {
         Ok(dest)
     }
 
+    /// Lowers an explicit `as` cast (ADR 0024). Unlike [`Self::convert`], an
+    /// explicit cast may narrow integers and reinterpret raw pointers and
+    /// pointer-width integers as each other.
+    fn explicit_cast(
+        &mut self,
+        source: MirLocalId,
+        from: MirType,
+        to: MirType,
+        span: SourceSpan,
+    ) -> Result<MirLocalId, LowerError> {
+        if from == to {
+            return Ok(source);
+        }
+        let scalar = |ty: MirType| ty.is_integer() || ty == MirType::Pointer;
+        if !(scalar(from) && scalar(to)) {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                format!(
+                    "internal MIR lowering error: unsupported explicit cast from '{from}' to '{to}'"
+                ),
+                span,
+            ));
+        }
+        // Always materialise a local of the target type, even when source and
+        // target have the same machine width (for example `ptr<int>` to
+        // `usize`), because later instructions compare MIR local types.
+        let dest = self.declare_local(None, to);
+        self.emit(MirInstruction::Cast { dest, source, span });
+        Ok(dest)
+    }
+
+    fn lower_cast(
+        &mut self,
+        expression: &HirExpr,
+        operand: &HirExpr,
+        target: &Type,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let source = self.lower_value(operand)?;
+        let source_ty = self.value_type(operand)?;
+        let target_ty = map_type(self.unit, target).ok_or_else(|| {
+            LowerError::new(
+                "TGL-E3001",
+                format!(
+                    "cast target type '{}' is not supported by code generation yet",
+                    target
+                ),
+                expression.span,
+            )
+        })?;
+        let converted = self.explicit_cast(source, source_ty, target_ty, expression.span)?;
+        Ok(Some(converted))
+    }
+
+    fn lower_pointer_arithmetic(
+        &mut self,
+        expression: &HirExpr,
+        operator: BinaryOperator,
+        left: PointerOperand<'_>,
+        right: PointerOperand<'_>,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let span = expression.span;
+        let result_ty = self.value_type(expression)?;
+        if result_ty == MirType::Pointer {
+            let (pointer_expr, pointer, index, index_ty) = if left.ty == MirType::Pointer {
+                (left.expression, left.value, right.value, right.ty)
+            } else {
+                (right.expression, right.value, left.value, left.ty)
+            };
+            let element_size = self.pointer_element_size(&pointer_expr.ty, span)?;
+            let offset = self.scaled_pointer_offset(index, index_ty, element_size, span)?;
+            let dest = self.declare_local(None, MirType::Pointer);
+            self.emit(MirInstruction::Binary {
+                dest,
+                operator: if operator == BinaryOperator::Add {
+                    MirBinaryOp::Add
+                } else {
+                    MirBinaryOp::Subtract
+                },
+                left: pointer,
+                right: offset,
+                span,
+            });
+            return Ok(Some(dest));
+        }
+        if operator != BinaryOperator::Subtract
+            || left.ty != MirType::Pointer
+            || right.ty != MirType::Pointer
+        {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: unsupported pointer arithmetic".to_owned(),
+                span,
+            ));
+        }
+        let element_size = self.pointer_element_size(&left.expression.ty, span)?;
+        let raw = self.declare_local(None, MirType::Pointer);
+        self.emit(MirInstruction::Binary {
+            dest: raw,
+            operator: MirBinaryOp::Subtract,
+            left: left.value,
+            right: right.value,
+            span,
+        });
+        let mut distance = self.explicit_cast(raw, MirType::Pointer, MirType::Isize, span)?;
+        if element_size != 1 {
+            let divisor = self.declare_local(None, MirType::Isize);
+            self.emit(MirInstruction::Const {
+                dest: divisor,
+                value: MirConst::Integer(element_size),
+                span,
+            });
+            let quotient = self.declare_local(None, MirType::Isize);
+            self.emit(MirInstruction::Binary {
+                dest: quotient,
+                operator: MirBinaryOp::Divide,
+                left: distance,
+                right: divisor,
+                span,
+            });
+            distance = quotient;
+        }
+        Ok(Some(distance))
+    }
+
+    fn pointer_element_size(&self, pointer_ty: &Type, span: SourceSpan) -> Result<i64, LowerError> {
+        let TypeKind::Pointer { target, .. } = &pointer_ty.kind else {
+            return Err(LowerError::new(
+                "TGL-E3003",
+                "internal MIR lowering error: pointer arithmetic on a non-pointer type".to_owned(),
+                span,
+            ));
+        };
+        map_type(self.unit, target)
+            .and_then(mir_type_size)
+            .ok_or_else(|| {
+                LowerError::new(
+                    "TGL-E3001",
+                    format!(
+                        "pointer arithmetic on 'ptr<{target}>' is not supported by code generation yet"
+                    ),
+                    span,
+                )
+            })
+    }
+
+    /// Returns a raw-pointer local holding `index * element_size` bytes so the
+    /// offset can be added to a pointer-typed local.
+    fn scaled_pointer_offset(
+        &mut self,
+        index: MirLocalId,
+        index_ty: MirType,
+        element_size: i64,
+        span: SourceSpan,
+    ) -> Result<MirLocalId, LowerError> {
+        let mut scaled = self.explicit_cast(index, index_ty, MirType::Usize, span)?;
+        if element_size != 1 {
+            let factor = self.declare_local(None, MirType::Usize);
+            self.emit(MirInstruction::Const {
+                dest: factor,
+                value: MirConst::Integer(element_size),
+                span,
+            });
+            let product = self.declare_local(None, MirType::Usize);
+            self.emit(MirInstruction::Binary {
+                dest: product,
+                operator: MirBinaryOp::Multiply,
+                left: scaled,
+                right: factor,
+                span,
+            });
+            scaled = product;
+        }
+        self.explicit_cast(scaled, MirType::Usize, MirType::Pointer, span)
+    }
+
+    fn lower_pointer_compound_assignment(
+        &mut self,
+        expression: &HirExpr,
+        place: &AssignmentPlace,
+        operator: AssignmentOperator,
+        target: &HirExpr,
+        value: &HirExpr,
+    ) -> Result<Option<MirLocalId>, LowerError> {
+        let span = expression.span;
+        let element_size = self.pointer_element_size(&target.ty, span)?;
+        let value_local = self.lower_value(value)?;
+        let value_ty = self.value_type(value)?;
+        let offset = self.scaled_pointer_offset(value_local, value_ty, element_size, span)?;
+        let old = self.declare_local(None, MirType::Pointer);
+        self.load_place(place, old, span);
+        let result = self.declare_local(None, MirType::Pointer);
+        let binary_operator = if operator == AssignmentOperator::AddAssign {
+            MirBinaryOp::Add
+        } else {
+            MirBinaryOp::Subtract
+        };
+        self.emit(MirInstruction::Binary {
+            dest: result,
+            operator: binary_operator,
+            left: old,
+            right: offset,
+            span,
+        });
+        self.store_place(place, result, span);
+        Ok(Some(result))
+    }
+
     fn lower_expr(&mut self, expression: &HirExpr) -> Result<Option<MirLocalId>, LowerError> {
         match &expression.kind {
             HirExprKind::Literal(literal) => self.lower_literal(literal, expression),
@@ -3603,6 +3832,10 @@ impl<'a> FnLower<'a> {
                 operator,
                 value,
             } => self.lower_assignment(expression, target, *operator, value),
+            HirExprKind::Cast {
+                expression: inner,
+                ty,
+            } => self.lower_cast(expression, inner, ty),
             HirExprKind::Move(inner) => self.lower_expr(inner),
             HirExprKind::WeakUpgrade { weak } => {
                 let weak_local = self.lower_value(weak)?;
@@ -4000,6 +4233,24 @@ impl<'a> FnLower<'a> {
                 let left_ty = self.value_type(left)?;
                 let right_value = self.lower_value(right)?;
                 let right_ty = self.value_type(right)?;
+                if matches!(operator, BinaryOperator::Add | BinaryOperator::Subtract)
+                    && (left_ty == MirType::Pointer || right_ty == MirType::Pointer)
+                {
+                    return self.lower_pointer_arithmetic(
+                        expression,
+                        operator,
+                        PointerOperand {
+                            expression: left,
+                            value: left_value,
+                            ty: left_ty,
+                        },
+                        PointerOperand {
+                            expression: right,
+                            value: right_value,
+                            ty: right_ty,
+                        },
+                    );
+                }
                 let is_comparison = matches!(
                     operator,
                     BinaryOperator::Equal
@@ -4399,6 +4650,22 @@ impl<'a> FnLower<'a> {
                             .to_owned(),
                         expression.span,
                     ));
+                }
+                if target_ty == MirType::Pointer {
+                    if !matches!(
+                        operator,
+                        AssignmentOperator::AddAssign | AssignmentOperator::SubtractAssign
+                    ) {
+                        return Err(LowerError::new(
+                            "TGL-E3003",
+                            "internal MIR lowering error: unsupported pointer compound assignment"
+                                .to_owned(),
+                            expression.span,
+                        ));
+                    }
+                    return self.lower_pointer_compound_assignment(
+                        expression, &place, operator, target, value,
+                    );
                 }
                 let old = self.declare_local(None, target_ty);
                 self.load_place(&place, old, expression.span);

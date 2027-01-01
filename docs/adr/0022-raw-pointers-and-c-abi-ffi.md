@@ -124,10 +124,16 @@ for matching the C ABI signatures it declares.
 
 ## Limitations (explicitly not implemented)
 
+ADR 0024 extends this slice with explicit `as` casts, scaled pointer arithmetic and
+compound assignment, pointer difference, and pointer ordering comparisons. The
+limitations below remain open unless noted there.
+
 - No pointer arithmetic (`p + n`, `p[n]`, pointer difference), no `ptr<T>`/`ptr<U>`
   casts, no integer/pointer (`isize`/`usize`) casts, and no unchecked casts of any kind;
   any such expression is rejected by the current type checker or is not expressible in
-  the grammar.
+  the grammar (superseded by ADR 0024 for the cast and arithmetic forms it lists;
+  arrays, `p[n]` indexing, floating/boolean/reference casts, and non-C-ABI pointee
+  arithmetic remain unimplemented).
 - No function-pointer types, variadic `@Extern` declarations, extern global variables or
   constants, inline assembly, or `@Extern` annotations on fields/types; no C struct/
   union layout, packing, alignment, or by-value aggregate FFI rules. Only scalar C ABI

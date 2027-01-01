@@ -776,6 +776,13 @@ pub enum ExpressionKind {
         /// The assigned value expression.
         value: Box<Expression>,
     },
+    /// An explicit cast such as `address as usize` or `value as ptr<int>`.
+    Cast {
+        /// The value being cast.
+        expression: Box<Expression>,
+        /// The target type after `as`.
+        ty: TypeRef,
+    },
     /// An explicit ownership move such as `move user`.
     Move(Box<Expression>),
 }

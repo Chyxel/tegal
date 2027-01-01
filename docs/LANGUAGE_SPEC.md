@@ -66,9 +66,11 @@ Proposed types:
 - `String` (standard-library owned string type)
 
 Raw pointer types `ptr<T>` (read/write pointee) and `ptr<const T>` (read-only pointee)
-are an initial Phase 5 subset (ADR 0022); see §13.
+are an initial Phase 5 subset (ADR 0022), extended with explicit `as` casts and raw
+pointer arithmetic in ADR 0024; see §13.
 
-Exact overflow, cast, ABI, and Unicode rules must be specified before stabilization.
+Exact overflow rules, conversions beyond the ADR 0024 `as` subset, ABI, and Unicode
+rules must be specified before stabilization.
 
 ## 4. Bindings
 
@@ -466,15 +468,37 @@ and C ABI FFI declarations to that gate:
   nullable or array element types (`TGL-E2005`). `ptr<T>` converts implicitly to
   `ptr<const T>`; the reverse conversion is rejected (`TGL-E2006`). `null` is assignable to
   any pointer type and comparable with a pointer; pointer equality requires identical
-  pointee types and other pointer operators are rejected (`TGL-E2006`). Pointer types have
+  pointee types, pointer ordering comparisons (`<`, `<=`, `>`, `>=`) require identical
+  C ABI-compatible pointee types and an `unsafe` block or `@Unsafe` method
+  (`TGL-E2028`), and other pointer operators are rejected (`TGL-E2006`). Pointer types have
   no members (`TGL-E2007`) and cannot be printed (`TGL-E2006`).
 - **Address-of and dereference.** `&local` produces `ptr<const T>` and `&mut local`
   produces `ptr<T>`; only local variables and parameters are addressable, `&mut` on a
   `final` local is rejected (`TGL-E2008`), and borrow/`shared`/`weak` bindings cannot be
   addressed (`TGL-E2034`). `*p` reads the pointee and `*p = value` writes through a
   `ptr<T>`; writing through `ptr<const T>` or dereferencing a non-pointer is rejected
-  (`TGL-E2034`). Every address-of, dereference, indirect write, and `@Extern` call
-  requires an `unsafe` block or `@Unsafe` method (`TGL-E2028`).
+  (`TGL-E2034`). Every address-of, dereference, indirect write, pointer cast, pointer
+  arithmetic operation, compound pointer assignment, pointer ordering comparison, and
+  `@Extern` call requires an `unsafe` block or `@Unsafe` method (`TGL-E2028`).
+- **Casts (`as`).** `expression as Type` is an explicit value cast (ADR 0024). Casts
+  bind tighter than multiplicative operators and looser than unary operators, and chain
+  left-to-right. Integer-to-integer casts between integer primitives widen with sign or
+  zero extension according to the source signedness and narrow by truncation with no
+  overflow trap. Pointer-to-pointer casts may change the pointee type and pointer
+  constness; pointer-to-integer and integer-to-pointer casts must use `isize` or `usize`.
+  Every pointer cast requires the pointer's pointee to be C ABI-compatible and requires
+  `unsafe` (`TGL-E2028`). All other casts (floating point, `boolean`, `char`, classes,
+  interfaces, `String`, structs, enums, arrays, `null`, or non-C-ABI pointees) are
+  rejected (`TGL-E2034`). A cast result is a value, not an lvalue.
+- **Pointer arithmetic.** In `unsafe` code, `ptr<T> + integer`, `integer + ptr<T>`,
+  `ptr<T> - integer`, and compound `+=`/`-=` produce `ptr<T>` scaled by the static byte
+  size of `T`; signed indices are sign-extended, unsigned indices are zero-extended, and
+  arithmetic wraps at machine width. `ptr<T> - ptr<T>` with identical pointee types
+  (constness ignored) produces `isize` element distance (byte difference divided by the
+  element size). `T` must be a C ABI-compatible scalar or pointer type with known size;
+  invalid operand combinations and non-C-ABI pointees are rejected (`TGL-E2034`), and
+  other operators on pointers remain `TGL-E2006`. Pointer arithmetic has no bounds,
+  validity, alignment, or lifetime checks.
 - **Extern declarations.** `@Extern("symbol")` is accepted on bodyless, non-abstract,
   static class methods only and requires a valid C identifier symbol argument
   (`TGL-E2034`; duplicate annotations `TGL-E2003`). `@Extern` methods are implicitly
@@ -485,16 +509,18 @@ and C ABI FFI declarations to that gate:
   classes, interfaces, structs, and enums are rejected (`TGL-E2034`). External symbols
   are supplied by precompiled native object files passed with
   `tegalc build --object <PATH>`.
-- **Limitations.** Pointer arithmetic, pointer/integer casts, pointer-to-pointer casts
-  other than `ptr<T>` to `ptr<const T>`, unchecked casts, function-pointer types,
-  variadic C declarations, extern data/globals, inline assembly, and C layout/struct ABI
-  rules remain unimplemented. Raw pointers are not lifetime- or validity-checked; they
-  may be null or dangle, and `unsafe` code is responsible for upholding pointer and C ABI
-  invariants. Escape analysis treats address-of a reference-typed local (and
-  reference-typed indirect loads/stores) as a conservative escape for all references in
-  the function, so explicit `heap` objects in such functions are never freed and leak in
-  this subset (ADR 0022); address-of a primitive local does not trigger this. This is an
-  initial subset, not a full memory-safety claim.
+- **Limitations.** Floating-point/boolean/reference casts, function-pointer types,
+  variadic C declarations, extern data/globals, inline assembly, C layout/struct ABI
+  rules, arrays and `p[n]` indexing, pointer arithmetic over non-C-ABI pointees, and
+  pointer lifetime/validity tracking remain unimplemented. Raw pointers are not
+  lifetime- or validity-checked; they may be null or dangle, pointer arithmetic may
+  form out-of-bounds or dangling pointers, and `unsafe` code is responsible for
+  upholding pointer and C ABI invariants. Escape analysis treats address-of a
+  reference-typed local (and reference-typed indirect loads/stores) as a conservative
+  escape for all references in the function, so explicit `heap` objects in such
+  functions are never freed and leak in this subset (ADR 0022); address-of a primitive
+  local does not trigger this. This is an initial subset, not a full memory-safety
+  claim.
 
 ## 14. Concurrency
 

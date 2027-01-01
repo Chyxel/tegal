@@ -298,6 +298,7 @@ impl<'a> Analyzer<'a> {
                 self.collect_expr_uses(target, used);
                 self.collect_expr_uses(value, used);
             }
+            HirExprKind::Cast { expression, .. } => self.collect_expr_uses(expression, used),
             HirExprKind::Move(inner) => self.collect_expr_uses(inner, used),
             HirExprKind::WeakUpgrade { weak } => self.collect_expr_uses(weak, used),
         }
@@ -614,6 +615,7 @@ impl<'a> Analyzer<'a> {
                 operator,
                 value,
             } => self.assignment(target, *operator, value),
+            HirExprKind::Cast { expression, .. } => self.expr(expression),
             HirExprKind::Move(inner) => self.move_expression(inner, expression.span),
             HirExprKind::WeakUpgrade { weak } => match &weak.kind {
                 HirExprKind::Local(id) if self.ownership_of(*id) == Some(OwnershipKind::Weak) => {
@@ -1426,6 +1428,7 @@ fn summarize_expr(expression: &HirExpr, summary: &mut BodySummary) {
             summarize_expr(target, summary);
             summarize_expr(value, summary);
         }
+        HirExprKind::Cast { expression, .. } => summarize_expr(expression, summary),
         HirExprKind::Move(inner) => summarize_expr(inner, summary),
         HirExprKind::WeakUpgrade { weak } => summarize_expr(weak, summary),
     }
@@ -1611,6 +1614,7 @@ impl<'a> NoHeapVerifier<'a> {
                 self.expr(target);
                 self.expr(value);
             }
+            HirExprKind::Cast { expression, .. } => self.expr(expression),
             HirExprKind::Move(inner) => self.expr(inner),
             HirExprKind::WeakUpgrade { weak } => self.expr(weak),
         }

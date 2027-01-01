@@ -1,6 +1,6 @@
 # Kamus Keyword Lexer Tegal (`lib.rs`)
 
-Pemetaan 1-ke-1 dari 53 keyword bahasa Inggris di `keyword_kind()` ke Bahasa Tegalan-Ngapak (1 kata).
+Pemetaan 1-ke-1 dari 54 keyword bahasa Inggris di `keyword_kind()` ke Bahasa Tegalan-Ngapak (1 kata).
 
 ## 1. Struktur File & OOP
 
@@ -76,6 +76,7 @@ Pemetaan 1-ke-1 dari 53 keyword bahasa Inggris di `keyword_kind()` ke Bahasa Teg
 | `TokenKind` | Saat Ini (`lib.rs`) | Tegalan-Ngapak     | Catatan                                                            |
 | :---------- | :------------------ | :----------------- | :----------------------------------------------------------------- |
 | `Move`      | `move`              | `pindhah`          | Pindah ownership                                                   |
+| `As`        | `as`                | `dadi`             | Cast eksplisit dan konversi tipe (ADR 0024)                        |
 | `Borrow`    | `borrow`            | `nyilih`           | Pinjam referensi                                                   |
 | `Mut`       | `mut`               | `owah`             | Dapat diubah (`mutable`)                                           |
 | `Shared`    | `shared`            | `bareng`           | Referensi bersama                                                  |

@@ -2125,3 +2125,211 @@ class Main {
         "an object whose address is taken may escape through the pointer"
     );
 }
+
+#[test]
+fn casts_and_pointer_arithmetic_lower_to_typed_instructions() {
+    const PROGRAM: &str = r#"class Main {
+    static u8 truncate(int value) {
+        return value as u8;
+    }
+
+    static ptr<int> advance(ptr<int> base, int index) {
+        unsafe {
+            return base + index;
+        }
+    }
+
+    static isize distance(ptr<int> left, ptr<int> right) {
+        unsafe {
+            return left - right;
+        }
+    }
+
+    static usize address(ptr<int> pointer) {
+        unsafe {
+            return pointer as usize;
+        }
+    }
+
+    public static void main(String[] args) {
+        int seed = 7;
+        System.out.println(truncate(seed));
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+
+    let truncate = function(&unit, "Main.truncate");
+    let cast = truncate
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            MirInstruction::Cast { dest, source, .. } => Some((*dest, *source)),
+            _ => None,
+        })
+        .expect("integer cast instruction");
+    assert_eq!(local_type(truncate, cast.1), MirType::Int);
+    assert_eq!(local_type(truncate, cast.0), MirType::U8);
+
+    let advance = function(&unit, "Main.advance");
+    let mut scaled_pointer_add = false;
+    let mut pointer_add = false;
+    for block in &advance.blocks {
+        for instruction in &block.instructions {
+            if let MirInstruction::Binary {
+                dest,
+                operator: MirBinaryOp::Multiply,
+                left,
+                right,
+                ..
+            } = instruction
+            {
+                assert_eq!(local_type(advance, *left), MirType::Usize);
+                assert_eq!(local_type(advance, *right), MirType::Usize);
+                assert_eq!(local_type(advance, *dest), MirType::Usize);
+                scaled_pointer_add = true;
+            }
+            if let MirInstruction::Binary {
+                dest,
+                operator: MirBinaryOp::Add,
+                left,
+                right,
+                ..
+            } = instruction
+            {
+                assert_eq!(local_type(advance, *left), MirType::Pointer);
+                assert_eq!(local_type(advance, *right), MirType::Pointer);
+                assert_eq!(local_type(advance, *dest), MirType::Pointer);
+                pointer_add = true;
+            }
+        }
+    }
+    assert!(scaled_pointer_add, "index must be scaled by element size");
+    assert!(
+        pointer_add,
+        "pointer addition must operate on pointer locals"
+    );
+
+    let distance = function(&unit, "Main.distance");
+    let mut pointer_difference = false;
+    let mut signed_division = false;
+    for block in &distance.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                MirInstruction::Binary {
+                    dest,
+                    operator: MirBinaryOp::Subtract,
+                    left,
+                    right,
+                    ..
+                } => {
+                    assert_eq!(local_type(distance, *left), MirType::Pointer);
+                    assert_eq!(local_type(distance, *right), MirType::Pointer);
+                    assert_eq!(local_type(distance, *dest), MirType::Pointer);
+                    pointer_difference = true;
+                }
+                MirInstruction::Binary {
+                    operator: MirBinaryOp::Divide,
+                    left,
+                    right,
+                    ..
+                } => {
+                    assert_eq!(local_type(distance, *left), MirType::Isize);
+                    assert_eq!(local_type(distance, *right), MirType::Isize);
+                    signed_division = true;
+                }
+                MirInstruction::Cast { dest, source, .. } => {
+                    assert_eq!(local_type(distance, *source), MirType::Pointer);
+                    assert_eq!(local_type(distance, *dest), MirType::Isize);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        pointer_difference,
+        "pointer subtraction must use raw values"
+    );
+    assert!(
+        signed_division,
+        "element-size scaling must use signed division"
+    );
+
+    let address = function(&unit, "Main.address");
+    let address_cast = address
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            MirInstruction::Cast { dest, source, .. } => Some((*dest, *source)),
+            _ => None,
+        })
+        .expect("pointer to integer cast instruction");
+    assert_eq!(local_type(address, address_cast.1), MirType::Pointer);
+    assert_eq!(local_type(address, address_cast.0), MirType::Usize);
+
+    let text = dump::unit(&unit);
+    assert!(text.contains(" -> u8)"));
+    assert!(text.contains(" -> ptr)"));
+    assert!(text.contains(" -> usize)"));
+}
+
+#[test]
+fn pointer_ordering_lowers_to_pointer_comparisons() {
+    const PROGRAM: &str = r#"class Main {
+    static boolean before(ptr<int> left, ptr<int> right) {
+        unsafe {
+            return left < right;
+        }
+    }
+
+    static boolean same(ptr<int> left, ptr<int> right) {
+        return left == right;
+    }
+
+    public static void main(String[] args) {
+        int seed = 1;
+        System.out.println(seed);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+
+    let before = function(&unit, "Main.before");
+    let ordering = before
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            MirInstruction::Binary {
+                dest,
+                operator: MirBinaryOp::Less,
+                left,
+                right,
+                ..
+            } => Some((*dest, *left, *right)),
+            _ => None,
+        })
+        .expect("pointer ordering instruction");
+    assert_eq!(local_type(before, ordering.0), MirType::Boolean);
+    assert_eq!(local_type(before, ordering.1), MirType::Pointer);
+    assert_eq!(local_type(before, ordering.2), MirType::Pointer);
+
+    let same = function(&unit, "Main.same");
+    assert!(
+        same.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(
+                instruction,
+                MirInstruction::Binary {
+                    operator: MirBinaryOp::Equal,
+                    left,
+                    right,
+                    ..
+                } if local_type(same, *left) == MirType::Pointer
+                    && local_type(same, *right) == MirType::Pointer
+            ))
+    );
+}

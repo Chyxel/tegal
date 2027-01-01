@@ -1,0 +1,27 @@
+class Casts {
+    long widen(int value) {
+        return value as long;
+    }
+
+    int narrow(long value) {
+        return value as int;
+    }
+
+    int precedence(int value) {
+        return -value as long as int + value as u8 as int * 2;
+    }
+
+    int pointers(ptr<int> pointer) {
+        unsafe {
+            ptr<u8> bytes = pointer as ptr<u8>;
+            ptr<int> restored = bytes as ptr<int>;
+            ptr<int> next = restored + 1;
+            ptr<int> previous = next - 1;
+            usize address = pointer as usize;
+            isize distance = next - restored;
+            next += 2;
+            next -= 1;
+            return *previous;
+        }
+    }
+}

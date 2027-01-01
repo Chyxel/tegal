@@ -129,8 +129,8 @@ subset in ADR 0022 (partially complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
-thread-safe variants), and the remaining raw-pointer/FFI rules beyond ADR 0022 remain
-unimplemented):
+thread-safe variants), and the remaining raw-pointer/FFI rules beyond ADR 0022/ADR 0024
+remain unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -174,19 +174,24 @@ unimplemented):
   abstract/interface declarations, require callers to be inside an `unsafe` block or
   another `@Unsafe` method; overrides, implementations, and interface refinements must
   preserve `@Unsafe`; `@Unsafe` cannot be combined with `@NoHeap`; `TGL-E2028`).
-  `unsafe` blocks gate raw-pointer operations and `@Extern` C ABI calls since ADR 0022;
-  unchecked casts and inline assembly are still not implemented.
+  `unsafe` blocks gate raw-pointer operations, pointer `as` casts, pointer arithmetic,
+  and `@Extern` C ABI calls since ADR 0022/ADR 0024; integer `as` casts do not need
+  `unsafe`, and inline assembly is still not implemented.
 - [ ] Raw-pointer operations and C ABI FFI rules (partial: ADR 0022 adds `ptr<T>` and
   `ptr<const T>` types, `&`/`&mut` address-of on locals, `*` read/write dereference,
   pointer null assignment/comparison, `ptr<T>` to `ptr<const T>` conversion, and bodyless
   static class methods annotated `@Extern("symbol")` with C ABI-compatible signatures,
   gated by `unsafe`/`@Unsafe` and linked from native objects passed with
-  `tegalc build --object`; `TGL-E2028`, `TGL-E2034`. Pointer arithmetic,
-  pointer/integer casts, function pointers, variadic declarations, extern data/globals,
-  inline assembly, C layout/struct FFI rules, and pointer lifetime/validity tracking are
-  not implemented; address-of a reference-typed local conservatively disables release/drop
-  for reference allocations in that function and can leave explicit `heap` objects
-  unfreed (a documented leak in this slice)).
+  `tegalc build --object`; `TGL-E2028`, `TGL-E2034`. ADR 0024 adds explicit `as` casts
+  (integer narrowing/widening in safe code; C ABI-compatible pointer casts between
+  C ABI-compatible pointees or to `isize`/`usize` in `unsafe`), scaled pointer arithmetic and compound
+  pointer assignment, `ptr<T> - ptr<T>` element distance, and unsigned pointer ordering
+  comparisons (`TGL-E2028`, `TGL-E2034`, `TGL-E2006`). Function pointers, variadic
+  declarations, extern data/globals, inline assembly, C layout/struct FFI rules,
+  floating/reference casts, arrays/`p[n]` indexing, and pointer lifetime/validity
+  tracking are not implemented; address-of a reference-typed local conservatively
+  disables release/drop for reference allocations in that function and can leave
+  explicit `heap` objects unfreed (a documented leak in this slice)).
 - [x] No-heap transitive call-graph verification (`@NoHeap` on concrete methods rejects
   allocation, constructor/builtin calls, and calls to functions not proven allocation-free;
   abstract/interface `@NoHeap` contracts and preservation by overrides and implementations

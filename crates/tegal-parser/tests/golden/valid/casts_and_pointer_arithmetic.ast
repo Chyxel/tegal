@@ -1,0 +1,23 @@
+unit
+  class Casts
+    method widen(int value): long
+      block
+        return cast(ident(value), long)
+    method narrow(long value): int
+      block
+        return cast(ident(value), int)
+    method precedence(int value): int
+      block
+        return binary(+, cast(cast(unary(-, ident(value)), long), int), binary(*, cast(cast(ident(value), u8), int), int(2)))
+    method pointers(ptr<int> pointer): int
+      block
+        unsafe
+          local-var ptr<u8> bytes = cast(ident(pointer), ptr<u8>)
+          local-var ptr<int> restored = cast(ident(bytes), ptr<int>)
+          local-var ptr<int> next = binary(+, ident(restored), int(1))
+          local-var ptr<int> previous = binary(-, ident(next), int(1))
+          local-var usize address = cast(ident(pointer), usize)
+          local-var isize distance = binary(-, ident(next), ident(restored))
+          expr-stmt assign(+=, ident(next), int(2))
+          expr-stmt assign(-=, ident(next), int(1))
+          return unary(*, ident(previous))

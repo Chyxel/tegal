@@ -53,9 +53,10 @@
 //! - `TGL-E2031`: invalid destructor declaration (`drop` must be a non-static,
 //!   non-abstract instance method of a class with no parameters and a `void`
 //!   return type) or a direct call to a destructor.
-//! - `TGL-E2034`: invalid raw-pointer or `@Extern` declaration/use (pointer type
-//!   restrictions, address-of/dereference rules, `@Extern` declaration shape,
-//!   and C ABI signature restrictions).
+//! - `TGL-E2034`: invalid raw-pointer, cast, or `@Extern` declaration/use (pointer
+//!   type restrictions, address-of/dereference rules, invalid casts and
+//!   raw-pointer arithmetic, `@Extern` declaration shape, and C ABI signature
+//!   restrictions).
 
 use std::collections::{HashMap, HashSet};
 
@@ -3285,6 +3286,10 @@ impl Checker {
                 operator,
                 value,
             } => self.check_assignment(ctx, expression, target, *operator, value),
+            ExpressionKind::Cast {
+                expression: inner,
+                ty,
+            } => self.check_cast(ctx, expression, inner, ty),
             ExpressionKind::Move(inner) => {
                 let lowered = self.check_value(ctx, inner);
                 let ty = lowered.ty.clone();
@@ -4445,6 +4450,11 @@ impl Checker {
         let left = self.check_value(ctx, left_ast);
         let right = self.check_value(ctx, right_ast);
         let ty = match operator {
+            BinaryOperator::Add | BinaryOperator::Subtract
+                if left.ty.is_pointer() || right.ty.is_pointer() =>
+            {
+                self.pointer_arithmetic_result(ctx, &left.ty, &right.ty, operator, expression.span)
+            }
             BinaryOperator::Add
             | BinaryOperator::Subtract
             | BinaryOperator::Multiply
@@ -4481,6 +4491,18 @@ impl Checker {
                 if left.ty.is_error() || right.ty.is_error() {
                     Type::error()
                 } else if promote_numeric(&left.ty, &right.ty).is_some() {
+                    Type::primitive(PrimitiveType::Boolean)
+                } else if left.ty.is_pointer()
+                    && right.ty.is_pointer()
+                    && same_pointer_target(&left.ty, &right.ty)
+                    && is_c_abi_pointer(&left.ty)
+                    && is_c_abi_pointer(&right.ty)
+                {
+                    self.require_unsafe_context(
+                        ctx,
+                        "raw-pointer ordering comparisons require an unsafe block or an @Unsafe method",
+                        expression.span,
+                    );
                     Type::primitive(PrimitiveType::Boolean)
                 } else {
                     self.error(
@@ -4527,6 +4549,137 @@ impl Checker {
         }
     }
 
+    fn check_cast(
+        &mut self,
+        ctx: &mut FnContext,
+        expression: &Expression,
+        operand_ast: &Expression,
+        ty_ref: &TypeRef,
+    ) -> HirExpr {
+        let module = self.module_of(ctx.owner);
+        let target = self.resolve_type(module, ty_ref, &ctx.type_params);
+        let operand = self.check_value(ctx, operand_ast);
+        if target.is_error() || operand.ty.is_error() {
+            return HirExpr::error(expression.span);
+        }
+        let source_pointer = operand.ty.is_pointer();
+        let target_pointer = target.is_pointer();
+        let source_integer = is_integer_operand(&operand.ty);
+        let target_integer = is_integer_operand(&target);
+        let pointer_width = |ty: &Type| {
+            matches!(
+                ty.primitive_type(),
+                Some(PrimitiveType::Isize | PrimitiveType::Usize)
+            )
+        };
+        let source_c_abi = is_c_abi_pointer(&operand.ty);
+        let target_c_abi = is_c_abi_pointer(&target);
+        let allowed = (source_pointer && target_integer && pointer_width(&target) && source_c_abi)
+            || (source_integer && target_pointer && pointer_width(&operand.ty) && target_c_abi)
+            || (source_integer && target_integer)
+            || ((source_pointer && target_pointer) && source_c_abi && target_c_abi);
+        if !allowed {
+            let message = if (source_pointer && target_integer && !pointer_width(&target))
+                || (source_integer && target_pointer && !pointer_width(&operand.ty))
+            {
+                format!(
+                    "cannot cast '{}' to '{}'; pointer/integer casts must use 'isize' or 'usize'",
+                    operand.ty, target
+                )
+            } else if (source_pointer && !source_c_abi) || (target_pointer && !target_c_abi) {
+                format!(
+                    "cannot cast '{}' to '{}'; pointer casts require C ABI-compatible pointee types",
+                    operand.ty, target
+                )
+            } else {
+                format!(
+                    "cannot cast '{}' to '{}'; only integer casts and raw-pointer casts are supported",
+                    operand.ty, target
+                )
+            };
+            self.error("TGL-E2034", message, expression.span);
+            return HirExpr::error(expression.span);
+        }
+        if source_pointer || target_pointer {
+            self.require_unsafe_context(
+                ctx,
+                "raw-pointer casts require an unsafe block or an @Unsafe method",
+                expression.span,
+            );
+        }
+        HirExpr {
+            ty: target.clone(),
+            kind: HirExprKind::Cast {
+                expression: Box::new(operand),
+                ty: target,
+            },
+            span: expression.span,
+        }
+    }
+
+    fn pointer_arithmetic_result(
+        &mut self,
+        ctx: &mut FnContext,
+        left: &Type,
+        right: &Type,
+        operator: BinaryOperator,
+        span: SourceSpan,
+    ) -> Type {
+        if left.is_error() || right.is_error() {
+            return Type::error();
+        }
+        self.require_unsafe_context(
+            ctx,
+            "raw-pointer arithmetic requires an unsafe block or an @Unsafe method",
+            span,
+        );
+        let left_pointer = left.is_pointer();
+        let right_pointer = right.is_pointer();
+        let arithmetic = (left_pointer || right_pointer)
+            && [left, right]
+                .into_iter()
+                .filter(|ty| ty.is_pointer())
+                .all(is_c_abi_pointer);
+        if arithmetic {
+            match operator {
+                BinaryOperator::Add => {
+                    if left_pointer && is_integer_operand(right) {
+                        return left.clone();
+                    }
+                    if right_pointer && is_integer_operand(left) {
+                        return right.clone();
+                    }
+                }
+                BinaryOperator::Subtract => {
+                    if left_pointer && is_integer_operand(right) {
+                        return left.clone();
+                    }
+                    if left_pointer && right_pointer && same_pointer_target(left, right) {
+                        return Type::primitive(PrimitiveType::Isize);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let message = if !arithmetic {
+            format!(
+                "operator '{}' requires pointers to C ABI-compatible types, found '{}' and '{}'",
+                operator.symbol(),
+                left,
+                right
+            )
+        } else {
+            format!(
+                "operator '{}' cannot be applied to raw pointers '{}' and '{}'",
+                operator.symbol(),
+                left,
+                right
+            )
+        };
+        self.error("TGL-E2034", message, span);
+        Type::error()
+    }
+
     fn check_assignment(
         &mut self,
         ctx: &mut FnContext,
@@ -4541,20 +4694,40 @@ impl Checker {
         if operator == AssignmentOperator::Assign {
             self.check_assignable(&target.ty, &value.ty, value_ast.span, "cannot assign value");
         } else if !target.ty.is_error() {
-            let result = match operator {
-                AssignmentOperator::AddAssign
-                | AssignmentOperator::SubtractAssign
-                | AssignmentOperator::MultiplyAssign
-                | AssignmentOperator::DivideAssign
-                | AssignmentOperator::RemainderAssign => {
-                    self.numeric_result(&target.ty, &value.ty, expression.span, operator.symbol())
+            let pointer_compound = target.ty.is_pointer()
+                && matches!(
+                    operator,
+                    AssignmentOperator::AddAssign | AssignmentOperator::SubtractAssign
+                );
+            let result = if pointer_compound {
+                let binary = if operator == AssignmentOperator::AddAssign {
+                    BinaryOperator::Add
+                } else {
+                    BinaryOperator::Subtract
+                };
+                self.pointer_arithmetic_result(ctx, &target.ty, &value.ty, binary, expression.span)
+            } else {
+                match operator {
+                    AssignmentOperator::AddAssign
+                    | AssignmentOperator::SubtractAssign
+                    | AssignmentOperator::MultiplyAssign
+                    | AssignmentOperator::DivideAssign
+                    | AssignmentOperator::RemainderAssign => self.numeric_result(
+                        &target.ty,
+                        &value.ty,
+                        expression.span,
+                        operator.symbol(),
+                    ),
+                    AssignmentOperator::BitAndAssign
+                    | AssignmentOperator::BitOrAssign
+                    | AssignmentOperator::BitXorAssign => self.integer_result(
+                        &target.ty,
+                        &value.ty,
+                        expression.span,
+                        operator.symbol(),
+                    ),
+                    AssignmentOperator::Assign => Type::error(),
                 }
-                AssignmentOperator::BitAndAssign
-                | AssignmentOperator::BitOrAssign
-                | AssignmentOperator::BitXorAssign => {
-                    self.integer_result(&target.ty, &value.ty, expression.span, operator.symbol())
-                }
-                AssignmentOperator::Assign => Type::error(),
             };
             if !result.is_error() && !self.assignable(&target.ty, &result) {
                 self.error(
@@ -5437,6 +5610,10 @@ fn is_c_identifier(text: &str) -> bool {
         && chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
+fn is_c_abi_pointer(ty: &Type) -> bool {
+    matches!(&ty.kind, TypeKind::Pointer { target, .. } if is_c_abi_type(target))
+}
+
 fn is_c_abi_type(ty: &Type) -> bool {
     if ty.array_dimensions > 0 || ty.nullable {
         return false;
@@ -5623,6 +5800,22 @@ fn same_non_nullable_kind(left: &Type, right: &Type) -> bool {
 
 fn is_reference_like(ty: &Type) -> bool {
     ty.array_dimensions > 0 || matches!(ty.kind, TypeKind::Named { .. } | TypeKind::Pointer { .. })
+}
+
+fn same_pointer_target(left: &Type, right: &Type) -> bool {
+    match (&left.kind, &right.kind) {
+        (
+            TypeKind::Pointer {
+                target: left_target,
+                ..
+            },
+            TypeKind::Pointer {
+                target: right_target,
+                ..
+            },
+        ) => left_target == right_target,
+        _ => false,
+    }
 }
 
 fn equality_compatible(left: &Type, right: &Type) -> bool {

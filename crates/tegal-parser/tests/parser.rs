@@ -1445,3 +1445,86 @@ fn malformed_pointer_type_reports_an_error() {
     );
     assert_eq!(unit.declarations.len(), 1);
 }
+
+#[test]
+fn cast_expressions_bind_tighter_than_multiplicative_operators() {
+    let source = r#"class P {
+    long f(int a, int b) {
+        return -a as long + b as u8 as long * 2;
+    }
+}
+"#;
+    let unit = parse_ok(source);
+    let body = method_body(&unit, 0, 0);
+    let Statement::Return {
+        value: Some(returned),
+        ..
+    } = &body.statements[0]
+    else {
+        panic!("expected return");
+    };
+    let ExpressionKind::Binary {
+        left: add_left,
+        operator: add_operator,
+        right: add_right,
+    } = &returned.kind
+    else {
+        panic!("expected additive expression");
+    };
+    assert_eq!(*add_operator, BinaryOperator::Add);
+
+    let ExpressionKind::Cast {
+        expression: negated,
+        ty: long_type,
+    } = &add_left.kind
+    else {
+        panic!("expected cast of unary negation");
+    };
+    assert!(matches!(
+        long_type.kind,
+        TypeRefKind::Primitive(PrimitiveType::Long)
+    ));
+    let ExpressionKind::Unary {
+        operator: UnaryOperator::Negate,
+        operand,
+    } = &negated.kind
+    else {
+        panic!("expected unary negation");
+    };
+    assert!(matches!(
+        operand.kind,
+        ExpressionKind::Identifier(ref ident) if ident.name == "a"
+    ));
+
+    let ExpressionKind::Binary {
+        left: multiply_left,
+        operator: multiply_operator,
+        right: multiply_right,
+    } = &add_right.kind
+    else {
+        panic!("expected multiplicative expression");
+    };
+    assert_eq!(*multiply_operator, BinaryOperator::Multiply);
+    assert!(matches!(
+        multiply_right.kind,
+        ExpressionKind::Literal(Literal::Integer(ref text)) if text == "2"
+    ));
+    let ExpressionKind::Cast {
+        expression: inner_cast,
+        ty: outer_type,
+    } = &multiply_left.kind
+    else {
+        panic!("expected chained casts");
+    };
+    assert!(matches!(
+        outer_type.kind,
+        TypeRefKind::Primitive(PrimitiveType::Long)
+    ));
+    let ExpressionKind::Cast { ty: inner_type, .. } = &inner_cast.kind else {
+        panic!("expected inner cast");
+    };
+    assert!(matches!(
+        inner_type.kind,
+        TypeRefKind::Primitive(PrimitiveType::U8)
+    ));
+}

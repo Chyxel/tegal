@@ -410,6 +410,21 @@ fn formats_pointer_and_extern_declarations() {
 }
 
 #[test]
+fn formats_casts_and_pointer_arithmetic() {
+    let formatted = format_source(
+        FileId::new(0),
+        "class A{static int f(int value,ptr<int> pointer){u8 narrow=value as u8;long wide=value as long*2 as long;int back=narrow as int;long negated=-(value as long);unsafe{ptr<int> next=1+pointer;next-=2;ptr<u8> bytes=pointer as ptr<u8>;return *(next as ptr<int>)-back;}}}",
+    )
+    .unwrap();
+    assert_eq!(
+        formatted,
+        "class A {\n    static int f(int value, ptr<int> pointer) {\n        u8 narrow = value as u8;\n        long wide = value as long * 2 as long;\n        int back = narrow as int;\n        long negated = -(value as long);\n        unsafe {\n            ptr<int> next = 1 + pointer;\n            next -= 2;\n            ptr<u8> bytes = pointer as ptr<u8>;\n            return *(next as ptr<int>) - back;\n        }\n    }\n}\n"
+    );
+    let reparsed = format_source(FileId::new(0), &formatted).unwrap();
+    assert_eq!(reparsed, formatted);
+}
+
+#[test]
 fn comments_are_dropped_by_the_ast_baseline() {
     let formatted = format_source(FileId::new(0), "// leading\nclass A { /* inner */ }\n").unwrap();
     assert_eq!(formatted, "class A {}\n");

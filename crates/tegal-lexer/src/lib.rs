@@ -128,6 +128,8 @@ pub enum TokenKind {
     Super,
     /// `move`
     Move,
+    /// `as`
+    As,
     /// `borrow`
     Borrow,
     /// `mut`
@@ -289,6 +291,7 @@ impl TokenKind {
             Self::This => "keyword 'this'",
             Self::Super => "keyword 'super'",
             Self::Move => "keyword 'move'",
+            Self::As => "keyword 'as'",
             Self::Borrow => "keyword 'borrow'",
             Self::Mut => "keyword 'mut'",
             Self::Shared => "keyword 'shared'",
@@ -1008,6 +1011,7 @@ fn keyword_kind(text: &str) -> Option<TokenKind> {
         "this" => TokenKind::This,
         "super" => TokenKind::Super,
         "move" => TokenKind::Move,
+        "as" => TokenKind::As,
         "borrow" => TokenKind::Borrow,
         "mut" => TokenKind::Mut,
         "shared" => TokenKind::Shared,
@@ -1084,13 +1088,14 @@ mod tests {
         let input = "package import class interface struct enum extends implements public private \
                      protected static final abstract void boolean byte short int long u8 u16 u32 u64 \
                      isize usize float double char var return if else while for do break continue \
-                     true false null new this super move borrow mut shared weak stack heap inline \
+                     true false null new this super move as borrow mut shared weak stack heap inline \
                      unsafe";
         let tokens = kinds_without_eof(input);
-        assert_eq!(tokens.len(), 53);
+        assert_eq!(tokens.len(), 54);
         assert_eq!(tokens[0], TokenKind::Package);
         assert_eq!(tokens[5], TokenKind::Enum);
-        assert_eq!(tokens[52], TokenKind::Unsafe);
+        assert_eq!(tokens[45], TokenKind::As);
+        assert_eq!(tokens[53], TokenKind::Unsafe);
 
         assert_eq!(
             kinds_without_eof("package_name identifier2 _x"),

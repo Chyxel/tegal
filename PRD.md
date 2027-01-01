@@ -22,8 +22,9 @@
 `docs/ROADMAP.md`; current workspace status and commands are in `README.md`. Phases 0–4
 implement initial subsets (ADR 0001–0006, ADR 0008–0011), and Phase 5 adds initial subsets:
 static memory-safety analysis and the `@Unsafe`/`unsafe` boundary gate (ADR 0012), escape
-analysis with automatic stack placement (ADR 0013), and raw-pointer/C ABI FFI rules
-(ADR 0022). The ecosystem primitives in §9 are **proposed / planned** and are not
+analysis with automatic stack placement (ADR 0013), raw-pointer/C ABI FFI rules
+(ADR 0022), and explicit casts and pointer arithmetic in `unsafe` (ADR 0024). The
+ecosystem primitives in §9 are **proposed / planned** and are not
 implemented, mature, or audited.
 
 ## 1. Vision
