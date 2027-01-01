@@ -27,6 +27,12 @@
 //! indirect operations conservatively treat all references as escaping, so
 //! explicit `heap` objects there are never freed and leak in this slice
 //! (ADR 0022).
+//!
+//! `DropObject` markers are kept only when the allocation cannot escape and
+//! every destructor in the allocation's chain has a receiver parameter
+//! (`this`, position zero) that does not escape according to the same
+//! interprocedural summaries; a destructor that may publish its receiver
+//! removes destruction and release for the allocation (ADR 0035).
 
 use crate::{
     MirCallee, MirFunction, MirInstruction, MirLocalId, MirObjectStorage, MirTerminator, MirType,
@@ -100,6 +106,20 @@ fn is_reference(function: &MirFunction, local: MirLocalId) -> bool {
         .locals
         .get(local.raw() as usize)
         .is_some_and(|local| local.ty == MirType::Reference)
+}
+
+/// Whether passing an argument at `position` to `callee` may let the argument
+/// value escape. Unknown callees, external C ABI functions, and missing
+/// summaries count as escaping (ADR 0035).
+fn callee_parameter_escapes(callee: MirCallee, position: usize, summaries: &[Vec<bool>]) -> bool {
+    match callee {
+        MirCallee::Function(function) => summaries
+            .get(function.raw() as usize)
+            .and_then(|summary| summary.get(position))
+            .copied()
+            .unwrap_or(true),
+        MirCallee::External(_) => true,
+    }
 }
 
 /// Whether `function` performs a raw-pointer operation on an object reference
@@ -229,20 +249,13 @@ fn escaping_parameters(
                     mark_escapes(aliases, *value, &mut escaping);
                 }
                 MirInstruction::Call {
-                    callee: MirCallee::Function(callee),
-                    arguments,
-                    ..
+                    callee, arguments, ..
                 } => {
-                    let callee_summary = summaries.get(callee.raw() as usize);
                     for (position, argument) in arguments.iter().enumerate() {
                         if !is_reference(function, *argument) {
                             continue;
                         }
-                        let escapes = callee_summary
-                            .and_then(|summary| summary.get(position))
-                            .copied()
-                            .unwrap_or(true);
-                        if escapes {
+                        if callee_parameter_escapes(*callee, position, summaries) {
                             mark_escapes(aliases, *argument, &mut escaping);
                         }
                     }
@@ -275,6 +288,35 @@ fn mark_escapes(aliases: &[Vec<bool>], local: MirLocalId, escaping: &mut [bool])
     }
 }
 
+/// Whether any `DropObject` marker that targets a local aliasing the
+/// allocation invokes a destructor whose receiver parameter (`this`, position
+/// zero) may escape the destructor (ADR 0035). Every class in the destructor
+/// chain has its own marker, so any escaping destructor disqualifies the whole
+/// chain. Unknown and external destructors count as escaping.
+fn destructor_receiver_escapes(
+    function: &MirFunction,
+    aliases: &[bool],
+    summaries: &[Vec<bool>],
+) -> bool {
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            let MirInstruction::DropObject {
+                object, destructor, ..
+            } = instruction
+            else {
+                continue;
+            };
+            if !aliases.get(object.raw() as usize).copied().unwrap_or(true) {
+                continue;
+            }
+            if callee_parameter_escapes(*destructor, 0, summaries) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn classify_function(
     function: &mut MirFunction,
     summaries: &[Vec<bool>],
@@ -300,22 +342,28 @@ fn classify_function(
             };
             let aliases = allocation_aliases(function, *dest);
             let escapes = aliases_escape(function, &aliases, summaries);
+            let escaping_destructor = destructor_receiver_escapes(function, &aliases, summaries);
             let confined = aliases_confined(function, *dest, &aliases);
             if let Some(slot) = droppable.get_mut(dest.raw() as usize) {
-                *slot = !escapes && confined;
+                *slot = !escapes && !escaping_destructor && confined;
             }
             if *pinned {
                 if matches!(storage, MirObjectStorage::Stack | MirObjectStorage::Inline)
-                    && (block_cyclic || escapes)
+                    && (block_cyclic || escapes || escaping_destructor)
                 {
-                    violations.push((*storage, *span, block_cyclic, escapes));
+                    violations.push((*storage, *span, block_cyclic, escapes, escaping_destructor));
                 }
-                if *storage == MirObjectStorage::Heap && !escapes && confined {
+                if *storage == MirObjectStorage::Heap
+                    && !escapes
+                    && !escaping_destructor
+                    && confined
+                {
                     freeable.push(*dest);
                 }
                 continue;
             }
-            if *storage != MirObjectStorage::Heap || block_cyclic || escapes {
+            if *storage != MirObjectStorage::Heap || block_cyclic || escapes || escaping_destructor
+            {
                 continue;
             }
             stack_sites.push((block_index, instruction_index));
@@ -344,9 +392,11 @@ fn classify_function(
             _ => true,
         });
     }
-    for (storage, span, cyclic, escapes) in violations {
+    for (storage, span, cyclic, escapes, escaping_destructor) in violations {
         let keyword = storage.mnemonic();
-        let reason = if !escapes && cyclic {
+        let reason = if escaping_destructor {
+            "has a destructor that may let 'this' escape"
+        } else if !escapes && cyclic {
             "is allocated in a block that may execute more than once"
         } else {
             "escapes the declaring function"
@@ -477,11 +527,8 @@ fn aliases_escape(function: &MirFunction, aliases: &[bool], summaries: &[Vec<boo
                     }
                 }
                 MirInstruction::Call {
-                    callee: MirCallee::Function(callee),
-                    arguments,
-                    ..
+                    callee, arguments, ..
                 } => {
-                    let callee_summary = summaries.get(callee.raw() as usize);
                     for (position, argument) in arguments.iter().enumerate() {
                         if !is_reference(function, *argument)
                             || !aliases
@@ -491,11 +538,7 @@ fn aliases_escape(function: &MirFunction, aliases: &[bool], summaries: &[Vec<boo
                         {
                             continue;
                         }
-                        let escapes = callee_summary
-                            .and_then(|summary| summary.get(position))
-                            .copied()
-                            .unwrap_or(true);
-                        if escapes {
+                        if callee_parameter_escapes(*callee, position, summaries) {
                             return true;
                         }
                     }
@@ -536,4 +579,218 @@ fn aliases_confined(function: &MirFunction, allocation: MirLocalId, aliases: &[b
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{assign_object_storage, parameter_escape_summaries};
+    use crate::{
+        MirBlock, MirBlockId, MirCallee, MirExternalFunction, MirExternalFunctionId, MirFunction,
+        MirFunctionId, MirInstruction, MirLocal, MirLocalId, MirObjectStorage, MirTerminator,
+        MirType, MirUnit,
+    };
+    use tegal_source::{FileId, SourceSpan};
+
+    fn span() -> SourceSpan {
+        SourceSpan::new(FileId::new(0), 0, 1).expect("valid test span")
+    }
+
+    fn destructor_function() -> MirFunction {
+        let span = span();
+        MirFunction {
+            id: MirFunctionId::new(1),
+            symbol: "tegal_fn_1".to_owned(),
+            name: "Box.drop".to_owned(),
+            exported: false,
+            parameters: vec![MirLocalId::new(0)],
+            locals: vec![MirLocal {
+                id: MirLocalId::new(0),
+                name: Some("this".to_owned()),
+                ty: MirType::Reference,
+                scope: 0,
+            }],
+            scope_parents: vec![0],
+            return_type: MirType::Void,
+            blocks: vec![MirBlock {
+                id: MirBlockId::new(0),
+                instructions: Vec::new(),
+                terminator: MirTerminator::Return { value: None, span },
+            }],
+            span,
+        }
+    }
+
+    fn allocation_unit(destructor: MirCallee, storage: MirObjectStorage, pinned: bool) -> MirUnit {
+        let span = span();
+        let function = MirFunction {
+            id: MirFunctionId::new(0),
+            symbol: "tegal_fn_0".to_owned(),
+            name: "Main.main".to_owned(),
+            exported: false,
+            parameters: Vec::new(),
+            locals: vec![MirLocal {
+                id: MirLocalId::new(0),
+                name: Some("box".to_owned()),
+                ty: MirType::Reference,
+                scope: 0,
+            }],
+            scope_parents: vec![0],
+            return_type: MirType::Void,
+            blocks: vec![MirBlock {
+                id: MirBlockId::new(0),
+                instructions: vec![
+                    MirInstruction::NewObject {
+                        dest: MirLocalId::new(0),
+                        type_id: 1,
+                        size: 8,
+                        storage,
+                        pinned,
+                        span,
+                    },
+                    MirInstruction::DropObject {
+                        object: MirLocalId::new(0),
+                        destructor,
+                        span,
+                    },
+                    MirInstruction::FreeObject {
+                        object: MirLocalId::new(0),
+                        span,
+                    },
+                ],
+                terminator: MirTerminator::Return { value: None, span },
+            }],
+            span,
+        };
+        MirUnit {
+            globals: Vec::new(),
+            externals: vec![MirExternalFunction {
+                id: MirExternalFunctionId::new(0),
+                symbol: "external_release".to_owned(),
+                name: "Native.external_release".to_owned(),
+                parameters: vec![MirType::Reference],
+                return_type: MirType::Void,
+                span,
+            }],
+            functions: vec![function, destructor_function()],
+        }
+    }
+
+    fn marker_counts(unit: &MirUnit) -> (usize, usize) {
+        let main = &unit.functions[0];
+        let drops = main
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| matches!(instruction, MirInstruction::DropObject { .. }))
+            .count();
+        let frees = main
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| matches!(instruction, MirInstruction::FreeObject { .. }))
+            .count();
+        (drops, frees)
+    }
+
+    #[test]
+    fn unresolved_destructor_function_counts_as_escaping() {
+        let mut unit = allocation_unit(
+            MirCallee::Function(MirFunctionId::new(9)),
+            MirObjectStorage::Heap,
+            true,
+        );
+        let diagnostics = assign_object_storage(&mut unit);
+        assert!(diagnostics.is_empty(), "pinned heap must not be rejected");
+        assert_eq!(marker_counts(&unit), (0, 0));
+    }
+
+    #[test]
+    fn external_destructor_counts_as_escaping() {
+        let mut unit = allocation_unit(
+            MirCallee::External(MirExternalFunctionId::new(0)),
+            MirObjectStorage::Heap,
+            true,
+        );
+        let diagnostics = assign_object_storage(&mut unit);
+        assert!(diagnostics.is_empty(), "pinned heap must not be rejected");
+        assert_eq!(marker_counts(&unit), (0, 0));
+    }
+
+    #[test]
+    fn unresolved_destructor_rejects_pinned_frame_storage() {
+        let mut unit = allocation_unit(
+            MirCallee::Function(MirFunctionId::new(9)),
+            MirObjectStorage::Stack,
+            true,
+        );
+        let diagnostics = assign_object_storage(&mut unit);
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.code().as_str() == "TGL-E2030"
+                    && diagnostic.message().contains("destructor")
+            }),
+            "expected destructive TGL-E2030 in {:?}",
+            diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn confined_destructor_keeps_drop_and_free() {
+        let mut unit = allocation_unit(
+            MirCallee::Function(MirFunctionId::new(1)),
+            MirObjectStorage::Heap,
+            true,
+        );
+        let diagnostics = assign_object_storage(&mut unit);
+        assert!(diagnostics.is_empty());
+        assert_eq!(marker_counts(&unit), (1, 1));
+    }
+
+    #[test]
+    fn reference_argument_passed_to_external_callee_escapes() {
+        let span = span();
+        let function = MirFunction {
+            id: MirFunctionId::new(0),
+            symbol: "tegal_fn_0".to_owned(),
+            name: "Native.forward".to_owned(),
+            exported: false,
+            parameters: vec![MirLocalId::new(0)],
+            locals: vec![MirLocal {
+                id: MirLocalId::new(0),
+                name: Some("box".to_owned()),
+                ty: MirType::Reference,
+                scope: 0,
+            }],
+            scope_parents: vec![0],
+            return_type: MirType::Void,
+            blocks: vec![MirBlock {
+                id: MirBlockId::new(0),
+                instructions: vec![MirInstruction::Call {
+                    dest: None,
+                    callee: MirCallee::External(MirExternalFunctionId::new(0)),
+                    arguments: vec![MirLocalId::new(0)],
+                    span,
+                }],
+                terminator: MirTerminator::Return { value: None, span },
+            }],
+            span,
+        };
+        let unit = MirUnit {
+            globals: Vec::new(),
+            externals: vec![MirExternalFunction {
+                id: MirExternalFunctionId::new(0),
+                symbol: "external_release".to_owned(),
+                name: "Native.external_release".to_owned(),
+                parameters: vec![MirType::Reference],
+                return_type: MirType::Void,
+                span,
+            }],
+            functions: vec![function],
+        };
+        let summaries = parameter_escape_summaries(&unit);
+        assert_eq!(summaries[0], vec![true]);
+    }
 }

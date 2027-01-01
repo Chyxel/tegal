@@ -32,6 +32,7 @@ decision** (language semantics or syntax choice for the user).
 | 0031 | Extern data globals (`@Extern("symbol")` static fields) |
 | 0032, 0033 | Reject returning a local address (direct and through local variables) |
 | 0034 | Opaque `ptr<void>` / `ptr<const void>` C `void *` raw pointers |
+| 0035 | Destructor receiver (`this`) escape check for deterministic destruction |
 
 ## 0. Use-after-free from a destructor storing `this`
 
@@ -41,14 +42,20 @@ frame dies (`stack`/`inline`/frame slot), leaving a dangling reference in safe c
 `DropObject` in `crates/tegal-mir/src/escape.rs` is not checked against the
 destructor's own escape summary.
 
-- **P0 Destructor receiver escape summary** — status: **next**; dependencies: existing
-  interprocedural escape summaries in `escape.rs`; ADR: next ADR (0035); tests: MIR
-  escape tests for a destructor storing `this` in a field/static field, a destructor
-  calling a helper that stores `this`, a destructor chain where a base/derived
-  destructor escapes `this`, a virtual call in a destructor that escapes `this`, and
-  a negative (safe) destructor that keeps `this` confined; CLI runtime test asserting
-  the object is not freed while reachable. Unknown callee means `this` may escape.
-  Applies to every destructor in the chain and later to ARC-zero destructors.
+- **P0 Destructor receiver escape summary** — status: **done** (ADR 0035);
+  dependencies: existing interprocedural escape summaries in `escape.rs`; tests:
+  `crates/tegal-mir/tests/mir.rs` (`destructor_storing_this_in_static_field_suppresses_drop_and_free`,
+  `destructor_storing_this_in_instance_field_suppresses_drop_and_free`,
+  `destructor_helper_storing_this_suppresses_drop_and_free`,
+  `destructor_chain_with_escaping_destructor_suppresses_whole_chain`,
+  `virtual_call_in_destructor_that_escapes_this_suppresses_drop_and_free`,
+  `confined_destructor_with_virtual_call_keeps_drop_and_free`,
+  `explicit_frame_storage_with_escaping_destructor_is_rejected`), `escape.rs` unit
+  tests for unknown/external destructor callees and external reference arguments, and
+  `crates/tegalc/tests/cli.rs` `build_does_not_publish_this_from_a_destructor`.
+  Every destructor in the chain must satisfy `E(d, 0) = false`; unknown or external
+  callees count as escaping. ARC-zero destructor invocation is still not implemented;
+  when it is added it must apply the same rule (tracked in the ARC slice below).
 
 ## 1. Heap allocation and deterministic destruction (roadmap checkbox unchecked)
 
@@ -139,7 +146,7 @@ scalar/pointer static fields, inline assembly, C layout/struct FFI rules,
 boolean/reference casts, array types, and pointer lifetime/validity tracking beyond the
 returned-local-address rejections.
 
-- **F1 Pointer taint through memory stores** — status: **next** (after P0); dependencies:
+- **F1 Pointer taint through memory stores** — status: **next**; dependencies:
   ADR 0033 taint; ADR: TBD; tests: typeck rejection tests for returning a local
   address stored in a field, static field, extern global, dereference store, or index
   store and later loaded; negative tests for unrelated stores.

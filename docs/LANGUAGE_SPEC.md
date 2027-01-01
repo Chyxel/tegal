@@ -432,7 +432,9 @@ lexical scope exit, in reverse declaration order, including nested blocks, loops
 `return`, `break`, and `continue`. Non-escaping explicit `heap` locals are also released
 deterministically through `tegal_free` at their lexical scope exit, after the destructor
 chain. Escape analysis keeps destructor calls and releases only when the allocation
-cannot escape the function and no aliasing reference is copied to an outer-scope local.
+cannot escape the function, no aliasing reference is copied to an outer-scope local,
+and every destructor in the chain has a receiver escape summary that does not let
+`this` escape (ADR 0035).
 Escaping heap objects, automatic heap placements that escape, field drop order,
 panic/unwinding behavior, partial-initialization cleanup, and runtime double-destroy
 checks remain unimplemented. A class that declares `drop()` anywhere in its inheritance

@@ -170,6 +170,10 @@ escape the function or their declaring scope are removed from release and never 
 A class may declare the compiler-invoked destructor `void drop()` (ADR 0020); non-escaping
 objects whose class or base class declares one run the most-derived-first destructor
 chain at scope exit in reverse declaration order, before any `tegal_free` release.
+Every destructor in the chain must also keep its receiver (`this`) from escaping:
+a destructor that stores, returns, or passes `this` to an escaping helper or virtual
+call disqualifies the allocation from destruction, release, and frame placement
+(ADR 0035).
 Invalid destructor declarations and direct calls are rejected (`TGL-E2031`). There is no
 field-by-field drop order, partial-initialization cleanup, panic/unwinding protocol, or
 runtime double-destruction check beyond the static confinement rules, and escaping heap

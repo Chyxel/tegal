@@ -1757,6 +1757,337 @@ class Main {
     );
 }
 
+#[test]
+fn destructor_storing_this_in_static_field_suppresses_drop_and_free() {
+    const PROGRAM: &str = r#"class Keep {
+    static Box saved;
+}
+
+class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        Keep.saved = this;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        Box automatic = new Box(1);
+        heap Box pinned = new Box(2);
+        System.out.println(automatic.value + pinned.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert!(
+        drop_objects(main).is_empty(),
+        "a destructor that stores 'this' into a static field must not run"
+    );
+    assert!(
+        free_objects(main).is_empty(),
+        "an allocation whose destructor may publish 'this' must not be freed"
+    );
+    assert_eq!(
+        new_object_storages(main),
+        vec![MirObjectStorage::Heap, MirObjectStorage::Heap],
+        "neither the automatic nor the pinned allocation may be frame-placed"
+    );
+}
+
+#[test]
+fn destructor_storing_this_in_instance_field_suppresses_drop_and_free() {
+    const PROGRAM: &str = r#"class Holder {
+    Box slot;
+}
+
+class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        Holder holder = new Holder();
+        holder.slot = this;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(1);
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert!(
+        drop_objects(main).is_empty(),
+        "a destructor that stores 'this' into a field must not run"
+    );
+    assert!(
+        free_objects(main).is_empty(),
+        "an allocation whose destructor may publish 'this' must not be freed"
+    );
+}
+
+#[test]
+fn destructor_helper_storing_this_suppresses_drop_and_free() {
+    const PROGRAM: &str = r#"class Keep {
+    static Box saved;
+}
+
+class Helper {
+    static void capture(Box box) {
+        Keep.saved = box;
+    }
+}
+
+class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        Helper.capture(this);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(1);
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert!(
+        drop_objects(main).is_empty(),
+        "a destructor that passes 'this' to an escaping helper must not run"
+    );
+    assert!(
+        free_objects(main).is_empty(),
+        "an allocation whose destructor may publish 'this' must not be freed"
+    );
+}
+
+#[test]
+fn destructor_chain_with_escaping_destructor_suppresses_whole_chain() {
+    const BASE_ESCAPES: &str = r#"class Keep {
+    static Base saved;
+}
+
+class Base {
+    void drop() {
+        Keep.saved = this;
+    }
+}
+
+class Derived extends Base {
+    void drop() {
+        System.out.println(1);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Derived derived = new Derived();
+        System.out.println(2);
+    }
+}
+"#;
+    let unit = mir_ok(BASE_ESCAPES);
+    let main = function(&unit, "Main.main");
+    assert!(
+        drop_objects(main).is_empty(),
+        "an escaping base destructor must suppress the whole destructor chain"
+    );
+    assert!(
+        free_objects(main).is_empty(),
+        "a derived allocation with an escaping base destructor must not be freed"
+    );
+
+    const DERIVED_ESCAPES: &str = r#"class Keep {
+    static Derived saved;
+}
+
+class Base {
+    void drop() {
+        System.out.println(1);
+    }
+}
+
+class Derived extends Base {
+    void drop() {
+        Keep.saved = this;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Derived derived = new Derived();
+        System.out.println(2);
+    }
+}
+"#;
+    let unit = mir_ok(DERIVED_ESCAPES);
+    let main = function(&unit, "Main.main");
+    assert!(
+        drop_objects(main).is_empty(),
+        "an escaping derived destructor must suppress the whole destructor chain"
+    );
+    assert!(
+        free_objects(main).is_empty(),
+        "a derived allocation with an escaping destructor must not be freed"
+    );
+}
+
+#[test]
+fn virtual_call_in_destructor_that_escapes_this_suppresses_drop_and_free() {
+    const PROGRAM: &str = r#"class Keep {
+    static LeakyBox saved;
+}
+
+class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        this.publish();
+    }
+
+    void publish() {
+    }
+}
+
+class LeakyBox extends Box {
+    LeakyBox(int value) {
+        super(value);
+    }
+
+    void publish() {
+        Keep.saved = this;
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(1);
+        System.out.println(box.value);
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert!(
+        drop_objects(main).is_empty(),
+        "a virtual call that may publish 'this' must suppress the destructor"
+    );
+    assert!(
+        free_objects(main).is_empty(),
+        "an allocation with a destructor that may publish 'this' must not be freed"
+    );
+}
+
+#[test]
+fn confined_destructor_with_virtual_call_keeps_drop_and_free() {
+    const PROGRAM: &str = r#"class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        this.report();
+    }
+
+    void report() {
+        System.out.println(this.value);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        heap Box box = new Box(5);
+        box.report();
+    }
+}
+"#;
+    let unit = mir_ok(PROGRAM);
+    let main = function(&unit, "Main.main");
+    assert_eq!(
+        drop_objects(main).len(),
+        1,
+        "a destructor that keeps 'this' confined must still run"
+    );
+    assert_eq!(
+        free_objects(main).len(),
+        1,
+        "an allocation with a confined destructor must still be freed"
+    );
+}
+
+#[test]
+fn explicit_frame_storage_with_escaping_destructor_is_rejected() {
+    for (storage, declaration) in [
+        ("stack", "stack Box box = new Box(1);"),
+        ("inline", "inline Box box = new Box(1);"),
+    ] {
+        let program = format!(
+            r#"class Keep {{
+    static Box saved;
+}}
+
+class Box {{
+    int value;
+
+    Box(int value) {{
+        this.value = value;
+    }}
+
+    void drop() {{
+        Keep.saved = this;
+    }}
+}}
+
+class Main {{
+    public static void main(String[] args) {{
+        {declaration}
+        System.out.println(box.value);
+    }}
+}}
+"#
+        );
+        let diagnostics =
+            lower_source(&program).expect_err("escaping destructor must reject frame storage");
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.code().as_str() == "TGL-E2030"
+                    && diagnostic.message().contains("destructor")
+            }),
+            "expected a destructor TGL-E2030 for '{storage}' in {:?}",
+            diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code().as_str(), diagnostic.message()))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 fn instruction_count(function: &MirFunction, predicate: impl Fn(&MirInstruction) -> bool) -> usize {
     function
         .blocks

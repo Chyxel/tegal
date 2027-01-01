@@ -50,6 +50,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0032 — Reject returning the address of a local variable](0032-reject-returned-local-address.md)
 - [0033 — Reject returning a local address held in a local variable](0033-reject-returned-local-address-through-locals.md)
 - [0034 — Opaque void raw pointers (`ptr<void>` / `ptr<const void>`)](0034-void-raw-pointers.md)
+- [0035 — Destructor receiver escape check for deterministic destruction](0035-destructor-receiver-escape.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it

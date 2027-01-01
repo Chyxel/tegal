@@ -137,14 +137,15 @@ indexing in ADR 0025, address-of a pointer index in ADR 0026, address-of an inst
 field in ADR 0027, address-of a dereference in ADR 0028, explicit floating-point
 casts in ADR 0029, address-of a static field in ADR 0030, extern data globals in
 ADR 0031, rejection of directly returned local addresses in ADR 0032, rejection of
-local addresses returned through local variables in ADR 0033, and opaque `ptr<void>`
-raw pointers in ADR 0034 (partially
+local addresses returned through local variables in ADR 0033, opaque `ptr<void>`
+raw pointers in ADR 0034, and the destructor receiver (`this`) escape check in
+ADR 0035 (partially
 complete: the
 exit gate is not yet met; full lifetime/region inference beyond last-use borrow regions,
 reclamation of escaping heap objects, inline aggregate embedding and static object
 storage, complete ARC/weak coverage (fields, parameters, returns, destructor-at-zero, and
 thread-safe variants), and the remaining raw-pointer/FFI rules beyond
-ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033/ADR 0034 remain unimplemented):
+ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031/ADR 0032/ADR 0033/ADR 0034/ADR 0035 remain unimplemented):
 
 - [x] Initialization and definite-assignment analysis (locals with an explicit type may be
   declared without an initializer and are tracked to definite assignment across branches
@@ -170,7 +171,8 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031
   including nested blocks, loops, `return`, `break`, and `continue` (ADR 0016,
   ADR 0017); classes may declare `void drop()`, and non-escaping allocations run the
   derived-first destructor chain at scope exit before any release (ADR 0020;
-  `TGL-E2031`); escaping heap objects and automatic heap placements that escape are
+  `TGL-E2031`), with the destructor receiver escape check in ADR 0035; escaping heap
+  objects and automatic heap placements that escape are
   still never freed, and field drop order, panic/unwind behavior, and partial
   initialization cleanup remain unimplemented).
 - [ ] Inline and static storage (partial: explicit `stack`/`heap`/`inline` local storage

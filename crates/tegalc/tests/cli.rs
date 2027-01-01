@@ -1505,6 +1505,82 @@ fn build_compiles_and_runs_deterministic_destructors() {
     assert_eq!(run.stdout, b"3\n13\n2\n12\n11\n");
 }
 
+const DESTRUCTOR_ESCAPE_PROGRAM: &str = r#"class Keep {
+    static Box saved;
+}
+
+class Box {
+    int value;
+
+    Box(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        Keep.saved = this;
+    }
+}
+
+class Sound {
+    int value;
+
+    Sound(int value) {
+        this.value = value;
+    }
+
+    void drop() {
+        System.out.println(this.value);
+    }
+}
+
+class Main {
+    public static void main(String[] args) {
+        {
+            heap Box box = new Box(7);
+            heap Sound sound = new Sound(3);
+        }
+        if (Keep.saved == null) {
+            System.out.println(1);
+        } else {
+            System.out.println(2);
+        }
+    }
+}
+"#;
+
+#[test]
+fn build_does_not_publish_this_from_a_destructor() {
+    let dir = temp_dir("build-destructor-escape");
+    let source = dir.join("DestructorEscape.tgl");
+    let executable = dir.join(exe_name("destructor_escape"));
+    std::fs::write(&source, DESTRUCTOR_ESCAPE_PROGRAM).unwrap();
+
+    let output = tegalc()
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let run = Command::new(&executable).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        run.stdout, b"3\n1\n",
+        "the escaping destructor must be suppressed while a confined destructor still runs"
+    );
+}
+
 const SHARED_WEAK_PROGRAM: &str = r#"class Box {
     int value;
 
