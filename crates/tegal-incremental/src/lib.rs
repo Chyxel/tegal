@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod dependencies;
+pub mod signature;
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -54,12 +55,22 @@ pub fn content_hashes<'a>(
     unit: &HirUnit,
     source: impl Fn(FileId) -> Option<&'a str>,
 ) -> Result<BTreeMap<DefPath, ContentHash>, HashError> {
+    hash_definitions(unit, source, SCHEMA, |definition| spans(unit, definition))
+}
+
+/// Hashes the tokens of one span per definition, skipping the excluded spans.
+fn hash_definitions<'a>(
+    unit: &HirUnit,
+    source: impl Fn(FileId) -> Option<&'a str>,
+    schema: &[u8],
+    select: impl Fn(DefinitionRef) -> Option<(SourceSpan, Vec<SourceSpan>)>,
+) -> Result<BTreeMap<DefPath, ContentHash>, HashError> {
     let table = DefinitionTable::build(unit).map_err(HashError::Identity)?;
     let mut files: HashMap<FileId, (&str, Vec<Token>)> = HashMap::new();
     let mut hashes = BTreeMap::new();
     for (path, definition) in table.iter() {
         let missing = || HashError::Source(path.clone());
-        let (span, members) = spans(unit, definition).ok_or_else(missing)?;
+        let (span, excluded) = select(definition).ok_or_else(missing)?;
         let file = span.file();
         let (text, tokens) = match files.entry(file) {
             Entry::Occupied(entry) => entry.into_mut(),
@@ -70,13 +81,13 @@ pub fn content_hashes<'a>(
         };
 
         let mut hasher = Sha256::new();
-        hasher.update(SCHEMA);
+        hasher.update(schema);
         let first = tokens.partition_point(|token| token.span().start() < span.start());
         for token in tokens[first..]
             .iter()
             .take_while(|token| token.span().end() <= span.end())
         {
-            if members.iter().any(|member| contains(*member, token.span())) {
+            if excluded.iter().any(|outer| contains(*outer, token.span())) {
                 continue;
             }
             let lexeme = text
