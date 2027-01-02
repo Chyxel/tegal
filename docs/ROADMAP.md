@@ -31,8 +31,9 @@ rejection of directly returned local addresses (ADR 0032), rejection of local
 addresses returned through local variables (ADR 0033), opaque `ptr<void>` raw pointers
 (ADR 0034), the destructor receiver (`this`) escape check (ADR 0035), rejection of
 local addresses returned after memory stores (ADR 0036), and the initial raw-pointer and C ABI
-FFI subset (ADR 0022); the rest of Phase 5,
-Phases 6–8, and Phase 9 (Gresik) have no implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
+FFI subset (ADR 0022). Phase 6 has initial building blocks only (ADR 0037, and proposed
+ADR 0038–0040). The rest of Phases 5 and 6, Phases 7–8, and Phase 9 (Gresik) have no
+implementation yet. Gresik was originally sequenced as Phase 6 immediately after memory safety; it is
 deferred to the end of the roadmap (Phase 9, after self-hosting) so it can be implemented
 in Tegal itself instead of depending on a Rust bootstrap implementation (ADR 0014).
 Phase 7's ecosystem primitives are **proposed / planned** coverage-first scope: not
@@ -269,10 +270,24 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031
 
 ## Phase 6 — Incremental and parallel compiler
 
-- [x] Definition identity model (ADR 0037; not yet consumed by a cache).
-- [ ] Stable content hashing. (**partial**: `tegal-incremental` hashes definition tokens; ADR 0038 is proposed and nothing consumes the hashes yet.)
-- [ ] Query/dependency graph.
-- [ ] Signature vs body dependency tracking.
+Definition identity implemented in ADR 0037, with stable content hashing (proposed ADR
+0038), a direct dependency graph (proposed ADR 0039), and signature hashes (proposed ADR
+0040) in the `tegal-incremental` crate (partially complete: the exit gate is not met;
+`tegalc` uses none of these yet, and no result is cached or reused):
+
+- [x] Definition identity model (`DefPath` names types, fields, methods, and constructors
+  by package and name, independent of file and declaration order; duplicate paths are
+  rejected; ADR 0037; not yet consumed by a cache).
+- [ ] Stable content hashing (partial: SHA-256 over each definition's source tokens,
+  excluding comments, whitespace, and position; imports, referenced definitions, compiler
+  version, target, and flags are not hashed, so it is not a cache key; proposed ADR 0038).
+- [ ] Query/dependency graph (partial: direct references found in typed HIR; there is no
+  query engine, and implicit uses such as destructor calls and dynamic-dispatch overrides
+  are not recorded; proposed ADR 0039).
+- [ ] Signature vs body dependency tracking (partial: signature hashes exclude method and
+  constructor bodies, and a separate graph records the types named by signatures;
+  whole-program escape analysis and `@NoHeap` inference still read callee bodies, so a
+  stable signature does not make reuse safe; proposed ADR 0040).
 - [ ] Persistent cache.
 - [ ] Cache schema versioning.
 - [ ] Parallel scheduling.
