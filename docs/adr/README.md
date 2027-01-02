@@ -52,6 +52,7 @@ ADRs are numbered sequentially in the form `NNNN-short-title.md`.
 - [0034 — Opaque void raw pointers (`ptr<void>` / `ptr<const void>`)](0034-void-raw-pointers.md)
 - [0035 — Destructor receiver escape check for deterministic destruction](0035-destructor-receiver-escape.md)
 - [0036 — Reject returning local addresses stored through fields and pointer stores](0036-local-address-taint-through-memory-stores.md)
+- [0037 — Definition identity model (proposed)](0037-definition-identity-model.md)
 
 ADR 0007 is a **proposed** scope record only; none of its ecosystem primitives is implemented,
 mature, or audited. ADR 0008 is accepted and covers compile-time member visibility only; it
