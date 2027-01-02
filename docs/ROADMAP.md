@@ -269,8 +269,8 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031
 
 ## Phase 6 — Incremental and parallel compiler
 
-- [ ] Definition identity model. (**partial**: `DefPath` and `DefinitionTable` exist and are tested; ADR 0037 is proposed and nothing consumes them yet.)
-- [ ] Stable content hashing.
+- [x] Definition identity model (ADR 0037; not yet consumed by a cache).
+- [ ] Stable content hashing. (**partial**: `tegal-incremental` hashes definition tokens; ADR 0038 is proposed and nothing consumes the hashes yet.)
 - [ ] Query/dependency graph.
 - [ ] Signature vs body dependency tracking.
 - [ ] Persistent cache.

@@ -77,6 +77,9 @@ The workspace contains only crates with implemented content so far:
 - Phase 4 OOP subset: `tegal-hir`, `tegal-typeck`, `tegal-mir`,
   `tegal-backend-cranelift`, and `runtime/tegal_runtime.c` gain the initial object model
   (ADR `docs/adr/0008-member-visibility.md`, ADR `docs/adr/0011-oop-object-model.md`).
+- Phase 6 partial subset: `tegal-hir::identity` and `tegal-incremental` content hashes
+  (ADR `docs/adr/0037-definition-identity-model.md`, proposed ADR
+  `docs/adr/0038-stable-content-hashing.md`); not yet used by `tegalc`.
 - Phase 5 static memory-safety subset: `tegal-typeck` enforces `@Unsafe` method
   contracts and the `unsafe { ... }` call boundary, while `tegal-typeck::safety` checks
   definite assignment, explicit `move`, lexical `borrow`/`borrow mut`, and `@NoHeap`

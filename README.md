@@ -199,6 +199,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `crates/tegal-ast/` — spanned abstract syntax tree and deterministic structural dump.
 - `crates/tegal-parser/` — recursive-descent parser with error recovery and golden tests.
 - `crates/tegal-hir/` — typed HIR with typed IDs and a deterministic structural dump.
+- `crates/tegal-incremental/` — definition content hashes for incremental compilation (ADR 0038, partial; not yet used by `tegalc`).
 - `crates/tegal-typeck/` — name resolution, type checking, HIR lowering, and the initial Phase 5 static memory-safety analysis (`safety.rs`, `@NoHeap`, and the `@Unsafe`/`unsafe` boundary; ADR 0012).
 - `crates/tegal-mir/` — backend-neutral MIR, deterministic MIR lowering/dump, and escape analysis with automatic stack placement (`escape.rs`; ADR 0013).
 - `crates/tegal-backend-cranelift/` — Cranelift native object-file backend for MIR.

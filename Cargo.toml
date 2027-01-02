@@ -8,6 +8,7 @@ members = [
   "crates/tegal-diagnostics",
   "crates/tegal-fmt",
   "crates/tegal-hir",
+  "crates/tegal-incremental",
   "crates/tegal-lexer",
   "crates/tegal-linker",
   "crates/tegal-mir",
@@ -44,11 +45,15 @@ object = { version = "0.39.1", default-features = false, features = [
   "write",
   "std",
 ] }
+# SHA-256 for stable content hashes that do not change between Rust releases
+# (ADR 0038; MIT/Apache-2.0, maintained by RustCrypto).
+sha2 = "0.10"
 tegal-ast = { path = "crates/tegal-ast" }
 tegal-backend-cranelift = { path = "crates/tegal-backend-cranelift" }
 tegal-diagnostics = { path = "crates/tegal-diagnostics" }
 tegal-fmt = { path = "crates/tegal-fmt" }
 tegal-hir = { path = "crates/tegal-hir" }
+tegal-incremental = { path = "crates/tegal-incremental" }
 tegal-lexer = { path = "crates/tegal-lexer" }
 tegal-linker = { path = "crates/tegal-linker" }
 tegal-mir = { path = "crates/tegal-mir" }

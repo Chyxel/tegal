@@ -1,6 +1,6 @@
 # ADR 0037: Definition identity model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Roadmap milestone:** Phase 6 — Incremental and parallel compiler (item "Definition
   identity model")
 
