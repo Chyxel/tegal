@@ -15,6 +15,7 @@ use tegal_ast::{
 use tegal_source::{FileId, SourceSpan};
 
 pub mod dump;
+pub mod identity;
 
 /// Identifies a source module (one source file) within one [`HirUnit`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
