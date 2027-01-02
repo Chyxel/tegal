@@ -116,6 +116,110 @@ fn check_reports_semantic_diagnostics_with_exit_code_one() {
 }
 
 #[test]
+fn check_json_format_reports_empty_diagnostics_for_valid_source() {
+    let path = temp_source(
+        "json-valid.tgl",
+        "package com.example;\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, Tegal!\");\n    }\n}\n",
+    );
+
+    let output = tegalc()
+        .args(["check", "--format=json"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "{\"schemaVersion\":1,\"diagnostics\":[]}\n"
+    );
+}
+
+#[test]
+fn check_json_format_emits_versioned_semantic_diagnostics() {
+    let path = temp_source(
+        "json-semantic-error.tgl",
+        "class A {\n    void f() {\n        int x = \"text\";\n    }\n}\n",
+    );
+
+    let output = tegalc()
+        .args(["check", "--format=json"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.starts_with("{\"schemaVersion\":1,\"diagnostics\":[{"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("\"code\":\"TGL-E2006\""),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("\"severity\":\"error\""),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("\"range\":{\"start\":{\"line\":3,\"column\":17}"),
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("\"related\":[]"), "stdout: {stdout}");
+    assert!(stdout.contains("\"notes\":[]"), "stdout: {stdout}");
+    assert!(stdout.contains("\"suggestions\":[]"), "stdout: {stdout}");
+    assert!(stdout.ends_with("}]}\n"), "stdout: {stdout}");
+}
+
+#[test]
+fn check_json_format_emits_parse_diagnostics_without_semantic_analysis() {
+    let path = temp_source("json-parse-error.tgl", "class A { int ; }");
+
+    let output = tegalc()
+        .args(["check", "--format=json"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.starts_with("{\"schemaVersion\":1,\"diagnostics\":[{"),
+        "stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("\"code\":\"TGL-E1000\""),
+        "stdout: {stdout}"
+    );
+    assert!(!stdout.contains("TGL-E2"), "stdout: {stdout}");
+}
+
+#[test]
+fn check_json_format_keeps_exit_code_two_for_missing_files() {
+    let mut path = std::env::temp_dir();
+    path.push("tegalc-json-missing-source-file.tgl");
+    let _ = std::fs::remove_file(&path);
+
+    let output = tegalc()
+        .args(["check", "--format=json"])
+        .arg(&path)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("failed to read"));
+}
+
+#[test]
 fn check_does_not_run_semantic_analysis_after_parse_errors() {
     let path = temp_source("parse-error-only.tgl", "class A { int ; }");
 

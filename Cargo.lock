@@ -514,6 +514,7 @@ name = "tegalc"
 version = "0.0.1"
 dependencies = [
  "tegal-backend-cranelift",
+ "tegal-diagnostics",
  "tegal-fmt",
  "tegal-hir",
  "tegal-lexer",

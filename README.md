@@ -52,7 +52,8 @@ compilation for single- and multi-file programs (see
 `docs/adr/0034-void-raw-pointers.md`,
 `docs/adr/0035-destructor-receiver-escape.md`, and
 `docs/adr/0036-local-address-taint-through-memory-stores.md`). `tegalc` lexes, parses, and type checks the subset,
-reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`,
+reports lexical, syntax, and semantic diagnostics through `tegalc check <FILE>...`
+(with `--format=json` for a versioned machine-readable report; ADR 0042),
 prints the typed HIR through `tegalc hir <FILE>...`, prints backend-neutral MIR through
 `tegalc mir <FILE>...`, builds a native executable from one or more source files through
 `tegalc build <FILE>... [-o <PATH>] [-g | --debug] [--object <PATH>]...` (Cranelift
@@ -194,7 +195,7 @@ There is deliberately **no `.grsk` file extension** and no `gradle.properties`.
 - `AGENTS.md` — instructions for AI coding agents and contributors.
 - `crates/tegalc/` — compiler executable with `check`, `hir`, `mir`, `build`, `fmt`, `--help`, and `--version`.
 - `crates/tegal-source/` — typed file/module/definition IDs, source spans, and source map.
-- `crates/tegal-diagnostics/` — stable diagnostic codes and diagnostic rendering.
+- `crates/tegal-diagnostics/` — stable diagnostic codes, human rendering, and versioned JSON report rendering (ADR 0042).
 - `crates/tegal-lexer/` — tokenizer for the initial `.tgl` lexical subset.
 - `crates/tegal-ast/` — spanned abstract syntax tree and deterministic structural dump.
 - `crates/tegal-parser/` — recursive-descent parser with error recovery and golden tests.

@@ -8,6 +8,7 @@ description = "The Tegal compiler executable"
 
 [dependencies]
 tegal-backend-cranelift.workspace = true
+tegal-diagnostics.workspace = true
 tegal-fmt.workspace = true
 tegal-hir.workspace = true
 tegal-lexer.workspace = true

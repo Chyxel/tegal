@@ -154,3 +154,7 @@ ABI-compatible; dereference, address-of a dereference, indexing, address-of an i
 and pointer arithmetic rejected `TGL-E2034` until cast to a typed pointer); arrays,
 function pointers, variadics, inline assembly, C layout rules, and pointer lifetime
 tracking beyond these returned-local-address rejections remain unimplemented.
+
+## Phase 7 tooling ADRs
+
+- [0042 — Versioned JSON diagnostics report for `tegalc check`](0042-versioned-json-diagnostics-report.md)

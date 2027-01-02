@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tegal_backend_cranelift::{emit_object, emit_object_with_debug};
+use tegal_diagnostics::{Diagnostic, render_json_report};
 use tegal_fmt::format_source;
 use tegal_hir::HirUnit;
 use tegal_hir::dump as hir_dump;
@@ -27,7 +28,7 @@ const HELP: &str = "\
 tegalc - the Tegal compiler
 
 USAGE:
-    tegalc check <FILE>...
+    tegalc check <FILE>... [--format=human|json]
     tegalc hir <FILE>...
     tegalc mir <FILE>...
     tegalc fmt [--check | --write] <FILE>...
@@ -37,6 +38,8 @@ USAGE:
 
 COMMANDS:
     check <FILE>...    Parse and type check Tegal source files as one program
+        --format=human  Human-readable diagnostics on standard error (default)
+        --format=json   Print the versioned JSON diagnostics report to standard output
     hir <FILE>...      Print the typed HIR for files that check cleanly
     mir <FILE>...      Print the MIR for files that check and lower cleanly
     fmt <FILE>...      Print canonically formatted source to standard output
@@ -77,7 +80,7 @@ STATUS:
 enum Command {
     Help,
     Version,
-    Check(Vec<PathBuf>),
+    Check(CheckOptions),
     Hir(Vec<PathBuf>),
     Mir(Vec<PathBuf>),
     Fmt {
@@ -85,6 +88,18 @@ enum Command {
         mode: FormatMode,
     },
     Build(BuildOptions),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct CheckOptions {
+    paths: Vec<PathBuf>,
+    format: OutputFormat,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OutputFormat {
+    Human,
+    Json,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -113,7 +128,7 @@ fn main() -> ExitCode {
             println!("tegalc {TEGAL_VERSION}");
             ExitCode::SUCCESS
         }
-        Ok(Command::Check(paths)) => check_files(&paths),
+        Ok(Command::Check(options)) => check_files(&options),
         Ok(Command::Hir(paths)) => hir_files(&paths),
         Ok(Command::Mir(paths)) => mir_files(&paths),
         Ok(Command::Fmt { paths, mode }) => format_files(&paths, mode),
@@ -130,16 +145,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         [] => Ok(Command::Help),
         [arg] if arg == "--help" || arg == "-h" => Ok(Command::Help),
         [arg] if arg == "--version" || arg == "-V" => Ok(Command::Version),
-        [command, rest @ ..] if command == "check" => {
-            if rest.is_empty() {
-                Err(format!(
-                    "error: 'check' requires at least one source file\n\n{}",
-                    HELP.trim_end()
-                ))
-            } else {
-                Ok(Command::Check(rest.iter().map(PathBuf::from).collect()))
-            }
-        }
+        [command, rest @ ..] if command == "check" => parse_check_args(rest),
         [command, rest @ ..] if command == "hir" => {
             if rest.is_empty() {
                 Err(format!(
@@ -168,6 +174,77 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         )),
         _ => Err(format!("error: too many arguments\n\n{}", HELP.trim_end())),
     }
+}
+
+fn parse_check_args(rest: &[String]) -> Result<Command, String> {
+    let mut format: Option<OutputFormat> = None;
+    let mut paths = Vec::new();
+    let mut index = 0;
+    while index < rest.len() {
+        let argument = &rest[index];
+        let value = if argument == "--format" {
+            let Some(value) = rest.get(index + 1) else {
+                return Err(format!(
+                    "error: '--format' requires 'human' or 'json'\n\n{}",
+                    HELP.trim_end()
+                ));
+            };
+            index += 2;
+            Some(value.as_str())
+        } else if let Some(value) = argument.strip_prefix("--format=") {
+            index += 1;
+            Some(value)
+        } else {
+            None
+        };
+        if let Some(value) = value {
+            set_output_format(&mut format, parse_output_format(value)?)?;
+            continue;
+        }
+        if argument.starts_with('-') {
+            return Err(format!(
+                "error: unrecognized option '{argument}' for 'check'\n\n{}",
+                HELP.trim_end()
+            ));
+        }
+        paths.push(PathBuf::from(argument));
+        index += 1;
+    }
+    if paths.is_empty() {
+        return Err(format!(
+            "error: 'check' requires at least one source file\n\n{}",
+            HELP.trim_end()
+        ));
+    }
+    Ok(Command::Check(CheckOptions {
+        paths,
+        format: format.unwrap_or(OutputFormat::Human),
+    }))
+}
+
+fn parse_output_format(value: &str) -> Result<OutputFormat, String> {
+    match value {
+        "human" => Ok(OutputFormat::Human),
+        "json" => Ok(OutputFormat::Json),
+        other => Err(format!(
+            "error: unknown format '{other}'; expected 'human' or 'json'\n\n{}",
+            HELP.trim_end()
+        )),
+    }
+}
+
+fn set_output_format(
+    slot: &mut Option<OutputFormat>,
+    requested: OutputFormat,
+) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!(
+            "error: '--format' may be specified only once\n\n{}",
+            HELP.trim_end()
+        ));
+    }
+    *slot = Some(requested);
+    Ok(())
 }
 
 fn parse_fmt_args(rest: &[String]) -> Result<Command, String> {
@@ -382,6 +459,13 @@ fn set_format_mode(
 }
 
 fn analyze_files(paths: &[PathBuf]) -> Result<Option<(HirUnit, SourceMap)>, String> {
+    analyze_files_with_format(paths, OutputFormat::Human)
+}
+
+fn analyze_files_with_format(
+    paths: &[PathBuf],
+    format: OutputFormat,
+) -> Result<Option<(HirUnit, SourceMap)>, String> {
     let mut sources = SourceMap::new();
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
@@ -399,25 +483,39 @@ fn analyze_files(paths: &[PathBuf]) -> Result<Option<(HirUnit, SourceMap)>, Stri
         units.push(ast);
     }
     if !parse_diagnostics.is_empty() {
-        for diagnostic in &parse_diagnostics {
-            eprintln!("{}", diagnostic.render_human(&sources));
-        }
+        emit_diagnostics(&parse_diagnostics, &sources, format);
         return Ok(None);
     }
 
     let (unit, diagnostics) = check_program(&units).into_parts();
     if !diagnostics.is_empty() {
-        for diagnostic in &diagnostics {
-            eprintln!("{}", diagnostic.render_human(&sources));
-        }
+        emit_diagnostics(&diagnostics, &sources, format);
         return Ok(None);
     }
     Ok(Some((unit, sources)))
 }
 
-fn check_files(paths: &[PathBuf]) -> ExitCode {
-    match analyze_files(paths) {
-        Ok(Some(_)) => ExitCode::SUCCESS,
+fn emit_diagnostics(diagnostics: &[Diagnostic], sources: &SourceMap, format: OutputFormat) {
+    match format {
+        OutputFormat::Human => {
+            for diagnostic in diagnostics {
+                eprintln!("{}", diagnostic.render_human(sources));
+            }
+        }
+        OutputFormat::Json => {
+            println!("{}", render_json_report(diagnostics, sources));
+        }
+    }
+}
+
+fn check_files(options: &CheckOptions) -> ExitCode {
+    match analyze_files_with_format(&options.paths, options.format) {
+        Ok(Some((_unit, sources))) => {
+            if options.format == OutputFormat::Json {
+                println!("{}", render_json_report(&[], &sources));
+            }
+            ExitCode::SUCCESS
+        }
         Ok(None) => ExitCode::from(1),
         Err(message) => {
             eprintln!("error: {message}");
@@ -539,7 +637,7 @@ fn format_file(path: &Path, mode: FormatMode) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BuildOptions, Command, FormatMode, parse_args};
+    use super::{BuildOptions, CheckOptions, Command, FormatMode, OutputFormat, parse_args};
     use std::path::PathBuf;
 
     fn args(values: &[&str]) -> Vec<String> {
@@ -567,8 +665,54 @@ mod tests {
     fn check_accepts_one_or_more_paths() {
         assert_eq!(
             parse_args(&args(&["check", "Main.tgl", "User.tgl"])).unwrap(),
-            Command::Check(vec![PathBuf::from("Main.tgl"), PathBuf::from("User.tgl")])
+            Command::Check(CheckOptions {
+                paths: vec![PathBuf::from("Main.tgl"), PathBuf::from("User.tgl")],
+                format: OutputFormat::Human,
+            })
         );
+    }
+
+    #[test]
+    fn check_accepts_human_and_json_output_formats() {
+        assert_eq!(
+            parse_args(&args(&["check", "--format=json", "Main.tgl"])).unwrap(),
+            Command::Check(CheckOptions {
+                paths: vec![PathBuf::from("Main.tgl")],
+                format: OutputFormat::Json,
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["check", "Main.tgl", "--format", "json"])).unwrap(),
+            Command::Check(CheckOptions {
+                paths: vec![PathBuf::from("Main.tgl")],
+                format: OutputFormat::Json,
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["check", "--format=human", "Main.tgl"])).unwrap(),
+            Command::Check(CheckOptions {
+                paths: vec![PathBuf::from("Main.tgl")],
+                format: OutputFormat::Human,
+            })
+        );
+    }
+
+    #[test]
+    fn check_rejects_invalid_or_repeated_format_options() {
+        let unknown = parse_args(&args(&["check", "--format=xml", "Main.tgl"])).unwrap_err();
+        assert!(unknown.contains("unknown format 'xml'"));
+        let missing = parse_args(&args(&["check", "Main.tgl", "--format"])).unwrap_err();
+        assert!(missing.contains("requires 'human' or 'json'"));
+        let repeated = parse_args(&args(&[
+            "check",
+            "--format=json",
+            "--format=human",
+            "Main.tgl",
+        ]))
+        .unwrap_err();
+        assert!(repeated.contains("may be specified only once"));
+        let option = parse_args(&args(&["check", "--unknown", "Main.tgl"])).unwrap_err();
+        assert!(option.contains("unrecognized option '--unknown'"));
     }
 
     #[test]

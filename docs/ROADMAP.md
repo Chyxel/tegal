@@ -39,6 +39,9 @@ Phase 7's ecosystem primitives are **proposed / planned** coverage-first scope: 
 implemented, not mature, and not audited. This file is the canonical roadmap; there is no
 separate root `ROADMAP.md`.
 
+Phase 7 has a partial core-tooling slice (`tegalc check --format=json`, ADR 0042); its
+ecosystem primitives remain **proposed / planned**.
+
 ## Phase 0 — Design and repository foundation
 
 - [x] Approve language identity and file extensions.
@@ -286,7 +289,9 @@ ADR 0022/ADR 0024/ADR 0025/ADR 0026/ADR 0027/ADR 0028/ADR 0029/ADR 0030/ADR 0031
 
 Phase 7 combines the originally planned advanced-language and tooling items with the
 coverage-first ecosystem primitives proposed in `docs/LANGUAGE_SPEC.md` §15 and proposed
-ADR 0007. All Phase 7 items remain unchecked and **proposed / planned**, not implemented.
+ADR 0007. All Phase 7 ecosystem sub-track items remain unchecked and **proposed /
+planned**, not implemented. The core tooling item "AI context and diagnostics API" has a
+partial implementation (`tegalc check --format=json`, ADR 0042) and its checkbox stays open.
 
 ### Core language, tooling, and runtime (planned)
 
@@ -300,7 +305,10 @@ ADR 0007. All Phase 7 items remain unchecked and **proposed / planned**, not imp
 - [ ] LLVM backend.
 - [ ] LSP and formatter.
 - [ ] Package registry.
-- [ ] AI context and diagnostics API.
+- [ ] AI context and diagnostics API (**partial**: `tegalc check --format=json` emits a
+  versioned JSON diagnostics report on standard output, with human output as the default;
+  ADR 0042. Context export, the other planned tooling commands, and symbol/type metadata
+  remain unimplemented).
 
 ### Staged sub-track A — Memory, layout, and I/O foundations (proposed)
 

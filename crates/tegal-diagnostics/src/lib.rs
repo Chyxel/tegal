@@ -6,6 +6,7 @@
 //! [`SourceMap`] so the diagnostic model itself stays location-agnostic.
 
 use std::fmt;
+use std::fmt::Write as _;
 use tegal_source::{SourceMap, SourceSpan};
 
 /// The severity of a diagnostic.
@@ -338,6 +339,141 @@ impl Diagnostic {
 
         output
     }
+
+    /// Renders the diagnostic as a compact JSON object.
+    ///
+    /// The object always contains `code`, `severity`, `message`, `related`,
+    /// `notes`, and `suggestions`, in that order. When the primary span belongs
+    /// to a known source file, `file` is included; when both span endpoints lie
+    /// on UTF-8 character boundaries, `range` is included as well. `range.start`
+    /// and `range.end` use one-based line and Unicode scalar column positions;
+    /// `end` is exclusive. Related entries, notes, and suggestions use the same
+    /// stable ordering as the human rendering.
+    ///
+    /// Use [`render_json_report`] to wrap one or more diagnostics in a versioned
+    /// JSON report with the field order expected by tooling.
+    #[must_use]
+    pub fn render_json(&self, sources: &SourceMap) -> String {
+        let mut output = String::from("{\"code\":");
+        push_json_string(&mut output, self.code.as_str());
+        output.push_str(",\"severity\":");
+        push_json_string(&mut output, self.severity.label());
+        output.push_str(",\"message\":");
+        push_json_string(&mut output, &self.message);
+        if let Some(span) = self.primary_span {
+            push_json_location(&mut output, sources, span, true);
+        }
+        output.push_str(",\"related\":[");
+        for (index, related) in self.related.iter().enumerate() {
+            if index > 0 {
+                output.push(',');
+            }
+            output.push_str("{\"message\":");
+            push_json_string(&mut output, related.message());
+            push_json_location(&mut output, sources, related.span(), true);
+            output.push('}');
+        }
+        output.push_str("],\"notes\":[");
+        for (index, note) in self.notes.iter().enumerate() {
+            if index > 0 {
+                output.push(',');
+            }
+            push_json_string(&mut output, note);
+        }
+        output.push_str("],\"suggestions\":[");
+        for (index, suggestion) in self.suggestions.iter().enumerate() {
+            if index > 0 {
+                output.push(',');
+            }
+            output.push_str("{\"message\":");
+            push_json_string(&mut output, suggestion.message());
+            output.push_str(",\"edits\":[");
+            for (edit_index, edit) in suggestion.edits().iter().enumerate() {
+                if edit_index > 0 {
+                    output.push(',');
+                }
+                output.push('{');
+                if push_json_location(&mut output, sources, edit.span(), false) {
+                    output.push(',');
+                }
+                output.push_str("\"replacement\":");
+                push_json_string(&mut output, edit.replacement());
+                output.push('}');
+            }
+            output.push_str("]}");
+        }
+        output.push_str("]}");
+        output
+    }
+}
+
+/// Renders diagnostics as a compact, versioned JSON report.
+///
+/// The report is a single object with the stable shape
+/// `{"schemaVersion":1,"diagnostics":[...]}`. Each diagnostic is rendered by
+/// [`Diagnostic::render_json`]. The output is deterministic for the same
+/// diagnostics and source map: no map or filesystem ordering is involved.
+#[must_use]
+pub fn render_json_report(diagnostics: &[Diagnostic], sources: &SourceMap) -> String {
+    let mut output = String::from("{\"schemaVersion\":1,\"diagnostics\":[");
+    for (index, diagnostic) in diagnostics.iter().enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push_str(&diagnostic.render_json(sources));
+    }
+    output.push_str("]}");
+    output
+}
+
+fn push_json_location(
+    output: &mut String,
+    sources: &SourceMap,
+    span: SourceSpan,
+    leading_comma: bool,
+) -> bool {
+    let Some(file) = sources.file(span.file()) else {
+        return false;
+    };
+    if leading_comma {
+        output.push(',');
+    }
+    output.push_str("\"file\":");
+    push_json_string(output, &file.path().display().to_string());
+    let (Some(start), Some(end)) = (file.line_col(span.start()), file.line_col(span.end())) else {
+        return true;
+    };
+    output.push_str(",\"range\":{\"start\":{\"line\":");
+    write!(output, "{}", start.line()).expect("writing to a String cannot fail");
+    output.push_str(",\"column\":");
+    write!(output, "{}", start.column()).expect("writing to a String cannot fail");
+    output.push_str("},\"end\":{\"line\":");
+    write!(output, "{}", end.line()).expect("writing to a String cannot fail");
+    output.push_str(",\"column\":");
+    write!(output, "{}", end.column()).expect("writing to a String cannot fail");
+    output.push_str("}}");
+    true
+}
+
+fn push_json_string(output: &mut String, value: &str) {
+    output.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\u{08}' => output.push_str("\\b"),
+            '\u{0C}' => output.push_str("\\f"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            control if control < ' ' => {
+                write!(output, "\\u{:04x}", u32::from(control))
+                    .expect("writing to a String cannot fail");
+            }
+            other => output.push(other),
+        }
+    }
+    output.push('"');
 }
 
 fn render_location(sources: &SourceMap, span: SourceSpan) -> String {
@@ -493,6 +629,114 @@ mod tests {
         assert_eq!(
             diagnostic.render_human(&sources),
             "error[TGL-E0001]: offset past file\n  --> bad.tgl:9..12"
+        );
+    }
+
+    #[test]
+    fn json_rendering_emits_the_stable_diagnostic_shape() {
+        let mut sources = SourceMap::new();
+        let file = sources.add_file("src/User.tgl", "class User {}\n").unwrap();
+        let code = DiagnosticCode::parse("TGL-E1004").unwrap();
+        let diagnostic = Diagnostic::new(
+            code,
+            Severity::Error,
+            "mutable borrow conflicts with an active shared borrow",
+        )
+        .with_primary_span(SourceSpan::new(file, 0, 5).unwrap())
+        .with_related(RelatedDiagnostic::new(
+            "previous borrow occurs here",
+            SourceSpan::new(file, 6, 10).unwrap(),
+        ))
+        .with_note("see ownership rules")
+        .with_suggestion(
+            Suggestion::new("use a shared borrow").with_edit(TextEdit::new(
+                SourceSpan::new(file, 2, 2).unwrap(),
+                "borrow ",
+            )),
+        );
+
+        assert_eq!(
+            diagnostic.render_json(&sources),
+            concat!(
+                "{\"code\":\"TGL-E1004\",\"severity\":\"error\",",
+                "\"message\":\"mutable borrow conflicts with an active shared borrow\",",
+                "\"file\":\"src/User.tgl\",",
+                "\"range\":{\"start\":{\"line\":1,\"column\":1},\"end\":{\"line\":1,\"column\":6}},",
+                "\"related\":[{\"message\":\"previous borrow occurs here\",",
+                "\"file\":\"src/User.tgl\",",
+                "\"range\":{\"start\":{\"line\":1,\"column\":7},\"end\":{\"line\":1,\"column\":11}}}],",
+                "\"notes\":[\"see ownership rules\"],",
+                "\"suggestions\":[{\"message\":\"use a shared borrow\",\"edits\":[{",
+                "\"file\":\"src/User.tgl\",",
+                "\"range\":{\"start\":{\"line\":1,\"column\":3},\"end\":{\"line\":1,\"column\":3}},",
+                "\"replacement\":\"borrow \"}]}]}"
+            )
+        );
+    }
+
+    #[test]
+    fn json_rendering_escapes_strings_and_handles_missing_locations() {
+        let mut sources = SourceMap::new();
+        let code = DiagnosticCode::parse("TGL-W0001").unwrap();
+        let escaped = Diagnostic::new(
+            code.clone(),
+            Severity::Warning,
+            "quote \" slash \\ newline\n tab\t control\u{0001}",
+        );
+
+        assert_eq!(
+            escaped.render_json(&sources),
+            concat!(
+                "{\"code\":\"TGL-W0001\",\"severity\":\"warning\",",
+                "\"message\":\"quote \\\" slash \\\\ newline\\n tab\\t control\\u0001\",",
+                "\"related\":[],\"notes\":[],\"suggestions\":[]}"
+            )
+        );
+
+        let unknown_file = Diagnostic::new(code, Severity::Warning, "unknown file")
+            .with_primary_span(SourceSpan::new(FileId::new(99), 3, 7).unwrap());
+        assert_eq!(
+            unknown_file.render_json(&sources),
+            concat!(
+                "{\"code\":\"TGL-W0001\",\"severity\":\"warning\",",
+                "\"message\":\"unknown file\",\"related\":[],\"notes\":[],\"suggestions\":[]}"
+            )
+        );
+
+        let file = sources.add_file("bad.tgl", "abc").unwrap();
+        let invalid_offsets = Diagnostic::new(
+            DiagnosticCode::parse("TGL-E0001").unwrap(),
+            Severity::Error,
+            "offset past file",
+        )
+        .with_primary_span(SourceSpan::new(file, 9, 12).unwrap());
+        assert_eq!(
+            invalid_offsets.render_json(&sources),
+            concat!(
+                "{\"code\":\"TGL-E0001\",\"severity\":\"error\",",
+                "\"message\":\"offset past file\",\"file\":\"bad.tgl\",",
+                "\"related\":[],\"notes\":[],\"suggestions\":[]}"
+            )
+        );
+    }
+
+    #[test]
+    fn json_report_wraps_empty_and_non_empty_diagnostics() {
+        let sources = SourceMap::new();
+        assert_eq!(
+            render_json_report(&[], &sources),
+            "{\"schemaVersion\":1,\"diagnostics\":[]}"
+        );
+
+        let code = DiagnosticCode::parse("TGL-E0001").unwrap();
+        let diagnostics = [Diagnostic::new(code, Severity::Error, "problem")];
+        assert_eq!(
+            render_json_report(&diagnostics, &sources),
+            concat!(
+                "{\"schemaVersion\":1,\"diagnostics\":[{",
+                "\"code\":\"TGL-E0001\",\"severity\":\"error\",",
+                "\"message\":\"problem\",\"related\":[],\"notes\":[],\"suggestions\":[]}]}"
+            )
         );
     }
 }
